@@ -72,3 +72,10 @@ export function careerIsStalled(application, now) {
   if (!['received', 'reviewing', 'preselected', 'interview'].includes(application.status || 'received')) return false;
   return (careerStageAge(application, now) ?? -1) >= CAREER_STALLED_DAYS;
 }
+
+export function careerInterviewNeedsReview(application, now) {
+  if (application.status !== 'interview' || application.interviewReview || !application.interview?.date) return false;
+  const { date, time } = application.interview;
+  const scheduled = Date.parse(`${date}T${time || '23:59'}:00-03:00`);
+  return scheduled < now;
+}

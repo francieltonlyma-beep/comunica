@@ -51,6 +51,7 @@ try {
       setDoc(ref(db, expiredPath), oldVacancy),
       setDoc(ref(db, 'users/recruiter'), { role: 'RH', name: 'Recrutador' }),
       setDoc(ref(db, 'users/employee'), { role: 'Estoquista' }),
+      setDoc(ref(db, 'users/read-only'), { role: 'RH', permissions: {canEdit: false} }),
     ]);
   });
   const rh = client('recruiter');
@@ -70,6 +71,19 @@ try {
   await assertFails(updateDoc(ref(rh, 'applications/app-1'), {...stageChange, stageStart:{status:'interview', at:serverTimestamp()}}));
   await assertSucceeds(updateDoc(ref(rh, 'applications/app-1'), stageChange));
   await assertFails(updateDoc(ref(rh, 'applications/app-1'), {stageStart:{status:'reviewing', at:serverTimestamp()}}));
+  const interview = ref(rh, 'applications/app-1');
+  const review = {experience: 2, technical: 5, communication: 3, notes: 'Exemplo apresentado durante a entrevista.',
+    reviewerId: 'recruiter', reviewerName: 'Recrutador', updatedAt: serverTimestamp()};
+  await assertFails(updateDoc(interview, {interviewReview: review}));
+  await assertSucceeds(updateDoc(interview, {status: 'interview'}));
+  await assertFails(updateDoc(interview, {interviewReview: {...review, experience: 0}}));
+  await assertFails(updateDoc(interview, {interviewReview: {...review, reviewerId: 'employee'}}));
+  await assertFails(updateDoc(ref(client('read-only'), 'applications/app-1'), {interviewReview: {...review, reviewerId: 'read-only'}}));
+  await assertSucceeds(updateDoc(interview, {interviewReview: review}));
+  await assertFails(getDoc(ref(employee, 'applications/app-1')));
+  await assertFails(getDoc(ref(client('recruiter', 'other-company'), 'applications/app-1')));
+  await assertSucceeds(updateDoc(interview, {status: 'hired'}));
+  await assertFails(updateDoc(interview, {interviewReview: {...review, technical: 4}}));
   await assertFails(changeExpired(rh, { title: 'Prazo encerrado' }));
   await assertFails(changeExpired(rh, { closesAt: '2027-01-20' }));
   await assertFails(changeExpired(rh, { createdAt: Date.now() }));

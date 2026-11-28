@@ -1,12 +1,21 @@
-import { careerIsStalled, careerStageAge, careerStageDue } from './careerTriage.js';
+import { careerInterviewNeedsReview, careerIsStalled, careerStageAge, careerStageDue } from './careerTriage.js';
 import { effectiveSalaryPlan, salaryBands } from './careerReview.js';
 import { getRoleDepts, resolveEmployeeRole } from './roleCatalog.js';
 
-export function hrActionItems({ applications, reviews, overdueGoals, today, horizon, now }) {
+export function hrActionItems({ applications, reviews, overdueGoals, cases = [], today, horizon, now }) {
   const items = [];
   for (const application of applications) {
     const { interview } = application;
-    if (application.status === 'interview' && interview?.date && interview.date <= horizon) {
+    const opportunity = application.vacancyTitle || 'Candidatura';
+    if (application.candidateUpdatePending && !['hired', 'rejected', 'closed'].includes(application.status)) {
+      items.push({ key: `updated:${application.id}`, type: 'updated', title: application.name,
+        detail: `Currículo atualizado · ${opportunity}`, owner: 'Equipe de recrutamento', application });
+    }
+    if (careerInterviewNeedsReview(application, now)) {
+      items.push({ key: `interview-review:${application.id}`, type: 'interview-review', title: application.name,
+        detail: `Avaliação da entrevista pendente · ${opportunity}`, due: interview.date,
+        owner: application.interviewScheduledBy || 'Equipe de recrutamento', application });
+    } else if (application.status === 'interview' && !application.interviewReview && interview?.date && interview.date <= horizon) {
       items.push({ key: `interview:${application.id}`, type: 'interview', title: application.name,
         detail: `Entrevista · ${interview.time || 'Horário a confirmar'}`, due: interview.date,
         owner: application.interviewScheduledBy || 'Equipe de recrutamento', application });
@@ -15,6 +24,11 @@ export function hrActionItems({ applications, reviews, overdueGoals, today, hori
         detail: `${careerStageAge(application, now)} dias na etapa · ${application.vacancyTitle || 'Candidatura'}`,
         owner: application.stageStart?.actorName || application.decisionBy || 'Equipe de recrutamento', due: careerStageDue(application), application });
     }
+  }
+  for (const followUp of cases) {
+    if (!followUp.due || followUp.due > horizon) continue;
+    items.push({ key: `case:${followUp.id}`, type: 'case', title: followUp.employeeName, detail: followUp.title,
+      due: followUp.due, owner: followUp.ownerName || 'RH', employeeId: followUp.employeeId });
   }
   for (const review of reviews) {
     if (review.status !== 'ready' && (!review.nextDate || review.nextDate > horizon)) continue;

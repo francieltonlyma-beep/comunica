@@ -1,3 +1,4 @@
+import CareerInterviewReview from './CareerInterviewReview.jsx';
 import { CAREER_STAGES, careerDateMs, careerFitScore } from './careerTriage.js';
 
 const actionClass = 'rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-blue-800 hover:bg-slate-50 disabled:opacity-50';
@@ -5,7 +6,7 @@ const actionClass = 'rounded-lg border border-slate-200 px-3 py-2 text-xs font-b
 export default function CareerCandidateCard({
   application, title, retentionLabel, expiring, expired, comparisonSelected, comparisonFull, onCompare,
   refreshingFit, analyzing, vacancy, onRefreshFit, onDownload, onAssessment, onAcknowledge,
-  onExtend, onStageChange, onAdvance, onInterview, onReject, onAdmission, stageAge,
+  onExtend, onStageChange, onAdvance, onInterview, onInterviewReview, onReject, onAdmission, stageAge,
 }) {
   const stage = CAREER_STAGES.find(item => item.id === application.status) || CAREER_STAGES[0];
   const fit = careerFitScore(application.fit?.percentage);
@@ -80,6 +81,9 @@ export default function CareerCandidateCard({
           {analyzing === application.id ? 'Gerando parecer…' : application.aiAssessment ? 'Atualizar parecer' : 'Gerar parecer'}
         </button>}
       </details>}
+      {(application.interviewReview || (stage.id === 'interview' && onInterviewReview)) &&
+        <CareerInterviewReview key={application.interviewReview?.updatedAt?.toMillis?.() || 'new'} review={application.interviewReview}
+          onSave={stage.id === 'interview' ? onInterviewReview : undefined} />}
       {!isRejected && <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
         <select aria-label={`Etapa de ${application.name}`} value={stage.id} onChange={event => onStageChange(event.target.value)} className="max-w-full rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs">
           {CAREER_STAGES.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}

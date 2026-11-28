@@ -62,7 +62,7 @@ import { normalizeCoverageRequirements, validateCoverageRequirements } from './s
 import { newDayRule, normalizeRuleGroups, validateRuleGroups, buildRuleSchedule, rebalanceConsecutiveRest, scheduleRuleIssues, validateHolidayAssignments, holidayWorkTemplate, previousScheduleForDate } from './scheduleDayRules';
 const WhistleblowingAdmin = lazy(() => import('./WhistleblowingAdmin.jsx'));
 const PlatformUpdates = lazy(() => import('./PlatformUpdates.jsx'));
-import { CAREER_STAGES, careerDateMs, careerFitScore, careerIsStalled, careerStageAge, countCareerCandidates, groupCareerApplications, matchesCareerOpportunity } from './careerTriage.js';
+import { CAREER_STAGES, careerDateMs, careerFitScore, careerInterviewNeedsReview, careerIsStalled, careerStageAge, countCareerCandidates, groupCareerApplications, matchesCareerOpportunity } from './careerTriage.js';
 import { CareerVacancyDetailEditor, CareerVacancyLibrary, CareerVacancyPublishedDetails } from './CareerVacancyDetails.jsx';
 import CareerStageTiming from './CareerStageTiming.jsx';
 import { employeeTransferImpact, hiredEmployeeId, roleChangeImpact } from './hrWorkflow.js';
@@ -3834,6 +3834,27 @@ const getStatusEmTempoReal = (colaborador) => {
     } catch (error) {
       triggerNotification(error.message === 'stage-changed' ? 'A etapa mudou. Abra a candidatura atualizada.' : 'Não foi possível salvar a etapa.', 'error');
       return false;
+    }
+  };
+
+  const saveInterviewReview = async (application, assessment) => {
+    if (!dbUser || !isCareerManagerUser(currentUser) ||
+      (!currentUser.isAdmin && !currentUser.isDeveloper && effectiveAccessProfile.canEdit === false)) return;
+    try {
+      const target = doc(getTenantCollection('applications'), application.id);
+      await runTransaction(db, async transaction => {
+        const latest = (await transaction.get(target)).data();
+        const timestamp = review => review?.updatedAt?.toMillis?.() ?? null;
+        if (latest?.status !== 'interview' || latest.interviewScheduledAt !== application.interviewScheduledAt || timestamp(latest.interviewReview) !== timestamp(application.interviewReview)) {
+          throw new Error('stale-interview');
+        }
+        transaction.update(target, { interviewReview: {
+          ...assessment, reviewerId: dbUser.uid, reviewerName: (currentUser.name || 'RH').slice(0, 200), updatedAt: serverTimestamp(),
+        } });
+      });
+      triggerNotification('Avaliação interna salva.');
+    } catch (error) {
+      triggerNotification(error.message === 'stale-interview' ? 'A entrevista ou a avaliação mudou. Confira os dados atuais.' : 'Não foi possível salvar a avaliação.', 'error');
     }
   };
 
@@ -7840,6 +7861,13 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
     ? isCareerManagerUser(currentUser) && (currentUser?.isAdmin || currentUser?.isDeveloper || effectiveAccessProfile.tabs[moduleId] !== false)
     : currentUser?.isAdmin || currentUser?.isDeveloper || effectiveAccessProfile.tabs[moduleId] !== false);
   const canOpenCareers = canOpenModule('careers');
+  const [pointNavigation, setPointNavigation] = useState(null);
+  const pointContext = pointNavigation?.company === timePilotCompany && pointNavigation?.uid === dbUser?.uid ? pointNavigation : null;
+  const openPoint = employee => {
+    if (!canUsePersonnel || !canOpenModule('time-pilot') || !employeesList.some(person => person.id === employee && !person.isDeveloper)) return;
+    setPointNavigation({ company: timePilotCompany, uid: dbUser.uid, employee });
+    setActiveTab('time-pilot');
+  };
   const canPrepareAdmission = canOpenCareers && canUsePersonnel && canOpenModule('management') && currentUser?.isAdmin && authScope.companyId === activeCompany?.id;
   const localAdmissionDraft = admissionDraft?.companyId === activeCompany?.id && admissionDraft?.uid === dbUser?.uid ? admissionDraft : null;
   const localDevelopmentLink = developmentLink?.companyId === activeCompany?.id && developmentLink?.uid === dbUser?.uid ? developmentLink : null;
@@ -8600,7 +8628,7 @@ const notificationsToShow = [...notificationItems]
     fuchsia: 'text-fuchsia-800',
   };
   const dashboardQuickActions = [
-    canUsePersonnel && (confidentialPersonnel || canOpenCareers) && canOpenModule('management')
+    canUsePersonnel && canOpenModule('management')
       ? {id: 'hr-actions', label: 'Fila de ação do RH', detail: 'Entrevistas, metas e avaliações', icon: Users,
         action: () => { setActiveTab('management'); setMgmtSubTab('hr-action'); }} : null,
     dbUser && activeCompany?.id && !currentUser?.isDeveloper && tabReleased('management') ? {
@@ -8648,7 +8676,9 @@ const notificationsToShow = [...notificationItems]
         : careerFitFilter === 'low' ? fit !== null && fit < 50 : fit === null);
     const matchesCity = careerCityFilter === 'all' || (application.city || '').trim() === careerCityFilter;
     const matchesQueue = careerQueueFilter === 'all' || (careerQueueFilter === 'updated'
-      ? application.candidateUpdatePending === true : careerQueueFilter === 'stalled' ? careerIsStalled(application, careerNow) : applicationRetentionMs(application) <= careerRetentionLimit);
+      ? application.candidateUpdatePending === true
+      : careerQueueFilter === 'interview-review' ? careerInterviewNeedsReview(application, careerNow)
+      : careerQueueFilter === 'stalled' ? careerIsStalled(application, careerNow) : applicationRetentionMs(application) <= careerRetentionLimit);
     return matchesFit && matchesCity && matchesQueue && (!careerSearch || normalizedText(
       `${application.name || ''} ${application.email || ''} ${application.city || ''} ${careerOpportunityTitle(application)}`
     ).includes(careerSearch));
@@ -11069,7 +11099,7 @@ const handleDownload = async (fileUrl, fileName) => {
                       <option value="all">Todas as cidades</option>{careerCities.map(city => <option key={city} value={city}>{city}</option>)}
                     </select>
                     <select aria-label="Filtrar pendências" value={careerQueueFilter} onChange={event => { setCareerQueueFilter(event.target.value); setCareerCityFilter('all'); }} className="max-w-full rounded-lg border border-slate-200 bg-white px-2 py-2">
-                      <option value="all">Qualquer pendência</option><option value="updated">Currículos atualizados</option><option value="stalled">Candidaturas paradas</option><option value="retention">Vencidos ou a vencer em 15 dias</option>
+                      <option value="all">Qualquer pendência</option><option value="updated">Currículos atualizados</option><option value="interview-review">Entrevistas sem avaliação</option><option value="stalled">Candidaturas paradas</option><option value="retention">Vencidos ou a vencer em 15 dias</option>
                     </select>
                     <select aria-label="Ordenar candidaturas" value={careerSort} onChange={event => setCareerSort(event.target.value)} className="max-w-full rounded-lg border border-slate-200 bg-white px-2 py-2">
                       <option value="recent">Mais recentes</option><option value="fit">Maior aderência</option><option value="name">Nome A–Z</option>
@@ -11161,6 +11191,7 @@ const handleDownload = async (fileUrl, fileName) => {
                       onRefreshFit={() => handleRefreshCareerFit(application)} onDownload={() => handleDownloadCareerResume(application)}
                       onAssessment={() => handleGenerateCareerAssessment(application)} onAcknowledge={() => acknowledgeCareerUpdate(application)}
                       onExtend={() => handleExtendCareerRetention(application)}
+                      onInterviewReview={currentUser.isAdmin || currentUser.isDeveloper || effectiveAccessProfile.canEdit !== false ? assessment => saveInterviewReview(application, assessment) : undefined}
                       stageAge={careerStageAge(application, careerNow)} onStageChange={status => saveCareerStage(application, {status})}
                       onAdmission={canPrepareAdmission ? () => prepareHiredAdmission(application) : undefined}
                       onAdvance={() => setCareerDecisionDraft({ application, outcome: 'approved', message: `Parabéns! Você foi pré-selecionado(a) para continuar no processo da vaga ${careerOpportunityTitle(application)}.`, internalNote: '', openEmail: true })}
@@ -11296,11 +11327,12 @@ const handleDownload = async (fileUrl, fileName) => {
 
           {activeTab === 'time-pilot' && canOpenModule('time-pilot') && (
             <Suspense fallback={<ModuleLoading label="o ponto e jornada" />}>
-              <TimePilotWorkspace functionsClient={functionsClient} key={`${timePilotCompany}:${dbUser.uid}`} db={db} appId={appId}
+              <TimePilotWorkspace functionsClient={functionsClient} key={JSON.stringify([timePilotCompany, dbUser.uid, pointContext?.employee])} db={db}
+                initialEmployee={pointContext?.employee} appId={appId}
                 company={timePilotCompany} uid={dbUser.uid} employees={employeesList}
                 schedules={scheduleScopedSchedules} absences={scheduleScopedAbsences} departments={departmentsList} getDepartments={getUserDepts}
                 onCalendar={canOpenModule('scale') ? date => { setSelectedCalendarDay(date); setActiveTab('scale'); } : null}
-                onEmployee={currentUser.isAdmin ? person => { setActiveTab('management'); setMgmtSubTab('employees'); handleEditUser(person); } : null}
+                onEmployee={canUsePersonnel && canOpenModule('management') ? person => { setActiveTab('management'); openTeamEmployeeView('hr-file', person.id); } : null}
                 admin={currentUser.isAdmin} canReview={canUsePersonnel}
                 settings={timePilotSetting?.company === timePilotCompany ? timePilotSetting : null} />
             </Suspense>
@@ -11394,6 +11426,7 @@ const handleDownload = async (fileUrl, fileName) => {
                 admissionDraft={localAdmissionDraft} clearAdmissionDraft={() => setAdmissionDraft(null)}
                 activeEmployees={activeEmployees} applications={canOpenCareers ? careerIndicatorApplications : undefined}
                 now={careerNow} openApplication={openHrApplication} openGoal={openDevelopmentGoal}
+                openPoint={canOpenModule('time-pilot') ? openPoint : undefined}
                 simulateRaise={confidentialPersonnel ? person => {
                   setPersonnelEmployee(person.id);
                   openTeamSalary(resolveEmployeeRole(person, rolesList)?.id, 'compensation', person.id);
@@ -11430,7 +11463,7 @@ const handleDownload = async (fileUrl, fileName) => {
 
               {mgmtSubTab === 'overview' && <TeamOverview {...{employeeViews, peopleOverview, peopleAttentionList, activeSectorCounts,
                 openEmployeeList, employeeAccessLabel, getUserDepts, handleEditUser}}
-                openPersonnel={canUsePersonnel && (confidentialPersonnel || canOpenCareers) ? () => setMgmtSubTab('hr-action') : undefined}
+                openPersonnel={canUsePersonnel ? () => setMgmtSubTab('hr-action') : undefined}
                 openPerformance={confidentialPersonnel ? () => setMgmtSubTab('dpi') : undefined} />}
 
               {mgmtSubTab === 'headcount' && <TeamHeadcount {...{employment, headcountMetrics, headcountRows,
@@ -11547,6 +11580,7 @@ const handleDownload = async (fileUrl, fileName) => {
                             <td className="p-4 text-right">
                               <div className="flex items-center justify-end gap-2">
                                 {canUsePersonnel && <button type="button" className="rounded-lg border px-2 py-1 text-blue-800" onClick={() => openTeamEmployeeView('hr-file', user.id)}>Ficha do RH</button>}
+                                {canUsePersonnel && canOpenModule('time-pilot') && <button type="button" className="rounded-lg border px-2 py-1 text-blue-800" onClick={() => openPoint(user.id)}>Ponto</button>}
                                 <button type="button" onClick={() => handleResetUserPin(user.id, user.name)} className="p-2 hover:bg-white rounded-xl text-slate-400 hover:text-blue-700 transition-all border border-transparent hover:border-blue-100" title="Redefinir PIN"><KeyRound className="h-4 w-4" /></button>
                                 <button
                                   type="button"

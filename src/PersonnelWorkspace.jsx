@@ -427,7 +427,7 @@ export default function PersonnelWorkspace({
   selectEmployee,
   roles = [],
   reviewActivities,
-  careerActions, admissionDraft, clearAdmissionDraft, simulateRaise, applications, now, openApplication, openGoal, activeEmployees, initialQueueView = 'cases',
+  careerActions, admissionDraft, clearAdmissionDraft, simulateRaise, applications, now, openApplication, openGoal, openPoint, activeEmployees, initialQueueView = 'cases',
 }) {
   const common = usePersonnelRows(db, company, 'hrCases');
   const restricted = usePersonnelRows(db, company, confidential ? 'hrConfidential' : '');
@@ -531,14 +531,16 @@ export default function PersonnelWorkspace({
         />
       ) : (
         <>
-          {view !== 'file' && (confidential || applications) && <div className="flex flex-wrap gap-2">
+          {view !== 'file' && <div className="flex flex-wrap gap-2">
             {[['cases', 'Acompanhamentos'], ['action', 'Fila de ação'], ...(confidential ? [['reviews', 'Avaliações de carreira']] : [])].map(([id, label]) => (
               <button key={id} type="button" aria-pressed={queueView === id} className={queueView === id ? primary : button}
                 onClick={() => setQueueView(id)}>{label}</button>
             ))}
           </div>}
-          {view !== 'file' && queueView === 'action' && (confidential || applications) ? (
+          {view !== 'file' && queueView === 'action' ? (
             <HrActionQueue db={db} company={company} confidential={confidential} employees={activeEmployees} applications={applications}
+              cases={pending.map(row => ({...row, due: pendingDate(row), ownerName: people.get(row.owner)?.name}))}
+              caseStatus={{loading, error: common.error || restricted.error}}
               today={today} now={now} openFile={openFile} openApplication={openApplication} openGoal={openGoal} />
           ) : view !== 'file' && confidential && queueView === 'reviews' ? (
             <CareerReviewQueue db={db} company={company} employees={employees} today={today} openFile={openFile} />
@@ -564,11 +566,14 @@ export default function PersonnelWorkspace({
                         .join(' · ')}
                     </p>
                   </div>
-                  {careerActions && <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap gap-2">
+                    {openPoint && employees.some(employee => employee.id === person.id && !employee.isDeveloper) && <button type="button" className={button} onClick={() => openPoint(person.id)}>Consultar ponto</button>}
+                    {careerActions && <>
                     <button type="button" className={button} onClick={() => careerActions('dpi', person)}>Indicadores</button>
                     <button type="button" className={button} onClick={() => careerActions('development', person)}>Metas do PDI</button>
                     <button type="button" className={button} onClick={() => careerActions('salary', person)}>Cargos e salários</button>
-                  </div>}
+                    </>}
+                  </div>
                 </div>
               )}
             </div>

@@ -1,5 +1,5 @@
 import PurchaseSelect from './PurchaseSelect.jsx';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, Clock, Download } from 'lucide-react';
 import { collection, doc, onSnapshot, orderBy, query, runTransaction, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
@@ -7,6 +7,7 @@ import { httpsCallable } from 'firebase/functions';
 import TimeDeviceButton from './TimeDeviceButton.jsx';
 import TimeRecordParameters from './TimeRecordParameters.jsx';
 import { calendarRecordsForDay } from './scheduleCalendarModel.js';
+import { buildPointDays } from './timePilotReview.js';
 
 const defaultPolicy = { adjustmentDays: 0, reasonLength: 4 };
 const punchTypes = { entry: 'Entrada', breakStart: 'Saída para intervalo', breakEnd: 'Retorno do intervalo', exit: 'Saída' };
@@ -42,11 +43,12 @@ function receipt(row) {
     'text/plain;charset=utf-8');
 }
 
-export default function TimePilotWorkspace({ functionsClient, db, appId, company, uid, admin, canReview, employees, settings, schedules, absences, departments, getDepartments, onCalendar, onEmployee }) {
+export default function TimePilotWorkspace({ functionsClient, db, appId, company, uid, admin, canReview, employees, settings, schedules, absences, departments, getDepartments, onCalendar, onEmployee, initialEmployee }) {
   const [now, setNow] = useState(() => new Date());
-  const [view, setView] = useState('self');
+  const [view, setView] = useState(canReview && initialEmployee && initialEmployee !== uid ? 'team' : 'self');
   const [policy, setPolicy] = useState(null);
-  const [employee, setEmployee] = useState('');
+  const [employee, setEmployee] = useState(initialEmployee || '');
+  const [filter, setFilter] = useState('all');
   const [month, setMonth] = useState(() => calendar.format(new Date()).slice(0, 7));
   const [read, setRead] = useState(null);
   const [message, setMessage] = useState('');
@@ -66,6 +68,15 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
   const today = calendar.format(now);
   const daily = calendarRecordsForDay(today, { schedules, absences }, { employee: target });
   const roster = employees.filter(person => person.id !== uid && !person.isDeveloper);
+  const confirmedMonth = read?.scope === scope && read.confirmed;
+  const days = useMemo(() => rows && target && month <= currentMonth ? buildPointDays({ month, today, rows, schedules, absences, employee: target, confirmedMonth }) : [],
+    [rows, target, month, currentMonth, today, schedules, absences, confirmedMonth]);
+  const counters = {
+    pending: days.reduce((total, date) => total + date.pending, 0),
+    missing: days.filter(date => date.missing).length,
+  };
+  const visibleDays = days.filter(date => filter === 'all' || date[filter]);
+  const selectView = next => { setView(next); setFilter('all'); };
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 1000);
@@ -77,7 +88,7 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
     const [start, end] = monthBounds(month);
     const records = collection(db, 'artifacts', appId, 'public', 'data', 'companies', company, 'timePilotUsers', target, 'records');
     return onSnapshot(query(records, where('occurredAt', '>=', start), where('occurredAt', '<', end), orderBy('occurredAt', 'desc')), { includeMetadataChanges: true },
-      snapshot => setRead({ scope, rows: snapshot.docs.filter(item => !item.metadata.hasPendingWrites)
+      snapshot => setRead({ scope, confirmed: !snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites, rows: snapshot.docs.filter(item => !item.metadata.hasPendingWrites)
         .map(item => ({ id: item.id, ...item.data() })) }),
       () => setRead({ scope, rows: [], error: true }));
   }, [db, appId, company, enabled, month, target, scope]);
@@ -188,8 +199,8 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
       {enabled && <>
         {canReview && (
           <div className="flex flex-wrap gap-2" role="group" aria-label="Visão do ponto">
-            <button type="button" className={isTeam ? button : primary} aria-pressed={!isTeam} onClick={() => setView('self')}>Meu ponto</button>
-            <button type="button" className={isTeam ? primary : button} aria-pressed={isTeam} onClick={() => setView('team')}>Painel da equipe</button>
+            <button type="button" className={isTeam ? button : primary} aria-pressed={!isTeam} onClick={() => selectView('self')}>Meu ponto</button>
+            <button type="button" className={isTeam ? primary : button} aria-pressed={isTeam} onClick={() => selectView('team')}>Painel da equipe</button>
           </div>
         )}
         {person && <section className={panel}>
@@ -201,7 +212,7 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
           {!daily.schedules.length && !daily.absences.length && <p>Sem jornada publicada disponível para hoje.</p>}
           <div className="mt-3 flex flex-wrap gap-2">
             {onCalendar && <button className={button} onClick={() => onCalendar(today)}>Abrir escalas e calendário</button>}
-            {onEmployee && <button className={button} onClick={() => onEmployee(person)}>Editar cadastro na gestão da equipe</button>}
+            {onEmployee && <button className={button} onClick={() => onEmployee(person)}>Abrir ficha na Gestão de Equipes</button>}
           </div>
         </section>}
         {!isTeam && (
@@ -231,8 +242,8 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
         <div className={panel}>
           <div className="mb-4 flex flex-wrap justify-between gap-3">
             <div>
-              <h2 className="flex items-center gap-2 font-bold"><CalendarDays size={19} aria-hidden="true" /> Espelho mensal do piloto</h2>
-              <p className="mt-1 text-sm text-slate-600">Batidas originais e pedidos de ajuste ficam no histórico.</p>
+              <h2 className="flex items-center gap-2 font-bold"><CalendarDays size={19} aria-hidden="true" /> Conferência mensal</h2>
+              <p className="mt-1 text-sm text-slate-600">Compare a escala publicada com as batidas e os pedidos de ajuste.</p>
             </div>
             <button className={`${button} inline-flex items-center gap-2`} disabled={!rows?.some(row => row.kind === 'punch' || row.status === 'approved')} onClick={exportMonth} type="button">
               <Download size={16} aria-hidden="true" /> Baixar CSV
@@ -251,21 +262,41 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
           {!target ? <p className="text-sm text-slate-600">Escolha o colaborador para carregar o espelho.</p>
             : read?.scope === scope && read.error ? <p role="alert">Falha ao carregar o espelho mensal.</p>
             : !rows ? <p className="text-sm text-slate-600">Carregando registros…</p>
-            : rows.length === 0 ? <p className="text-sm text-slate-600">Nenhum registro neste mês.</p>
-            : <ul className="divide-y divide-slate-200">{rows.map(row => (
-              <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
-                <div className="min-w-0">
-                  <p className="font-semibold">{datetime.format(row.occurredAt.toDate())}</p>
-                  {row.verification === 'webauthn' && <small>Verificada pelo aparelho</small>}
-                  <p className="break-words text-sm text-slate-600">{row.kind === 'punch' ? (punchTypes[row.punchType] || 'Batida original') : `Ajuste · ${states[row.status]} · ${row.reason}`}</p>
+            : <>
+              {!confirmedMonth && <p role="status" className="mb-3 text-sm text-slate-600">Aguardando sincronização para conferir os dias sem batida.</p>}
+              <div className="mb-4 flex flex-wrap gap-2" role="group" aria-label="Filtrar conferência mensal">
+                {[['all', 'Todos os dias'], ['pending', `Ajustes pendentes (${counters.pending})`], ['missing', `Dias escalados sem batida (${counters.missing})`]].map(([id, label]) =>
+                  <button key={id} type="button" disabled={id === 'missing' && !confirmedMonth} className={filter === id ? primary : button} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>)}
+              </div>
+              {!visibleDays.length && <p className="text-sm text-slate-600">Nenhum dia neste filtro.</p>}
+              {visibleDays.map(date => <section key={date.date} className="mb-3 rounded-xl border border-slate-200 p-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h3 className="font-bold">{day.format(new Date(date.date + 'T12:00:00-03:00'))}</h3>
+                    {date.shifts.map(shift => <p key={shift.id} className="text-sm text-slate-600">
+                      {[shift.status, [shift.shiftStart, shift.shiftEnd].filter(Boolean).join(' às ')].filter(Boolean).join(' · ')}
+                    </p>)}
+                    {date.hasAbsence && <p className="text-sm text-slate-600">Ausência registrada na escala</p>}
+                    {date.missing && <p className="text-sm font-semibold text-amber-800">Escala publicada sem batida confirmada</p>}
+                  </div>
+                  {onCalendar && <button type="button" className={button} onClick={() => onCalendar(date.date)}>Ver dia na escala</button>}
                 </div>
-                {row.kind === 'punch' && !isTeam && <button type="button" className={button} onClick={() => receipt(row)}>Comprovante de teste</button>}
-                {isTeam && row.status === 'pending' && <div className="flex gap-2">
-                  <button className={primary} type="button" disabled={saving} onClick={() => review(row, 'approved')}>Aprovar</button>
-                  <button className={button} type="button" disabled={saving} onClick={() => review(row, 'rejected')}>Recusar</button>
-                </div>}
-              </li>
-            ))}</ul>}
+                <ul className="divide-y divide-slate-200">{date.records.map(row => (
+                  <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                    <div className="min-w-0">
+                      <p className="font-semibold">{time.format(row.occurredAt.toDate())}</p>
+                      {row.verification === 'webauthn' && <small>Verificada pelo aparelho</small>}
+                      <p className="break-words text-sm text-slate-600">{row.kind === 'punch' ? (punchTypes[row.punchType] || 'Batida original') : `Ajuste · ${states[row.status]} · ${row.reason}`}</p>
+                    </div>
+                    {row.kind === 'punch' && !isTeam && <button type="button" className={button} onClick={() => receipt(row)}>Comprovante de teste</button>}
+                    {isTeam && row.status === 'pending' && <div className="flex gap-2">
+                      <button className={primary} type="button" disabled={saving} onClick={() => review(row, 'approved')}>Aprovar</button>
+                      <button className={button} type="button" disabled={saving} onClick={() => review(row, 'rejected')}>Recusar</button>
+                    </div>}
+                  </li>
+                ))}</ul>
+              </section>)}
+            </>}
         </div>
       </>}
     </section>

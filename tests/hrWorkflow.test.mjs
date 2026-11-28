@@ -56,3 +56,19 @@ test('impacto lista setores e registros afetados antes da mudança', () => {
     vacancies:[{roleId:'role', sectorId:'n', status:'published'}], departments, getDepartments}).join(' ');
   assert.match(impact, /Loja Norte.*1 cadastro.*1 vaga.*Ana/);
 });
+
+test('fila reúne acompanhamentos e separa entrevistas passadas sem avaliação das próximas', () => {
+  const interview = {id:'a', name:'Ana', status:'interview', interview:{date:'2026-11-27', time:'09:00'}};
+  const updated = {id:'u', name:'Eva', status:'reviewing', candidateUpdatePending:true};
+  const items = hrActionItems({
+    applications:[interview, updated, {...interview, id:'b', interviewReview:{technical:3}}],
+    reviews:[], overdueGoals:[], cases:[
+      {id:'case', employeeId:'caio', employeeName:'Caio', due:'2026-11-26', title:'Conferir admissão'},
+      {id:'later', due:'2026-12-20'},
+    ],
+    today:'2026-11-27', horizon:'2026-12-04', now,
+  });
+  assert.deepEqual(items.map(item => item.type), ['case', 'interview-review', 'updated']);
+  assert.equal(items[0].employeeId, 'caio');
+  assert.equal(items[1].application, interview);
+});

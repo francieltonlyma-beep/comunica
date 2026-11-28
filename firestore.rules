@@ -911,8 +911,20 @@ service cloud.firestore {
           && request.resource.data.category in ['experience', 'benefits', 'requirements', 'workSchedule', 'contractType']
           && request.resource.data.text is string
           && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 240;
+        function validInterviewReview(review) {
+          return review.keys().hasOnly(['experience', 'technical', 'communication', 'notes', 'reviewerId', 'reviewerName', 'updatedAt'])
+            && review.experience is int && review.experience >= 1 && review.experience <= 5
+            && review.technical is int && review.technical >= 1 && review.technical <= 5
+            && review.communication is int && review.communication >= 1 && review.communication <= 5
+            && review.notes is string && review.notes.size() > 0 && review.notes.size() <= 1200
+            && review.reviewerId == request.auth.uid && review.reviewerName is string && review.reviewerName.size() <= 200
+            && review.updatedAt == request.time;
+        }
         allow update: if kind == 'applications' && (support() || careerManager(app, company))
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewNotes', 'recruitmentUpdate', 'decisionAt', 'decisionBy', 'discardReason', 'interview', 'interviewScheduledAt', 'interviewScheduledBy', 'candidateUpdatePending', 'candidateUpdateAcknowledgedAt', 'aiAssessment', 'aiAssessmentAt', 'aiAssessmentBy', 'aiAssessmentVacancyUpdatedAt', 'stageStart'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewNotes', 'recruitmentUpdate', 'decisionAt', 'decisionBy', 'discardReason', 'interview', 'interviewScheduledAt', 'interviewScheduledBy', 'candidateUpdatePending', 'candidateUpdateAcknowledgedAt', 'aiAssessment', 'aiAssessmentAt', 'aiAssessmentBy', 'aiAssessmentVacancyUpdatedAt', 'stageStart', 'interviewReview'])
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['interviewReview'])
+            || (canEdit(app, company) && resource.data.status == 'interview' && request.resource.data.status == 'interview'
+              && validInterviewReview(request.resource.data.interviewReview)))
           && request.resource.data.get('status', '') in ['received', 'reviewing', 'preselected', 'interview', 'rejected', 'hired', 'closed']
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['stageStart'])
             || (request.resource.data.status != resource.data.get('status', 'received')
