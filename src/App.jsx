@@ -9745,7 +9745,7 @@ const notificationsToShow = [...notificationItems]
       {authReady && currentUser && activeCompany && (!dbUser || liveDataStatus.companyId !== activeCompany.id || ['users', 'messages', 'activities'].some(name => liveDataStatus[name] !== 'ready')) && <div role="status" className="sticky top-0 z-[10079] flex flex-wrap items-center justify-center gap-3 bg-amber-100 px-4 py-3 text-xs font-semibold text-amber-950"><span>{Object.values(liveDataStatus).includes('error') ? 'Não foi possível sincronizar os dados da empresa. Os números exibidos podem estar desatualizados.' : 'Aguardando dados atualizados da empresa. Os números exibidos podem estar desatualizados.'}</span><button type="button" onClick={async () => { try { if (!auth.currentUser) { await signOut(auth); return; } await auth.currentUser.getIdToken(true); window.location.reload(); } catch { await signOut(auth); } }} className="rounded-lg bg-amber-900 px-3 py-1.5 font-bold text-white">Tentar reconectar</button><button type="button" onClick={handleUserLogout} className="rounded-lg border border-amber-800 px-3 py-1.5 font-bold text-amber-950">Entrar novamente</button></div>}
 
 
-<header className="sticky top-0 z-40 border-b border-blue-100 bg-gradient-to-r from-white via-white to-cyan-50/80 pt-[env(safe-area-inset-top)] text-slate-800 shadow-[0_8px_30px_rgba(15,23,42,0.06)] backdrop-blur">
+<header className="relative z-40 border-b border-blue-100 bg-gradient-to-r from-white via-white to-cyan-50/80 pt-[env(safe-area-inset-top)] text-slate-800 shadow-[0_8px_30px_rgba(15,23,42,0.06)] backdrop-blur">
 
         <div className="relative z-10 mx-auto grid min-h-[4.5rem] w-full max-w-7xl grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 px-3 pb-2 sm:flex sm:flex-wrap sm:justify-between sm:gap-x-3 sm:gap-y-2 sm:px-4 sm:py-2">
           <button type="button" onClick={() => setActiveTab(isIntegraWorkspace ? 'integra' : 'dashboard')} className="group col-start-1 row-start-1 flex min-w-0 items-center gap-3 rounded-2xl p-1 text-left transition hover:bg-white/70">
@@ -9966,7 +9966,7 @@ const notificationsToShow = [...notificationItems]
       <div className="relative mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 py-5 pb-[calc(env(safe-area-inset-bottom)+1.25rem)] md:flex-row">
 
         {/* 2. BARRA LATERAL ESQUERDA (O Menu Correto) */}
-        <aside id="comunica-main-menu" data-tour="platform-menu" className={`${sidebarCollapsed ? 'sm:w-20' : 'sm:w-72'} h-full w-full overflow-y-auto pb-24 transition-all duration-300 sm:sticky sm:top-20 sm:max-h-[calc(100vh-6rem)] ${
+        <aside id="comunica-main-menu" data-tour="platform-menu" className={`${sidebarCollapsed ? 'sm:w-20' : 'sm:w-72'} h-full w-full overflow-y-auto pb-24 transition-all duration-300 sm:sticky sm:top-[calc(env(safe-area-inset-top)+1rem)] sm:max-h-[calc(100dvh-env(safe-area-inset-top)-2rem)] ${
           mobileMenuOpen ? 'fixed inset-0 z-50 h-[100dvh] overflow-y-auto bg-slate-100 p-5 pt-[calc(env(safe-area-inset-top)+1rem)] pb-[calc(env(safe-area-inset-bottom)+1.25rem)] pl-[max(1.25rem,env(safe-area-inset-left))] pr-[max(1.25rem,env(safe-area-inset-right))]' : 'hidden sm:block'
         }`}>
                     {/* Botão fechar no mobile */}
