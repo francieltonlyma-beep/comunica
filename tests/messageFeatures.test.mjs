@@ -117,3 +117,13 @@ test('push notifications request immediate Android and web delivery', () => {
   assert.ok((source.match(/priority: ["']high["']/g) || []).length >= 3);
   assert.ok((source.match(/Urgency: ["']high["']/g) || []).length >= 3);
 });
+
+
+test('measures delivery on the São Paulo calendar day across midnight UTC', () => {
+  const dueDate = '2026-11-20';
+  const activity = { status: 'resolved', dueDate };
+  const inTime = { ...activity, resolvedAt: Date.parse('2026-11-21T02:59:59Z') };
+  const late = { ...activity, resolvedAt: Date.parse('2026-11-21T03:00:00Z') };
+  assert.equal(activityProductivityMetrics([inTime], dueDate).onTimeRate, 100);
+  assert.equal(activityProductivityMetrics([late], dueDate).onTimeRate, 0);
+});

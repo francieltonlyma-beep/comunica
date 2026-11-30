@@ -5,6 +5,7 @@ import {
   Bytes,
   collection,
   doc,
+  deleteDoc,
   getDoc,
   getDocs,
   query,
@@ -158,6 +159,56 @@ try {
   await assertSucceeds(saveReview('hr', 3, { status: 'ready', decision: 'raise', note: 'Revisado' }, 'ready'));
   await assertSucceeds(saveReview('hr', 4, { nextDate: '2026-12-30', status: 'scheduled', decision: 'raise' }, 'schedule'));
   await assertFails(updateDoc(ref(client('hr'), reviewPath + '/history/1'), { note: 'Editar histórico' }));
+  const salaryPath = role => 'salaryPlans/' + role;
+  const rolePath = role => 'roles/' + role;
+  const salaryPlan = {
+    active: true, supervisor: '', effective: '2026-11-26', cct: '1800', minimum: '', base: '2000',
+    bandRate: '5', levelRate: '10', score: '80', months: '12', overrides: Array(9).fill(''),
+  };
+  function saveSalary(uid, role, revision, plan = salaryPlan, { history = String(revision), coordinate = true } = {}) {
+    const db = client(uid);
+    const batch = writeBatch(db);
+    const value = { plan, revision, updatedAt: serverTimestamp(), updatedBy: uid };
+    batch.set(ref(db, salaryPath(role)), value);
+    if (history) batch.set(ref(db, salaryPath(role) + '/history/' + history), value);
+    if (coordinate) batch.set(ref(db, 'salaryPlanCoordination/current'), { updatedAt: serverTimestamp() });
+    return batch.commit();
+  }
+  const adminDb = client('admin');
+  for (const name of ['a', 'b', 'c', 'free', 'pair-a', 'pair-b']) {
+    await assertSucceeds(setDoc(ref(adminDb, rolePath(name)), { name }));
+  }
+  await assertFails(saveSalary('hr', 'a', 1, salaryPlan, { history: '' }));
+  await assertFails(saveSalary('hr', 'a', 1, salaryPlan, { history: 'wrong' }));
+  await assertFails(saveSalary('hr', 'a', 1, salaryPlan, { coordinate: false }));
+  await assertFails(saveSalary('general', 'a', 1));
+  await assertFails(saveSalary('hr', 'a', 1, { ...salaryPlan, base: '-1' }));
+  await assertFails(saveSalary('hr', 'a', 1, { ...salaryPlan, overrides: ['1000', ...Array(8).fill('')] }));
+  await assertFails(saveSalary('hr', 'a', 1, { ...salaryPlan, supervisor: 'a' }));
+  await assertFails(saveSalary('hr', 'a', 1, { ...salaryPlan, supervisor: 'missing' }));
+  await assertSucceeds(saveSalary('hr', 'a', 1, { ...salaryPlan, supervisor: 'b' }));
+  const savedPlan = await getDoc(ref(adminDb, salaryPath('a')));
+  const savedHistory = await getDoc(ref(adminDb, salaryPath('a') + '/history/1'));
+  assert.deepEqual(savedPlan.data(), savedHistory.data());
+  await assertFails(saveSalary('admin', 'a', 1));
+  await assertFails(getDoc(ref(client('general'), salaryPath('a'))));
+  await assertFails(getDoc(ref(client('hr', 'other'), salaryPath('a'))));
+  await assertFails(saveSalary('admin', 'b', 1, { ...salaryPlan, supervisor: 'a' }));
+  const reciprocal = await Promise.allSettled([
+    saveSalary('hr', 'pair-a', 1, { ...salaryPlan, supervisor: 'pair-b' }),
+    saveSalary('admin', 'pair-b', 1, { ...salaryPlan, supervisor: 'pair-a' }),
+  ]);
+  assert.equal(reciprocal.filter(result => result.status === 'fulfilled').length, 1);
+  await assertFails(deleteDoc(ref(adminDb, rolePath('a'))));
+  await assertFails(updateDoc(ref(adminDb, rolePath('a')), { mergedIntoRoleId: 'b' }));
+  await assertSucceeds(updateDoc(ref(adminDb, rolePath('a')), { name: 'Cargo atualizado' }));
+  await assertSucceeds(deleteDoc(ref(adminDb, rolePath('free'))));
+  await assertSucceeds(saveSalary('hr', 'pdi-company-standard-v1', 1));
+  await assertSucceeds(saveSalary('hr', 'c', 1, {
+    active: true, supervisor: 'b', effective: '', cct: '', minimum: '', base: '',
+    bandRate: '', levelRate: '', score: '', months: '', overrides: Array(9).fill(''), hierarchyOnly: true,
+  }));
+
   console.log('Acesso por empresa e permissão, histórico, PDFs, concorrência e delegação validados.');
 } finally {
   await env.cleanup();
