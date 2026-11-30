@@ -118,7 +118,7 @@ import { Capacitor } from '@capacitor/core';
 import { FirebaseMessaging } from '@capacitor-firebase/messaging';
 import { initializeApp, deleteApp } from 'firebase/app';
 import { getAuth, signInWithCustomToken, onAuthStateChanged, signOut, setPersistence, browserLocalPersistence, inMemoryPersistence } from 'firebase/auth';
-import { getFirestore, doc, getDoc, collection, query, where, or, orderBy, getDocs, addDoc, deleteDoc, updateDoc,setDoc, onSnapshot, writeBatch, arrayUnion, arrayRemove, FieldPath, serverTimestamp, runTransaction, getDocsFromServer, getDocFromServer } from 'firebase/firestore';
+import { getFirestore, doc, getDoc, collection, query, where, or, orderBy, limit, getDocs, addDoc, deleteDoc, updateDoc,setDoc, onSnapshot, writeBatch, arrayUnion, arrayRemove, FieldPath, serverTimestamp, runTransaction, getDocsFromServer, getDocFromServer } from 'firebase/firestore';
 import { getStorage, ref, uploadBytesResumable, getDownloadURL, getBlob, deleteObject } from 'firebase/storage';
 import { deleteToken, getMessaging, getToken, isSupported as isMessagingSupported, onMessage } from 'firebase/messaging';
 import { getFunctions, httpsCallable } from 'firebase/functions';
@@ -5655,6 +5655,28 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
     }
   };
 
+  async function checkRoleSalaryLinks(roleId) {
+    const plans = getTenantCollection('salaryPlans');
+    const coordination = doc(getTenantCollection('salaryPlanCoordination'), 'current');
+    // Capture the coordination timestamp before checking links so a concurrent plan write invalidates the result.
+    const checkpoint = (await getDocFromServer(coordination)).data()?.updatedAt;
+    const [plan, subordinates] = await Promise.all([
+      getDocFromServer(doc(plans, roleId)),
+      getDocsFromServer(query(plans, where('plan.supervisor', '==', roleId), limit(1))),
+    ]);
+    if (plan.exists() || !subordinates.empty) {
+      throw new Error(plan.exists()
+        ? 'Este cargo tem um plano salarial ou histórico de hierarquia. Mantenha o cadastro para preservar as revisões. Você pode inativar o plano.'
+        : 'Este cargo é superior de outros cargos. Reatribua os subordinados na hierarquia antes de continuar.');
+    }
+    return async transaction => {
+      const current = (await transaction.get(coordination)).data()?.updatedAt;
+      if (checkpoint ? !current?.isEqual(checkpoint) : current) {
+        throw new Error('Os planos salariais mudaram durante a consulta. Tente novamente.');
+      }
+    };
+  }
+
   const handleMergeRole = async (source, target) => {
     if (!currentUser?.isAdmin || roleSaveInFlight.current) return;
     const sectorNames = role => getRoleDepts(role).map(id => departmentsList.find(dept => dept.id === id)?.name || id).join(', ') || 'sem setor';
@@ -5666,16 +5688,18 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
       const users = getTenantCollection('users');
       const directory = getTenantCollection('userDirectory');
       const vacancies = getTenantCollection('vacancies');
-      const [userSnapshot, vacancySnapshot] = await Promise.all([
-        source.name === target.name ? null : getDocsFromServer(users),
+      const [userSnapshot, vacancySnapshot, verifySalaryLinks] = await Promise.all([
+        getDocsFromServer(users),
         getDocsFromServer(query(vacancies, where('roleId', '==', source.id))),
+        checkRoleSalaryLinks(source.id),
       ]);
       const userRefs = (userSnapshot?.docs || [])
-        .filter(item => item.data().role === source.name)
+        .filter(item => item.data().roleId === source.id || (source.name !== target.name && item.data().role === source.name))
         .map(item => item.ref);
 
       if (2 + 2 * userRefs.length + vacancySnapshot.size > 500) throw new Error('Há muitos vínculos para unificar de uma vez.');
       await runTransaction(db, async transaction => {
+        await verifySalaryLinks(transaction);
         const sourceRef = doc(roles, source.id);
         const targetRef = doc(roles, target.id);
         const vacancyRefs = vacancySnapshot.docs.map(item => item.ref);
@@ -5690,8 +5714,10 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
         transaction.update(sourceRef, { mergedIntoRoleId: target.id });
         for (const user of records.slice(0, userRefs.length)) {
           const data = user.data();
-          if (!data || data.role !== source.name || !getRoleUsers(mergedRole, [source, target], [{ ...data, id: user.id }], getUserDepts).length) continue;
-          transaction.update(user.ref, { role: target.name });
+          if (!data) continue;
+          const linkedById = data.roleId === source.id;
+          if (!linkedById && (data.role !== source.name || !getRoleUsers(mergedRole, [source, target], [{ ...data, id: user.id }], getUserDepts).length)) continue;
+          transaction.update(user.ref, linkedById ? { role: target.name, roleId: target.id } : { role: target.name });
           transaction.set(doc(directory, user.id), publicDirectoryProfile({ id: user.id, role: target.name }), { merge: true });
         }
         for (const vacancy of records.slice(userRefs.length)) {
@@ -5735,9 +5761,15 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
         return;
       }
       if (!window.confirm(`Excluir o cargo "${current.name}"?`)) return;
-      if (await removeDoc('roles', current.id)) triggerNotification(`Cargo "${current.name}" removido do sistema.`);
-    } catch {
-      triggerNotification('Não foi possível verificar os vínculos do cargo. Tente novamente.', 'error');
+      const verifySalaryLinks = await checkRoleSalaryLinks(current.id);
+      await runTransaction(db, async transaction => {
+        await verifySalaryLinks(transaction);
+        transaction.delete(doc(getTenantCollection('roles'), current.id));
+      });
+      void recordAuditEvent({ action: 'record.deleted', collectionName: 'roles', documentId: current.id });
+      triggerNotification(`Cargo "${current.name}" removido do sistema.`);
+    } catch (error) {
+      triggerNotification(error?.code ? 'Não foi possível verificar os vínculos ou excluir o cargo. Tente novamente.' : error?.message || 'Não foi possível excluir o cargo.', 'error');
     } finally {
       roleSaveInFlight.current = false;
       setSavingRole(false);
@@ -6412,12 +6444,12 @@ try {
     if (!meta.dueDate) return { label: 'Sem prazo', className: 'bg-slate-100 text-slate-500 border-slate-200' };
     const hasExtension = (meta.dueDateHistory || []).some(item => item.from && item.to && item.from !== item.to);
     if (meta.completedAt) {
-      const completedDay = new Date(meta.completedAt).toISOString().slice(0, 10);
+      const completedDay = hrDay(new Date(meta.completedAt));
       if (completedDay <= meta.dueDate) return { label: 'Concluída no prazo', className: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
       if (hasExtension) return { label: 'Concluída com prorrogação', className: 'bg-violet-50 text-violet-700 border-violet-200' };
       return { label: 'Concluída em atraso', className: 'bg-rose-50 text-rose-700 border-rose-200' };
     }
-    if (todayStr > meta.dueDate) return { label: 'Em atraso', className: 'bg-rose-50 text-rose-700 border-rose-200' };
+    if (hrDay() > meta.dueDate) return { label: 'Em atraso', className: 'bg-rose-50 text-rose-700 border-rose-200' };
     if (hasExtension) return { label: 'Prazo prorrogado', className: 'bg-violet-50 text-violet-700 border-violet-200' };
     return { label: 'Em andamento', className: 'bg-amber-50 text-amber-700 border-amber-200' };
   };
@@ -8234,12 +8266,13 @@ const notificationsToShow = [...notificationItems]
     return totals;
   }, { total: 0, onTime: 0, late: 0, overdue: 0, extended: 0, reopened: 0 });
   const availableActivityTemplates = activityTemplates.filter(Boolean).map(normalizeActivityTemplate).filter(template => template?.id && template?.name);
+  const serviceDay = hrDay();
   const conversationActivityRows = normMessages.filter(Boolean).map(message => {
     const activity = normalizeMessageActivity(message.activity);
     if (!activity || !message.threadId) return null;
     const metadata = getThreadMetadata(message.threadId);
-    const status = isMessageActivityOverdue(activity, todayStr) ? 'overdue' : activity.status;
-    const schedule = messageActivitySchedule(activity, todayStr);
+    const status = isMessageActivityOverdue(activity, serviceDay) ? 'overdue' : activity.status;
+    const schedule = messageActivitySchedule(activity, serviceDay);
     const assignees = activity.assigneeIds.map(userId => messageContacts.find(user => user?.id === userId)).filter(Boolean);
     const checklistCompleted = activity.checklist.filter(item => item.completed).length;
     return {
@@ -8265,8 +8298,8 @@ const notificationsToShow = [...notificationItems]
   const standaloneActivityRows = standaloneActivities.filter(Boolean).map(record => {
     const activity = normalizeMessageActivity(record);
     if (!activity) return null;
-    const status = isMessageActivityOverdue(activity, todayStr) ? 'overdue' : activity.status;
-    const schedule = messageActivitySchedule(activity, todayStr);
+    const status = isMessageActivityOverdue(activity, serviceDay) ? 'overdue' : activity.status;
+    const schedule = messageActivitySchedule(activity, serviceDay);
     const assignees = activity.assigneeIds.map(userId => messageContacts.find(user => user?.id === userId)).filter(Boolean);
     return {
       id: record.id,
@@ -8336,7 +8369,7 @@ const notificationsToShow = [...notificationItems]
     if (!row.activity.assigneeIds.length && row.status !== 'resolved') totals.unassigned += 1;
     return totals;
   }, { total: 0, active: 0, overdue: 0, resolved: 0, mine: 0, unassigned: 0, today: 0, upcoming: 0, noDue: 0 });
-  const serviceActivityProductivity = activityProductivityMetrics(serviceActivityRows.map(row => row.activity), todayStr);
+  const serviceActivityProductivity = activityProductivityMetrics(serviceActivityRows.map(row => row.activity), serviceDay);
   const serviceActivityLeaderboard = Object.values(serviceActivityRows.reduce((people, row) => {
     if (row.activity.status !== 'resolved') return people;
     const ids = row.activity.assigneeIds.length ? row.activity.assigneeIds : [row.activity.createdBy].filter(Boolean);
@@ -8355,7 +8388,7 @@ const notificationsToShow = [...notificationItems]
     const metadata = getThreadMetadata(thread.id);
     const opener = getThreadOpener(thread.id);
     const latest = thread.messages.reduce((current, message) => getMessageTimestamp(message) > getMessageTimestamp(current) ? message : current, thread.messages[0]);
-    const status = serviceRequestStatus(metadata, todayStr);
+    const status = serviceRequestStatus(metadata, serviceDay);
     return {
       id: thread.id,
       ticketNumber: Number(metadata.ticketNumber || 0),
@@ -8403,9 +8436,9 @@ const notificationsToShow = [...notificationItems]
     if (!request.assigneeId && !['completed', 'rejected'].includes(request.status)) totals.unassigned += 1;
     if (request.status === 'completed') {
       totals.completed += 1;
-      if (request.dueDate) {
+      if (request.dueDate && request.completedAt) {
         totals.completedWithDeadline += 1;
-        if (new Date(request.completedAt).toISOString().slice(0, 10) <= request.dueDate) totals.completedOnTime += 1;
+        if (hrDay(new Date(request.completedAt)) <= request.dueDate) totals.completedOnTime += 1;
       }
     }
     if (request.resolutionRating > 0) {
@@ -8420,6 +8453,26 @@ const notificationsToShow = [...notificationItems]
     averageRating: serviceMetricTotals.rated ? (serviceMetricTotals.ratingSum / serviceMetricTotals.rated).toFixed(1) : '—',
   };
 
+  const reviewDemands = [
+    ...serviceActivityRows.filter(row => row.message?.serviceRequest !== true).map(row => ({
+      ...row.activity,
+      id: row.key,
+      title: row.subject,
+      kindLabel: row.source === 'standalone' ? 'Atividade avulsa' : 'Atividade de conversa',
+      unit: row.record?.managerUnit || '',
+      manager: row.record?.assignedManager || '',
+    })),
+    ...serviceRequestRows.filter(request => request.status !== 'rejected').map(request => ({
+      id: `request:${request.id}`,
+      title: request.subject,
+      kindLabel: 'Solicitação',
+      assigneeIds: [request.assigneeId].filter(Boolean),
+      status: request.status === 'completed' ? 'resolved' : 'pending',
+      dueDate: request.dueDate,
+      resolvedAt: request.completedAt,
+      createdAt: request.createdAt,
+    })),
+  ];
   const serviceManagementRequestRows = Object.values(serviceManagementMessages.reduce((threads, message) => {
     if (!message?.threadId || message.serviceRequest !== true) return threads;
     if (!threads[message.threadId]) threads[message.threadId] = [];
@@ -8429,11 +8482,11 @@ const notificationsToShow = [...notificationItems]
     const ordered = [...messages].sort((a, b) => getMessageTimestamp(a) - getMessageTimestamp(b));
     const opener = ordered.find(message => message.senderId !== 'system') || ordered[0];
     const latest = ordered[ordered.length - 1];
-    const status = serviceRequestStatus(latest, todayStr);
+    const status = serviceRequestStatus(latest, serviceDay);
     const completedAt = Number(latest.completedAt || 0);
     const createdAt = Number(latest.serviceRequestedAt || getMessageTimestamp(opener) || 0);
     const onTime = status === 'completed' && latest.dueDate && completedAt
-      ? new Date(completedAt).toISOString().slice(0, 10) <= latest.dueDate
+      ? hrDay(new Date(completedAt)) <= latest.dueDate
       : null;
     return {
       id: latest.threadId,
@@ -8458,11 +8511,11 @@ const notificationsToShow = [...notificationItems]
     .map(message => {
       const activity = normalizeMessageActivity(message.activity);
       if (!activity) return null;
-      const status = isMessageActivityOverdue(activity, todayStr) ? 'overdue' : activity.status === 'resolved' ? 'resolved' : 'active';
+      const status = isMessageActivityOverdue(activity, serviceDay) ? 'overdue' : activity.status === 'resolved' ? 'resolved' : 'active';
       const completedAt = Number(activity.resolvedAt || 0);
       const createdAt = Number(activity.createdAt || getMessageTimestamp(message) || 0);
       const onTime = status === 'resolved' && activity.dueDate && completedAt
-        ? new Date(completedAt).toISOString().slice(0, 10) <= activity.dueDate
+        ? hrDay(new Date(completedAt)) <= activity.dueDate
         : null;
       return {
         id: message.id,
@@ -8487,7 +8540,7 @@ const notificationsToShow = [...notificationItems]
     const createdAt = Number(row.activity.createdAt || 0);
     const status = row.status === 'resolved' ? 'resolved' : row.status === 'overdue' ? 'overdue' : 'active';
     const onTime = status === 'resolved' && row.activity.dueDate && completedAt
-      ? new Date(completedAt).toISOString().slice(0, 10) <= row.activity.dueDate
+      ? hrDay(new Date(completedAt)) <= row.activity.dueDate
       : null;
     return {
       id: row.id,
@@ -11474,7 +11527,7 @@ const handleDownload = async (fileUrl, fileName) => {
               <PersonnelWorkspace key={JSON.stringify([activeCompany.id, dbUser.uid, confidentialPersonnel, localAdmissionDraft?.caseId, managementView === 'hr-action'])}
                 db={db} company={activeCompany.id} uid={dbUser.uid} employees={employeesList} departments={departmentsList}
                 confidential={confidentialPersonnel} employeeId={personnelEmployee} selectEmployee={setPersonnelEmployee}
-                roles={rolesList} reviewActivities={currentUser.isAdmin ? serviceActivityRows.map(row => row.activity) : undefined}
+                roles={rolesList} reviewActivities={currentUser.isAdmin ? reviewDemands : undefined}
                 admissionDraft={localAdmissionDraft} clearAdmissionDraft={() => setAdmissionDraft(null)}
                 activeEmployees={activeEmployees} applications={canOpenCareers ? careerIndicatorApplications : undefined}
                 now={careerNow} openApplication={openHrApplication} openGoal={openDevelopmentGoal}
@@ -11505,8 +11558,17 @@ const handleDownload = async (fileUrl, fileName) => {
                 roles={rolesList} employees={employeesList} activeEmployees={activeEmployees} today={employeeStatusDay}
                 employeeId={personnelEmployee} selectEmployee={setPersonnelEmployee} openEmployee={openTeamEmployeeView}
                 departments={departmentsList} getDepartments={getUserDepts}
-                activities={serviceActivityRows.map(row => ({ ...row.activity, id: row.key, title: row.subject, unit: row.record?.managerUnit || '', manager: row.record?.assignedManager || '' }))}
-                openActivity={id => { setActiveTab('services'); setServiceWorkspace('activities'); setSelectedServiceActivityKey(id); }} />
+                activities={reviewDemands}
+                openActivity={id => {
+                  if (id.startsWith('request:') && canOpenModule('inbox')) {
+                    setActiveTab('inbox'); openThread(id.slice('request:'.length)); return;
+                  }
+                  const row = serviceActivityRows.find(activity => activity.key === id);
+                  if (row && canOpenModule('services')) {
+                    setActiveTab('services'); setServiceWorkspace('activities'); openServiceActivityFromView(row); return;
+                  }
+                  triggerNotification('Demanda indisponível para este acesso.', 'error');
+                }} />
             </Suspense>
           )}
           {/* TAB: TEAM MANAGEMENT (ONLY FOR ADMINS) */}

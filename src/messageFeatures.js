@@ -1,3 +1,5 @@
+import { hrDay } from './personnelModel.js';
+
 export const normalizeMessageFeatureList = value => Array.isArray(value) ? [...new Set(value.filter(Boolean))] : [];
 
 export const toggleMessageUser = (value, userId) => {
@@ -189,8 +191,7 @@ export const activityProductivityMetrics = (activities = [], today = '', now = D
   const resolvedWithDueDate = resolved.filter(activity => activity.dueDate && activity.resolvedAt);
   const onTime = resolvedWithDueDate.filter(activity => {
     const completed = new Date(activity.resolvedAt);
-    const completedDate = `${completed.getFullYear()}-${String(completed.getMonth() + 1).padStart(2, '0')}-${String(completed.getDate()).padStart(2, '0')}`;
-    return completedDate <= activity.dueDate;
+    return Number.isFinite(completed.getTime()) && hrDay(completed) <= activity.dueDate;
   }).length;
   const completionDurations = resolved
     .filter(activity => activity.createdAt && activity.resolvedAt && activity.resolvedAt >= activity.createdAt)

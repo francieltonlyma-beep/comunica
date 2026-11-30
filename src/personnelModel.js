@@ -37,8 +37,8 @@ export const personnelKinds = {
     checks: ['Gestor comunicado', 'Retorno registrado'],
   },
 };
-export const hrDay = (date = new Date()) =>
-  new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' }).format(date);
+const hrDayFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' });
+export const hrDay = (date = new Date()) => hrDayFormat.format(date);
 export const displayDay = (date) => (date ? date.split('-').reverse().join('/') : '—');
 export const isInactiveEmployee = (person, today) =>
   Boolean(person.terminationDate && person.terminationDate <= today);

@@ -1,5 +1,6 @@
 import { nextSalaryBand } from './hrWorkflow.js';
 import { adjustSalaryBand, bandNames, effectiveSalaryPlan, salaryBands, salaryPosition } from './careerReview.js';
+import { hrDay } from './personnelModel.js';
 import { resolveEmployeeRole, roleNameKey } from './roleCatalog.js';
 import PurchaseSelect from './PurchaseSelect.jsx';
 import PlrSimulator from './PlrSimulator.jsx';
@@ -7,10 +8,10 @@ import SalaryHierarchy from './SalaryHierarchy.jsx';
 import SalaryExcelExport from './SalaryExcelExport.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { Managers, TeamCharts } from './TeamInsights.jsx';
-import { collection, doc, onSnapshot, runTransaction, setDoc, serverTimestamp } from 'firebase/firestore';
+import { collection, doc, limit, onSnapshot, orderBy, query, runTransaction, setDoc, serverTimestamp } from 'firebase/firestore';
 
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
-const dateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' });
+const revisionDate = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Sao_Paulo' });
 const defaults = { active: true, supervisor: '', effective: '', cct: '', minimum: '', base: '', bandRate: '', levelRate: '', score: '', months: '', overrides: Array(9).fill('') };
 const fields = [
   ['cct', 'Piso da CCT'], ['minimum', 'Salário mínimo de referência'], ['base', 'Salário-base da empresa'],
@@ -31,7 +32,7 @@ function SalaryPlan({ plans, role, roles, save, requestedBand, selectBand, markD
     const preset = role.id !== standard.id ? parameters(plans[standard.id]?.plan) : {};
     const stored = saved?.plan;
     const fields = stored?.hierarchyOnly ? { ...preset, supervisor: stored.supervisor } : stored || preset;
-    return { ...defaults, ...fields };
+    return { ...defaults, ...fields, ...(role.id === standard.id ? { supervisor: '' } : {}) };
   });
   const [revision, setRevision] = useState(saved?.revision || 0);
   const [status, setStatus] = useState('');
@@ -83,10 +84,14 @@ function SalaryPlan({ plans, role, roles, save, requestedBand, selectBand, markD
       [`${label}: ${previousBands[i] ? money.format(previousBands[i].value) + ' → ' : ''}${money.format(value)}`]);
     const summary = [`Salvar plano de ${role.name}?`, ...differences, 'O quadro será atualizado. Salários individuais registrados continuam separados.'];
     if (!window.confirm(summary.join('\n'))) return;
+    const plan = { ...draft };
+    for (const [key] of fields) {
+      if (plan[key] !== '') plan[key] = String(Number(plan[key]));
+    }
     setBusy(true);
     setStatus('');
     try {
-      await save(role.id, revision, draft);
+      await save(role.id, revision, plan);
       setRevision(revision + 1);
       setOriginal(draft);
       markDirty(false);
@@ -103,8 +108,8 @@ function SalaryPlan({ plans, role, roles, save, requestedBand, selectBand, markD
     if (!source) return;
     markDirty();
     const { cct, minimum, base, bandRate, levelRate, score, months } = source;
-    setDraft(previous => ({ ...previous, cct, minimum, base, bandRate, levelRate, score, months, ...(full ? { overrides: [...(source.overrides || [])] } : {}) }));
-    setStatus('Parâmetros copiados para este rascunho. Confira a matriz antes de salvar.');
+    setDraft(previous => ({ ...previous, cct, minimum, base, bandRate, levelRate, score, months, ...(full ? { overrides: bandNames.map((_, index) => source.overrides?.[index] ?? '') } : {}) }));
+    setStatus(full ? 'Matriz copiada. Revise antes de salvar.' : 'Parâmetros copiados. Os ajustes manuais deste cargo foram mantidos.');
   }
 
   return <form onSubmit={submit} className={panel}>
@@ -121,9 +126,9 @@ function SalaryPlan({ plans, role, roles, save, requestedBand, selectBand, markD
 
     <div className="grid gap-3 sm:grid-cols-3">
       <label>Situação<select className={field} value={String(draft.active)} onChange={event => change('active', event.target.value === 'true')}><option value="true">Ativo</option><option value="false">Inativo</option></select></label>
-      <label>Superior direto deste cargo<select className={field} value={draft.supervisor} onChange={event => change('supervisor', event.target.value)}><option value="">Sem cargo superior</option>{roles.filter(item => item.id !== role.id && item.id !== standard.id && !item.mergedIntoRoleId).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-      <label>Vigência<input required className={field} type="date" value={draft.effective} onChange={event => change('effective', event.target.value)} /></label>
-      {fields.map(([key, label]) => <label key={key}>{label}<input className={field} type="number" min="0" max={key === 'score' ? 100 : 10000000} step={key === 'months' ? 1 : 0.01} value={draft[key]} onChange={event => change(key, event.target.value)} /></label>)}
+      {role.id !== standard.id && <label>Superior direto deste cargo<select className={field} value={draft.supervisor} onChange={event => change('supervisor', event.target.value)}><option value="">Sem cargo superior</option>{roles.filter(item => item.id !== role.id && item.id !== standard.id && !item.mergedIntoRoleId).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
+      <label>Vigência<input required className={field} type="date" max="9999-12-31" value={draft.effective} onChange={event => change('effective', event.target.value)} /></label>
+      {fields.map(([key, label]) => <label key={key}>{label}<input className={field} type="number" min="0" max={key === 'score' ? 100 : key === 'months' ? 9999999 : 10000000} step={key === 'months' ? 1 : 0.01} value={draft[key]} onChange={event => change(key, event.target.value)} /></label>)}
     </div>
     <div className="border-t border-slate-200 pt-4">
       <h4 className="text-base font-bold">Matriz salarial · {role.name}</h4>
@@ -173,6 +178,30 @@ function SalaryPlan({ plans, role, roles, save, requestedBand, selectBand, markD
     </fieldset>
     <p role="status">{status}</p>
   </form>;
+}
+
+function SalaryPlanHistory({ db, company, roleId, employees }) {
+  const [expanded, setExpanded] = useState(false);
+  const [result, setResult] = useState(null);
+  useEffect(() => {
+    if (!expanded) return undefined;
+    const path = collection(db, 'artifacts', 'comunica-salvador', 'public', 'data', 'companies', company, 'salaryPlans', roleId, 'history');
+    return onSnapshot(query(path, orderBy('revision', 'desc'), limit(20)),
+      snapshot => setResult({ rows: snapshot.docs.map(item => item.data()) }),
+      () => setResult({ error: true }));
+  }, [db, company, roleId, expanded]);
+
+  return <details className={panel} onToggle={event => setExpanded(event.currentTarget.open)}>
+    <summary className="cursor-pointer font-semibold">Histórico do plano · últimas 20 revisões</summary>
+    {expanded && (result?.error ? <p role="alert">Não foi possível consultar as revisões.</p> :
+      !result ? <p role="status">Consultando as revisões…</p> :
+      !result.rows.length ? <p>Nenhuma revisão encontrada.</p> :
+      <ul className="space-y-2">{result.rows.map(({ plan, revision, updatedAt, updatedBy }) =>
+        <li key={revision} className="rounded-lg border p-2">
+          <strong>Revisão {revision}</strong> · {updatedAt ? revisionDate.format(updatedAt.toDate()) : 'Aguardando gravação'} · {employees.find(person => person.id === updatedBy)?.name || updatedBy}
+          {plan && !plan.hierarchyOnly && <p>Vigência {plan.effective?.split('-').reverse().join('/')} · {salaryBands(plan).map(({ label, value }) => `${label} ${money.format(value)}`).join(' | ')}</p>}
+        </li>)}</ul>)}
+  </details>;
 }
 
 function Compensation({ db, company, uid, employees, roles, records, today, employeeId, selectEmployee, openEmployee, openPlan, visible, suggestRaise }) {
@@ -324,7 +353,8 @@ export default function DpiWorkspace({ db, company, uid, roles, employees, activ
       () => setError(true));
   }, [db, company, view]);
 
-  const plansPath = ['artifacts', 'comunica-salvador', 'public', 'data', 'companies', company, 'salaryPlans'];
+  const companyPath = ['artifacts', 'comunica-salvador', 'public', 'data', 'companies', company];
+  const plansPath = [...companyPath, 'salaryPlans'];
 
   async function validateSupervisor(transaction, role, supervisor) {
     const visited = new Set([role]);
@@ -338,6 +368,7 @@ export default function DpiWorkspace({ db, company, uid, roles, employees, activ
 
   function writePlan(transaction, ref, record, plan) {
     const revision = (record?.revision || 0) + 1;
+    transaction.set(doc(db, ...companyPath, 'salaryPlanCoordination', 'current'), { updatedAt: serverTimestamp() });
     const history = doc(ref, 'history', String(revision));
     const change = { plan, revision, updatedBy: uid, updatedAt: serverTimestamp() };
     transaction.set(ref, change);
@@ -391,11 +422,11 @@ export default function DpiWorkspace({ db, company, uid, roles, employees, activ
   const inUnit = (record, id) => record.unit ? record.unit === id : employees.some(person =>
     matchingAssignees.has(person.id) && record.assigneeIds?.includes(person.id) && getDepartments(person).includes(id));
   const activityRows = activities.map(record => {
-    const completed = record.resolvedAt ? dateFormat.format(new Date(record.resolvedAt)) : '';
+    const completed = record.resolvedAt ? hrDay(new Date(record.resolvedAt)) : '';
     let status = 'open';
     if (record.status === 'resolved') status = record.dueDate && completed ? (completed <= record.dueDate ? 'ontime' : 'late') : 'unrated';
     else if (record.dueDate && record.dueDate < today) status = 'overdue';
-    const day = completed || record.dueDate || (record.createdAt ? dateFormat.format(new Date(record.createdAt)) : '');
+    const day = completed || record.dueDate || (record.createdAt ? hrDay(new Date(record.createdAt)) : '');
     return { record, status, day };
   });
   const rows = activityRows.filter(({record, day}) =>
@@ -405,7 +436,7 @@ export default function DpiWorkspace({ db, company, uid, roles, employees, activ
     && (!from || day >= from)
     && (!to || (day && day <= to))
   );
-  const metrics = [['all', 'Atividades'], ['ontime', 'No prazo'], ['late', 'Concluídas com atraso'], ['overdue', 'Abertas vencidas']];
+  const metrics = [['all', 'Demandas'], ['ontime', 'No prazo'], ['late', 'Concluídas com atraso'], ['overdue', 'Abertas vencidas']];
   const hasFilters = Boolean(employee || unit || filterRole || manager || from || to || slice || metric !== 'all');
   const selectedEmployee = employees.find(person => person.id === employee);
   const indicatorPeople = selectedEmployee && !sortedEmployees.some(person => person.id === selectedEmployee.id)
@@ -425,7 +456,7 @@ export default function DpiWorkspace({ db, company, uid, roles, employees, activ
   return <section className="space-y-4 text-sm text-slate-900">
     {view === 'performance' && <section className={panel}>
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <h3 className="text-lg font-bold">Indicadores de atividades</h3>
+        <h3 className="text-lg font-bold">Indicadores da Central de Serviços</h3>
         {hasFilters && <button type="button" className="font-semibold text-blue-800 hover:underline" onClick={clearFilters}>Limpar filtros</button>}
       </div>
       <label>Colaborador<PurchaseSelect searchPlaceholder="Buscar por nome" label="Colaborador" value={employee} onChange={id => { selectEmployee(id); setSlice(null); }}
@@ -450,7 +481,7 @@ export default function DpiWorkspace({ db, company, uid, roles, employees, activ
           <strong className="mt-2 text-4xl tabular-nums text-blue-950">{evaluated ? `${Math.round(onTime / evaluated * 100)}%` : '—'}</strong>
           <span className="mt-1 text-slate-700">{onTime} de {evaluated} conclusões com prazo e data de entrega</span>
         </div>
-        <div className="space-y-2" role="group" aria-label="Gráfico de atividades por situação">{metrics.map(([key, label], index) => {
+        <div className="space-y-2" role="group" aria-label="Gráfico de demandas por situação">{metrics.map(([key, label], index) => {
           const count = key === 'all' ? chartRows.length : chartRows.filter(row => row.status === key).length;
           const colors = ['bg-[var(--comunica-chart-series)]', 'bg-emerald-600', 'bg-amber-500', 'bg-rose-600'];
           return <button key={key} type="button" aria-pressed={metric === key} onClick={() => setMetric(key)} className="block w-full rounded-xl border border-slate-200 p-2.5 text-left aria-pressed:border-blue-600 aria-pressed:bg-blue-50">
@@ -461,7 +492,7 @@ export default function DpiWorkspace({ db, company, uid, roles, employees, activ
       </div>
       <TeamCharts employees={employees} rows={rows} departments={departments.filter(d => !unit || unit === d.id)} inUnit={inUnit} select={value => { setSlice(value); setMetric('all'); }} />
       <details open><summary className="cursor-pointer font-semibold">{metrics.find(([key]) => key === metric)?.[1]} · {selectedRows.length} registros</summary>
-        {selectedRows.length ? <ul className="mt-2 max-h-64 space-y-1 overflow-y-auto">{selectedRows.map(({ record }) => <li key={record.id}><button type="button" onClick={() => openActivity(record.id)} className="w-full rounded-lg border p-2 text-left hover:bg-blue-50">{record.title} · {record.dueDate || 'Sem prazo'}</button></li>)}</ul> : <p className="mt-2 text-slate-600">Nenhuma atividade neste recorte.</p>}
+        {selectedRows.length ? <ul className="mt-2 max-h-64 space-y-1 overflow-y-auto">{selectedRows.map(({ record }) => <li key={record.id}><button type="button" onClick={() => openActivity(record.id)} className="w-full rounded-lg border p-2 text-left hover:bg-blue-50">{record.title}{record.kindLabel ? ` · ${record.kindLabel}` : ''} · {record.dueDate || 'Sem prazo'}</button></li>)}</ul> : <p className="mt-2 text-slate-600">Nenhuma demanda neste recorte.</p>}
       </details>
     </section>}
     {view === 'performance' && <details className={panel}>
@@ -504,6 +535,7 @@ export default function DpiWorkspace({ db, company, uid, roles, employees, activ
         {currentRole &&
           <SalaryPlan key={`${roleId}:${editRequest}`} role={currentRole} roles={choices} plans={records} save={save} requestedBand={requestedBand} selectBand={setRequestedBand} markDirty={markSalaryDirty} />}
       </section>
+      {currentRole && records[roleId] && <SalaryPlanHistory key={roleId} {...{ db, company, roleId, employees }} />}
       </div>
       <div hidden={salaryView !== 'compensation'}>
         <Compensation {...{db, company, uid, roles, records, today, employeeId, selectEmployee, openEmployee}}

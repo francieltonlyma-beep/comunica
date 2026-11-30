@@ -809,7 +809,12 @@ service cloud.firestore {
           || resource.data.get('requesterId', '') == request.auth.uid || resource.data.get('targetUserId', '') == request.auth.uid);
         allow read: if kind == 'documents' && documentAudience(app, company, resource.data);
         allow read: if kind == 'applications' && (support() || careerManager(app, company));
-        allow write: if kind in ['departments', 'roles', 'settings', 'events', 'presence'] && manages(app, company) && !(kind == 'settings' && id in ['integra-access','purchase-approval']) && !(kind == 'settings' && id == 'schedule-rules' && request.method == 'delete');
+        allow create: if kind == 'roles' && manages(app, company);
+        allow update: if kind == 'roles' && manages(app, company)
+          && (request.resource.data.get('mergedIntoRoleId', '') == resource.data.get('mergedIntoRoleId', '')
+            || !existsAfter(salaryPlanPath(id)));
+        allow delete: if kind == 'roles' && manages(app, company) && !existsAfter(salaryPlanPath(id));
+        allow create, update, delete: if kind in ['departments', 'settings', 'events', 'presence'] && manages(app, company) && !(kind == 'settings' && id in ['integra-access','purchase-approval']) && !(kind == 'settings' && id == 'schedule-rules' && request.method == 'delete');
         allow create, update: if kind == 'presence' && access(company) && (
           (scheduleManager(app, company) && canManageCalendar(app, company))
           || (canPublishAbsenceForOthers(app, company) && request.resource.data.get('status', '') == 'Férias'
@@ -1141,21 +1146,78 @@ service cloud.firestore {
           && changeId == request.resource.data.person + '_' + request.resource.data.effective
           && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;
       }
+      function salaryPlanPath(role) {
+        return /databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/salaryPlans/$(role);
+      }
+      function salaryPlanCoordinationPath() {
+        return /databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/salaryPlanCoordination/current;
+      }
+      function activeSalaryRole(role) {
+        let rolePath = /databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/roles/$(role);
+        return existsAfter(rolePath) && getAfter(rolePath).data.get('mergedIntoRoleId', '') == '';
+      }
+      function salaryDecimal(value, maximum) {
+        return value is string && (value == '' || (
+          value.matches('^[0-9]{1,8}([.][0-9]{1,2})?$') && float(value) <= maximum));
+      }
+      function salaryValue(value) { return value == '' ? 0 : float(value); }
+      function salaryOverride(value, cct, minimum, base) {
+        return salaryDecimal(value, 10000000) && (value == '' || (
+          float(value) >= cct && float(value) >= minimum && float(value) >= base));
+      }
+      function validSalaryAmounts(plan) {
+        let cct = salaryValue(plan.cct);
+        let minimum = salaryValue(plan.minimum);
+        let base = salaryValue(plan.base);
+        let values = plan.overrides;
+        return (cct > 0 || minimum > 0 || base > 0)
+          && salaryOverride(values[0], cct, minimum, base) && salaryOverride(values[1], cct, minimum, base)
+          && salaryOverride(values[2], cct, minimum, base) && salaryOverride(values[3], cct, minimum, base)
+          && salaryOverride(values[4], cct, minimum, base) && salaryOverride(values[5], cct, minimum, base)
+          && salaryOverride(values[6], cct, minimum, base) && salaryOverride(values[7], cct, minimum, base)
+          && salaryOverride(values[8], cct, minimum, base);
+      }
+      function validSalaryPlan(plan, role) {
+        let supervisor = plan.supervisor;
+        let hierarchyOnly = plan.get('hierarchyOnly', false);
+        return plan.keys().hasOnly(['active','supervisor','effective','cct','minimum','base','bandRate','levelRate','score','months','overrides','hierarchyOnly'])
+          && plan.active is bool && hierarchyOnly is bool
+          && (role == 'pdi-company-standard-v1' ? supervisor == '' && !hierarchyOnly : activeSalaryRole(role))
+          && supervisor is string && (supervisor == '' || (
+            supervisor != role && supervisor != 'pdi-company-standard-v1' && activeSalaryRole(supervisor)
+            && (!existsAfter(salaryPlanPath(supervisor)) || getAfter(salaryPlanPath(supervisor)).data.plan.supervisor != role)))
+          && plan.effective is string && hrDate(plan.effective)
+          && salaryDecimal(plan.cct, 10000000) && salaryDecimal(plan.minimum, 10000000) && salaryDecimal(plan.base, 10000000)
+          && salaryDecimal(plan.bandRate, 10000000) && salaryDecimal(plan.levelRate, 10000000) && salaryDecimal(plan.score, 100)
+          && plan.months is string && (plan.months == '' || plan.months.matches('^[0-9]{1,7}$'))
+          && plan.overrides is list && plan.overrides.size() == 9
+          && (hierarchyOnly ? plan.effective == '' && plan.cct == '' && plan.minimum == '' && plan.base == ''
+            && plan.bandRate == '' && plan.levelRate == '' && plan.score == '' && plan.months == ''
+            && plan.overrides == ['', '', '', '', '', '', '', '', '']
+            : plan.effective != '' && validSalaryAmounts(plan));
+      }
+      match /salaryPlanCoordination/current {
+        allow read: if personnelAccess(true);
+        allow create, update: if personnelAccess(true) && request.resource.data.keys().hasOnly(['updatedAt'])
+          && request.resource.data.updatedAt == request.time;
+      }
       match /salaryPlans/{roleId} {
         allow read: if personnelAccess(true);
         allow create, update: if personnelAccess(true)
-          && (roleId == 'pdi-company-standard-v1' || exists(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/roles/$(roleId)))
           && request.resource.data.keys().hasOnly(['plan', 'revision', 'updatedBy', 'updatedAt'])
-          && request.resource.data.plan is map
+          && request.resource.data.plan is map && validSalaryPlan(request.resource.data.plan, roleId)
           && request.resource.data.updatedBy == request.auth.uid
           && request.resource.data.updatedAt == request.time
           && request.resource.data.revision is int
-          && request.resource.data.revision == (resource == null ? 1 : resource.data.revision + 1);
+          && request.resource.data.revision == (resource == null ? 1 : resource.data.revision + 1)
+          && getAfter(salaryPlanCoordinationPath()).data.updatedAt == request.time
+          && getAfter(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/salaryPlans/$(roleId)/history/$(string(request.resource.data.revision))).data == request.resource.data;
         match /history/{revision} {
           allow read: if personnelAccess(true);
           allow create: if personnelAccess(true)
             && request.resource.data.updatedAt == request.time
-            && request.resource.data == getAfter(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/salaryPlans/$(roleId)).data;
+            && revision == string(request.resource.data.revision)
+            && request.resource.data == getAfter(salaryPlanPath(roleId)).data;
         }
       }
       function timePilotEnabled() {
