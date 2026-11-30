@@ -11,8 +11,10 @@ after(() => deleteApp(app));
 
 const owner = {uid: 'owner', token: {}};
 const internal = {uid: 'member', token: {}};
-const verified = {uid: 'guest-verified', token: {phone_number: '+5545999000000', firebase: {sign_in_provider: 'phone'}}};
-const anotherPhone = {...verified, uid: 'another-guest'};
+const guestPhone = '+5545999000000';
+const whatsappPhone = '(45) 99900-0001';
+const guestSecret = 'a'.repeat(64);
+const otherSecret = 'b'.repeat(64);
 
 async function fixture(companyId, properties = {}) {
   const threadId = 'thread-123';
@@ -32,18 +34,38 @@ async function fixture(companyId, properties = {}) {
   return {call, anchor, base, thread, messages, asMember, threadId};
 }
 
-test('convite de uso individual exige telefone confirmado e limita dados e mensagens à conversa', async () => {
+test('convite exige aprovação do autor com o número e o código recebidos pelo WhatsApp', async () => {
   const {call, asMember, thread, messages} = await fixture('guest-case');
-  await assert.rejects(call('create', asMember(internal)), {code: 'permission-denied'});
-  const {invite} = await call('create', asMember(owner));
-  const key = {inviteId: invite.id};
-  assert.deepEqual(await call('inspect', undefined, key), {available: true});
-  await assert.rejects(call('join', {...verified, token: {...verified.token, firebase: {sign_in_provider: 'custom'}}},
-    {...key, name: 'Convidada'}), {code: 'unauthenticated'});
-  await assert.rejects(call('read', verified, key), {code: 'permission-denied'});
-  const view = await call('join', verified, {...key, name: '  Convidada Externa  '});
-  assert.deepEqual(view, {subject: 'Assunto', closed: false, messages: []});
-  await assert.rejects(call('join', anotherPhone, {...key, name: 'Outra pessoa'}), {code: 'permission-denied'});
+  const host = asMember(owner);
+  await assert.rejects(call('create', asMember(internal), {whatsappPhone}), {code: 'permission-denied'});
+  await assert.rejects(call('create', host, {whatsappPhone: '12'}), {code: 'invalid-argument'});
+  const {invite} = await call('create', host, {whatsappPhone});
+  const key = {inviteId: invite.id, guestSecret};
+  await assert.rejects(call('inspect', undefined, key), {code: 'permission-denied'});
+  await assert.rejects(call('request', undefined, {...key, name: 'Convidada', phone: '12'}), {code: 'invalid-argument'});
+  const request = {...key, name: '  Convidada Externa  ', phone: guestPhone};
+  const pending = await call('request', undefined, request);
+  assert.equal(pending.waiting, true);
+  assert.match(pending.code, /^\d{8}$/);
+  assert.equal(pending.whatsappPhone, '+5545999000001');
+  assert.deepEqual(await call('request', undefined, request), pending);
+  assert.deepEqual(await call('read', undefined, key), pending);
+  assert.equal(pending.subject, undefined);
+  await assert.rejects(call('send', undefined, key), {code: 'permission-denied'});
+  await assert.rejects(call('read', undefined, {...key, guestSecret: otherSecret}), {code: 'permission-denied'});
+  const list = await call('list', host);
+  assert.equal(list.invites[0].pendingName, 'Convidada Externa');
+  assert.equal(list.invites[0].code, undefined);
+  assert.equal(list.invites[0].phone, undefined);
+
+  const approval = {inviteId: invite.id, code: pending.code, phone: '(45) 99900-0000'};
+  await assert.rejects(call('approve', asMember(internal), approval), {code: 'permission-denied'});
+  await assert.rejects(call('approve', host, {...approval, phone: '+5545999000999'}), {code: 'invalid-argument'});
+  await assert.rejects(call('approve', host, {...approval, code: '9'}), {code: 'invalid-argument'});
+  await call('approve', host, approval);
+  await assert.rejects(call('approve', host, approval), {code: 'failed-precondition'});
+  assert.deepEqual(await call('read', undefined, key), {subject: 'Assunto', closed: false, messages: []});
+  await assert.rejects(call('request', undefined, {...request, guestSecret: otherSecret}), {code: 'permission-denied'});
 
   const timestamp = Date.now();
   await Promise.all([
@@ -54,36 +76,48 @@ test('convite de uso individual exige telefone confirmado e limita dados e mensa
     messages.doc('other-thread').set({...thread, timestamp, threadId: 'thread-other', content: 'Outro assunto'}),
   ]);
   const send = {...key, clientId: 'ed3c73fb-52c0-46c3-ab46-2ca9aa186c19', text: 'Olá, equipe'};
-  await call('send', verified, send);
-  await call('send', verified, send);
-  const result = await call('read', verified, key);
+  await call('send', undefined, send);
+  await call('send', undefined, send);
+  const result = await call('read', undefined, key);
   assert.deepEqual(result.messages.map(message => message.text), ['Olá, convidada', 'Olá, equipe']);
   assert.equal(result.messages[1].mine, true);
   assert.equal(result.messages[1].sender, 'Convidada Externa (convidado)');
   const stored = (await messages.doc(result.messages[1].id).get()).data();
   assert.deepEqual(stored.participants, [owner.uid, internal.uid]);
-  assert.ok(!JSON.stringify(stored).includes(verified.token.phone_number));
+  assert.ok(!JSON.stringify(stored).includes(guestPhone));
 
   await call('revoke', asMember(owner), key);
-  await assert.rejects(call('read', verified, key), {code:'permission-denied'});
+  await assert.rejects(call('read', undefined, key), {code:'permission-denied'});
 });
 
 test('convite respeita vencimento, conclusão, liberação da aba e conversas de serviço', async () => {
   const {call, asMember, anchor, base, threadId} = await fixture('guest-limits');
-  const start = () => call('create', asMember(owner));
+  const host = asMember(owner);
+  const start = () => call('create', host, {whatsappPhone});
   const {invite} = await start();
-  const key = {inviteId: invite.id};
-  await call('join', verified, {...key, name: 'Convidada'});
+  const key = {inviteId: invite.id, guestSecret};
+  const inviteDoc = base.collection('_conversationGuests').doc(threadId).collection('invites').doc(invite.id);
+  const request = {...key, name: 'Convidada', phone: guestPhone};
+  const first = await call('request', undefined, request);
+  await call('reject', host, key);
+  assert.deepEqual(await call('read', undefined, key), {waiting: false});
+  await assert.rejects(call('approve', host, {...key, code: first.code, phone: guestPhone}), {code:'failed-precondition'});
+  const second = await call('request', undefined, request);
+  await inviteDoc.update({'pending.expiresAt': Date.now() - 1000});
+  await assert.rejects(call('approve', host, {...key, code: second.code, phone: guestPhone}), {code:'failed-precondition'});
+  const third = await call('request', undefined, request);
+  await call('approve', host, {...key, code: third.code, phone: guestPhone});
+  assert.equal((await inviteDoc.get()).get('pending'), undefined);
   await anchor.update({completedAt: Date.now()});
-  assert.equal((await call('read', verified, key)).closed, true);
-  await assert.rejects(call('send', verified, key), {code:'failed-precondition'});
+  assert.equal((await call('read', undefined, key)).closed, true);
+  await assert.rejects(call('send', undefined, key), {code:'failed-precondition'});
   await assert.rejects(start(), {code:'failed-precondition'});
   await anchor.update({completedAt: null});
   await base.collection('platformAccess').doc('tabs').set({defaultEnabled:true, tabs:{inbox:false}});
-  await assert.rejects(call('read', verified, key), {code:'permission-denied'});
+  await assert.rejects(call('read', undefined, key), {code:'permission-denied'});
   await base.collection('platformAccess').doc('tabs').set({defaultEnabled:true});
-  await base.collection('_conversationGuests').doc(threadId).collection('invites').doc(invite.id).update({expiresAt: Date.now() - 1000});
-  await assert.rejects(call('read', verified, key), {code:'permission-denied'});
+  await inviteDoc.update({expiresAt: Date.now() - 1000});
+  await assert.rejects(call('read', undefined, key), {code:'permission-denied'});
   await anchor.update({serviceRequest: true});
   await assert.rejects(start(), {code:'permission-denied'});
 });
