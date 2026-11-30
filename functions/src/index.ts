@@ -34,6 +34,7 @@ import {submitSalesLead} from './salesLeads';
 import {saveCoverageSettings} from './scheduleCoverage';
 import {isServiceOpeningMessage, isServiceRequestRecipient, canSeeSectorPost, notificationEnabled, notificationTab} from './notificationPreferences.mjs';
 import {buildPendingReminders} from './pendingReminders.mjs';
+import {conversationGuests} from './conversationGuests';
 import {approvePurchaseQuoteGroup} from './purchaseQuoteApproval';
 
 // Start writing functions
@@ -172,6 +173,9 @@ export const submitPlatformSalesContact = onCall({invoker: 'public', maxInstance
   }
   return result;
 });
+
+export const manageConversationGuests = onCall({invoker: 'public', maxInstances: 3}, async request =>
+  conversationGuests(getFirestore(), request.auth, request.data || {}));
 
 export const createConversation = onCall({invoker: 'public', maxInstances: 10}, async request => {
   if (!request.auth) throw new HttpsError('unauthenticated', 'Entre novamente para abrir uma conversa.');
@@ -990,19 +994,24 @@ const notifyMessageRecipients = async (event: CompanyNotificationEvent) => {
   }
 
   const threadId = String(content.threadId ?? "");
+  const previewText = typeof content.content === "string" ? content.content.replace(/\s+/gu, " ").trim() : "";
+  const characters = Array.from(previewText);
+  const body = characters.length > 160
+    ? `${characters.slice(0, 159).join("").trimEnd()}…`
+    : previewText || (content.attachment ? "Enviou um anexo." : "Você recebeu uma nova mensagem.");
+  const title = (typeof content.senderName === "string" && content.senderName.trim()) || "Nova mensagem no Comunica";
   const response = await getMessaging().sendEachForMulticast({
     tokens: uniqueTokens,
-    notification: {
-      title: "Nova mensagem no Comunica",
-      body: `${String(content.senderName ?? "Alguém")}: ${String(content.subject ?? content.content ?? "Você recebeu uma nova mensagem.")}`,
-    },
+    notification: {title, body},
     data: {type: "message", companyId: event.params.companyId, threadId, eventId: event.id ?? ""},
     android: {priority: "high", ttl: 60 * 60 * 1000, notification: {sound: "default"}},
     webpush: {
       headers: {Urgency: "high", TTL: "3600"},
       notification: {
-        title: "Nova mensagem no Comunica",
-        body: `${String(content.senderName ?? "Alguém")}: ${String(content.subject ?? content.content ?? "Você recebeu uma nova mensagem.")}`,
+        title,
+        body,
+        ...(threadId && content.senderId !== "system" && !content.completedAt
+          ? {actions: [{action: "reply", title: "Responder"}]} : {}),
         icon: "/pwa/icon-192.png",
         tag: `comunica-message-${threadId || event.id || "new"}`,
         renotify: true,

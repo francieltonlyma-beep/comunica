@@ -20,7 +20,10 @@ test('a mensagem web leva título e conteúdo também no bloco específico do Sa
     functionsSource.indexOf('const notifyMessageRecipients'),
     functionsSource.indexOf('type MessageActivityData'),
   );
-  assert.match(messagePush, /webpush:[\s\S]*notification: \{[\s\S]*title: "Nova mensagem no Comunica"/);
+  assert.match(messagePush, /const title = .*content\.senderName/);
+  assert.match(messagePush, /const previewText = .*content\.content/);
+  assert.match(messagePush, /notification: \{title, body\}/);
+  assert.match(messagePush, /webpush:[\s\S]*notification: \{\s*title,\s*body,/);
   assert.match(messagePush, /icon: "\/pwa\/icon-192\.png"/);
 });
 

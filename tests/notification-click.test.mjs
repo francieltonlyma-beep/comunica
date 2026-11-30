@@ -31,11 +31,12 @@ function loadWorker(existingWindow) {
   return {handlers, opened, sent, get focused() { return focused; }};
 }
 
-function click(worker, type = 'message', data = {}) {
+function click(worker, type = 'message', data = {}, action = '') {
   let waiting;
   let stopped = 0;
   let closed = 0;
   const event = {
+    action,
     notification: {
       data: {FCM_MSG: {data: {type, companyId: 'company-123', threadId: 'thread-456', ...data}}},
       close() { closed++; },
@@ -67,6 +68,20 @@ test('message click opens a deep link when no site tab exists', async () => {
   assert.equal(url.origin, 'https://comunica-info.web.app');
   assert.equal(url.searchParams.get('messageCompany'), 'company-123');
   assert.equal(url.searchParams.get('messageThread'), 'thread-456');
+  assert.equal(url.searchParams.has('messageReply'), false);
+});
+
+test('reply action opens the same conversation and requests focus on its composer', async () => {
+  const existing = loadWorker(true);
+  await click(existing, 'message', {}, 'reply').waiting;
+  assert.equal(existing.sent[0].threadId, 'thread-456');
+  assert.equal(existing.sent[0].reply, true);
+
+  const fresh = loadWorker(false);
+  await click(fresh, 'message', {}, 'reply').waiting;
+  const params = new URL(fresh.opened[0]).searchParams;
+  assert.equal(params.get('messageThread'), 'thread-456');
+  assert.equal(params.get('messageReply'), '1');
 });
 
 test('other notification types remain with the Firebase handler', () => {
