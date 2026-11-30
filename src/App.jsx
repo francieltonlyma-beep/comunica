@@ -21,6 +21,7 @@ import ScheduleShiftEditor from './ScheduleShiftEditor.jsx';
 import { normalizeScheduleShifts, validateScheduleShifts } from './scheduleShifts.js';
 import { CoverageRequirementEditor } from './ScheduleCoveragePanel.jsx';
 import { scopedScheduleSource } from './scheduleScope.js';
+import ConversationInvites from './ConversationInvites.jsx';
 import React, { Suspense, lazy, useState, useEffect, useEffectEvent, useRef, useCallback } from 'react';
 const ScheduleConfigurationAudit = lazy(() => import('./ScheduleConfigurationAudit.jsx'));
 import { employeeRoleOptions, getRoleDepts, getRoleUsers, matchingRoles, mergeRoleFields, resolveEmployeeRole, roleNameKey } from './roleCatalog.js';
@@ -1055,6 +1056,8 @@ const handleDownload = async (fileOrUrl, fallbackName = "anexo") => {
   // Novos Estados para o Chat com Suporte a Grupos e Anexos
   const [isComposingMsg, setIsComposingMsg] = useState(false);
   const [activeThreadId, setActiveThreadId] = useState(null);
+  const [notificationReplyThreadId, setNotificationReplyThreadId] = useState('');
+  const inboxSurfaceRef = useRef(null);
   const [threadHeaderExpanded, setThreadHeaderExpanded] = useState(false);
   const [pendingThreadDueDate, setPendingThreadDueDate] = useState('');
   const [showResolutionEvaluation, setShowResolutionEvaluation] = useState(false);
@@ -1119,7 +1122,7 @@ const handleDownload = async (fileOrUrl, fallbackName = "anexo") => {
     const activityCompany = params.get('activityCompany');
     const activityId = params.get('activityId');
     if (activityCompany && activityId) return {companyId: activityCompany, activityId};
-    return companyId && threadId ? {companyId, threadId, messageId} : null;
+    return companyId && threadId ? {companyId, threadId, messageId, reply: params.get('messageReply') === '1'} : null;
   });
   const [pendingPurchaseNavigation, setPendingPurchaseNavigation] = useState(() => {
     const params = new URLSearchParams(window.location.search);
@@ -1440,6 +1443,25 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
     setShowAddParticipant(false);
     setShowThreadInfoPanel(false);
   }, [activeThreadId]);
+  const viewingInboxThread = Boolean(activeThreadId && !isComposingMsg && (activeTab === 'inbox' || showMessagesModal));
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const surface = inboxSurfaceRef.current;
+    if (!viewingInboxThread || !viewport || !surface) return;
+    const updateViewport = () => {
+      surface.style.setProperty('--inbox-viewport-height', `${viewport.height}px`);
+      surface.style.setProperty('--inbox-viewport-top', `${viewport.offsetTop}px`);
+    };
+    updateViewport();
+    viewport.addEventListener('resize', updateViewport);
+    viewport.addEventListener('scroll', updateViewport);
+    return () => {
+      viewport.removeEventListener('resize', updateViewport);
+      viewport.removeEventListener('scroll', updateViewport);
+      surface.style.removeProperty('--inbox-viewport-height');
+      surface.style.removeProperty('--inbox-viewport-top');
+    };
+  }, [viewingInboxThread, activeTab]);
   const [chatInput, setChatInput] = useState('');
   const [isChatLoading, setIsChatLoading] = useState(false);
 
@@ -1879,6 +1901,9 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
             // Não criamos uma segunda notificação dentro do aplicativo.
             const eventId = notification?.data?.eventId;
             if (!isPushEnabled(notification?.data) || !shouldDisplayPush(eventId)) return;
+            if (notification?.data?.type === 'message') {
+              triggerNotification([notification.title, notification.body].filter(Boolean).join(' · ') || 'Nova mensagem no Comunica');
+            }
             if (['message_deadline', 'activity_deadline'].includes(notification?.data?.type)) {
               sendNativeNotification(notification.title || 'Prazo no Comunica', notification.body || 'Uma atividade exige sua atenção.');
             }
@@ -1943,7 +1968,10 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
             const eventId = payload.data?.eventId || payload.messageId;
             const isCareerNotification = payload.data?.type === 'career_application';
             if (isPushEnabled(payload.data) && shouldDisplayPush(eventId)) {
-              triggerNotification(payload.notification?.title || 'Você recebeu uma nova notificação.', "success");
+              const alertText = payload.data?.type === 'message'
+                ? [payload.notification?.title, payload.notification?.body].filter(Boolean).join(' · ')
+                : payload.notification?.title;
+              triggerNotification(alertText || 'Você recebeu uma nova notificação.', "success");
               if ((isCareerNotification || payload.data?.type === 'sector_post' || ['message_deadline', 'service_request', 'activity_assignment', 'activity_update', 'activity_deadline', 'sales_lead'].includes(payload.data?.type)) && 'Notification' in window && Notification.permission === 'granted') {
                 const desktopNotification = new Notification(payload.notification?.title || 'Atualização no Comunica', {
                   body: payload.notification?.body || 'Uma atividade exige sua atenção.',
@@ -1978,7 +2006,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
     const onWorkerMessage = event => {
       if (event.data?.type === 'comunica-open-post') setPendingSectorPost(event.data);
       if (event.data?.type === 'comunica-open-message') {
-        setPendingMessageNavigation({companyId: event.data.companyId, threadId: event.data.threadId, messageId: event.data.messageId});
+        setPendingMessageNavigation({companyId: event.data.companyId, threadId: event.data.threadId, messageId: event.data.messageId, reply: event.data.reply === true});
       }
       if (event.data?.type === 'comunica-open-activity') {
         setPendingMessageNavigation({companyId: event.data.companyId, activityId: event.data.activityId});
@@ -1998,52 +2026,6 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
     url.searchParams.delete('supportLead');
     window.history.replaceState(window.history.state, '', url);
   }, [pendingSalesLeadId, dbUser, currentUser?.isDeveloper]);
-
-  useEffect(() => {
-    if (!pendingMessageNavigation || !dbUser || !currentUser) return;
-    const {companyId, threadId, messageId, activityId} = pendingMessageNavigation;
-    if (!/^[a-zA-Z0-9_-]+$/.test(companyId || '') || (!activityId && !/^[a-zA-Z0-9_-]+$/.test(threadId || ''))) {
-      setPendingMessageNavigation(null);
-      return;
-    }
-    let cancelled = false;
-    const openMessage = async () => {
-      try {
-        const companySnapshot = await getDoc(doc(db, 'artifacts', appId, 'public', 'data', 'companies', companyId));
-        if (!companySnapshot.exists() || cancelled) return;
-        setActiveCompany({id: companySnapshot.id, ...companySnapshot.data()});
-        if (activityId) {
-          setShowMessagesModal(false);
-          setActiveThreadId(null);
-          setServiceWorkspace('activities');
-          setServiceActivityStatusFilter('all');
-          setServiceActivityPeriodFilter('all');
-          setActiveTab('services');
-          return;
-        }
-        setIsComposingMsg(false);
-        setActiveThreadId(threadId);
-        setActivityMessageTargetId(messageId || '');
-        if (messageId) setMessageFocusFilter('activities');
-        setActiveTab('inbox');
-      } catch (error) {
-        console.error('Não foi possível abrir a conversa da notificação', error);
-      } finally {
-        if (!cancelled) {
-          setPendingMessageNavigation(null);
-          const url = new URL(window.location.href);
-          url.searchParams.delete('messageCompany');
-          url.searchParams.delete('messageThread');
-          url.searchParams.delete('messageId');
-          url.searchParams.delete('activityCompany');
-          url.searchParams.delete('activityId');
-          window.history.replaceState(window.history.state, '', url);
-        }
-      }
-    };
-    openMessage();
-    return () => { cancelled = true; };
-  }, [pendingMessageNavigation, dbUser, currentUser?.id]);
 
   useEffect(() => {
     if (!pendingPurchaseNavigation || !dbUser || !currentUser) return;
@@ -6358,6 +6340,16 @@ try {
     .join('|');
 
   useEffect(() => {
+    if (!notificationReplyThreadId) return;
+    if (activeThreadId !== notificationReplyThreadId || !viewingInboxThread) {
+      setNotificationReplyThreadId('');
+    } else if (activeThreadMessageKey) {
+      messageEditorRef.current?.focus({preventScroll: true});
+      setNotificationReplyThreadId('');
+    }
+  }, [notificationReplyThreadId, activeThreadId, activeThreadMessageKey, viewingInboxThread]);
+
+  useEffect(() => {
     if ((activeTab !== 'inbox' && !showMessagesModal) || !activeThreadId || isComposingMsg) return undefined;
 
     let secondFrame = 0;
@@ -7129,6 +7121,61 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
     setShowThreadInfoPanel(false);
     setThreadInfoTab('summary');
   };
+
+  const openLinkedThread = useEffectEvent((companyId, threadId, messageId) => {
+    if (activeCompany?.id !== companyId || activeThreadId !== threadId || isComposingMsg) {
+      openThread(threadId, messageId || '');
+    } else {
+      setActivityMessageTargetId(messageId || '');
+    }
+    setMessageFocusFilter(messageId ? 'activities' : 'all');
+  });
+
+  useEffect(() => {
+    if (!pendingMessageNavigation || !dbUser || !currentUser) return;
+    const {companyId, threadId, messageId, activityId, reply} = pendingMessageNavigation;
+    if (!/^[a-zA-Z0-9_-]+$/.test(companyId || '') || (!activityId && !/^[a-zA-Z0-9_-]+$/.test(threadId || ''))) {
+      setPendingMessageNavigation(null);
+      return;
+    }
+    let cancelled = false;
+    const openMessage = async () => {
+      try {
+        const companySnapshot = await getDoc(doc(db, 'artifacts', appId, 'public', 'data', 'companies', companyId));
+        if (!companySnapshot.exists() || cancelled) return;
+        setActiveCompany({id: companySnapshot.id, ...companySnapshot.data()});
+        if (activityId) {
+          setShowMessagesModal(false);
+          setActiveThreadId(null);
+          setServiceWorkspace('activities');
+          setServiceActivityStatusFilter('all');
+          setServiceActivityPeriodFilter('all');
+          setActiveTab('services');
+          return;
+        }
+        setIsComposingMsg(false);
+        openLinkedThread(companyId, threadId, messageId);
+        setNotificationReplyThreadId(reply ? threadId : '');
+        setActiveTab('inbox');
+      } catch (error) {
+        console.error('Não foi possível abrir a conversa da notificação', error);
+      } finally {
+        if (!cancelled) {
+          setPendingMessageNavigation(null);
+          const url = new URL(window.location.href);
+          url.searchParams.delete('messageCompany');
+          url.searchParams.delete('messageThread');
+          url.searchParams.delete('messageId');
+          url.searchParams.delete('messageReply');
+          url.searchParams.delete('activityCompany');
+          url.searchParams.delete('activityId');
+          window.history.replaceState(window.history.state, '', url);
+        }
+      }
+    };
+    openMessage();
+    return () => { cancelled = true; };
+  }, [pendingMessageNavigation, dbUser, currentUser?.id]);
 
   const readingThreadId = (activeTab === 'inbox' || showMessagesModal) && !isComposingMsg
     ? activeThreadId
@@ -9014,9 +9061,9 @@ const notificationsToShow = [...notificationItems]
   };
 
   const inboxSurface = (
-        <div data-tour="inbox-overview" className={activeTab === 'inbox' ? "flex h-[calc(100dvh-7rem)] min-h-[680px] overflow-hidden rounded-[1.75rem] border border-slate-200 bg-white shadow-sm animate-in fade-in duration-300" : "fixed inset-0 z-[999] flex items-center justify-center bg-slate-100 p-0 animate-fade-in"}>
+        <div ref={inboxSurfaceRef} data-tour="inbox-overview" className={`${viewingInboxThread ? 'comunica-inbox-thread-open ' : ''}${activeTab === 'inbox' ? 'flex h-[calc(100dvh-7rem)] min-h-[680px] overflow-hidden rounded-[1.75rem] border border-slate-200 bg-white shadow-sm animate-in fade-in duration-300' : 'fixed inset-0 z-[999] flex items-center justify-center bg-slate-100 p-0 animate-fade-in'}`}>
           <div className={`flex w-full max-w-none flex-col overflow-hidden bg-white ${activeTab === 'inbox' ? 'h-full border-0 shadow-none' : 'h-dvh border-0 shadow-none rounded-none'}`}>
-            <div className="flex flex-shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-gradient-to-r from-white via-white to-blue-50/70 px-4 py-4 text-slate-900 sm:px-6">
+            <div className="comunica-inbox-heading flex flex-shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-gradient-to-r from-white via-white to-blue-50/70 px-4 py-4 text-slate-900 sm:px-6">
               <div className="flex items-center gap-3 min-w-0">
                 <div className="h-11 w-11 rounded-2xl bg-blue-700 border border-blue-700 flex items-center justify-center shrink-0 shadow-sm"><MessageSquare className="h-5 w-5 text-white" /></div>
                 <div className="min-w-0">
@@ -9047,7 +9094,7 @@ const notificationsToShow = [...notificationItems]
               </div>
             </div>
 
-            <div data-tour="inbox-content" className="flex-1 overflow-hidden p-0 bg-slate-100 flex flex-col">
+            <div data-tour="inbox-content" className="min-h-0 flex-1 overflow-hidden p-0 bg-slate-100 flex flex-col">
               {isComposingMsg ? (
                 <div className="p-4 sm:p-6 overflow-y-auto h-full">
                   <form onSubmit={handleSendMessage} className="flex flex-col gap-5 bg-white p-5 sm:p-8 rounded-[24px] border border-slate-200/80 shadow-[0_18px_50px_-32px_rgba(15,23,42,.45)] max-w-3xl mx-auto">
@@ -9216,6 +9263,11 @@ const notificationsToShow = [...notificationItems]
                       </div>}
                     </div>
 
+                    {threadHeaderExpanded && dbUser && !currentUser.isDeveloper && isThreadOpenedByCurrentUser(activeThreadId) && !getThreadMetadata(activeThreadId).serviceRequest && (
+                      <ConversationInvites key={`${activeCompany.id}:${activeThreadId}`} functionsClient={functionsClient}
+                        companyId={activeCompany.id} threadId={activeThreadId} completed={Boolean(getThreadMetadata(activeThreadId).completedAt)} />
+                    )}
+
                     {threadHeaderExpanded && (() => {
                       const ticket = conversationAuditRows.find(row => row.id === activeThreadId);
                       if (!ticket) return null;
@@ -9313,7 +9365,7 @@ const notificationsToShow = [...notificationItems]
                   </dialog>
 
                   {/* ÁREA DE MENSAGENS */}
-                  <div ref={messageListRef} className="relative isolate min-h-0 flex-1 overflow-y-auto bg-[radial-gradient(circle_at_top,#ffffff_0%,#f8fafc_55%,#eff6ff_100%)] px-3 py-5 sm:px-8 sm:py-7 comunica-thread-timeline">
+                  <div ref={messageListRef} className="relative isolate min-h-0 flex-1 overflow-y-auto overscroll-contain bg-[radial-gradient(circle_at_top,#ffffff_0%,#f8fafc_55%,#eff6ff_100%)] px-3 py-3 sm:px-8 sm:py-7 comunica-thread-timeline">
                     <div className="pointer-events-none sticky top-[46%] z-0 flex h-0 w-full -translate-y-1/2 items-center justify-center overflow-visible" aria-hidden="true">
                       <img src="/assets/comunica-logo-transparent.png" alt="" className="max-h-[42vh] w-[min(62%,620px)] object-contain opacity-[0.055] grayscale-[35%] saturate-75" />
                     </div>
@@ -9350,7 +9402,7 @@ const notificationsToShow = [...notificationItems]
                               <article data-message-id={msg.id} className={`group w-fit max-w-[86%] overflow-hidden rounded-[18px] border px-3.5 py-3 shadow-[0_10px_28px_-22px_rgba(15,23,42,.42)] sm:max-w-[min(58%,38rem)] ${(msg.highlightedBy || []).includes(currentUser.id) ? 'ring-2 ring-amber-300' : ''} ${isMine ? 'rounded-br-md border-blue-200/90 bg-gradient-to-br from-blue-50 via-white to-cyan-50/80 text-slate-900' : 'rounded-bl-md border-slate-200/90 bg-white/95 text-slate-900'}`}>
                                 {!isMine && <div className="mb-1.5"><strong className="block break-words text-[11px] font-extrabold leading-4 text-slate-900 [overflow-wrap:anywhere]">{msg.senderName}</strong>{messageAuthor?.role && <span className="block text-[9px] font-medium text-slate-400">{messageAuthor.role}</span>}</div>}
                                 {msg.replyTo && <button type="button" className={`mb-2 block w-full rounded-xl border-l-4 px-3 py-2 text-left text-[10px] ${isMine ? 'border-blue-300 bg-white/70 text-slate-600' : 'border-blue-400 bg-slate-50 text-slate-600'}`}><strong className="block">Em resposta a {msg.replyTo.senderName}</strong><span className="mt-0.5 block truncate">{msg.replyTo.content || msg.replyTo.attachmentName || 'Mensagem'}</span></button>}
-                                {msg.content && <p className="whitespace-pre-wrap break-words text-[13px] leading-[1.35rem] text-slate-800 [overflow-wrap:anywhere]"><InboxFormattedText text={msg.content} ranges={msg.contentFormatting} /></p>}
+                                {msg.content && <p className="whitespace-pre-wrap break-words text-[15px] leading-[1.35rem] text-slate-800 [overflow-wrap:anywhere] sm:text-[13px]"><InboxFormattedText text={msg.content} ranges={msg.contentFormatting} /></p>}
                                 {mentionedNames.length > 0 && <div className="mt-2 flex flex-wrap items-center gap-1 text-[9px] font-bold text-blue-700"><AtSign className="h-3 w-3" />{mentionedNames.map(name => <span key={name} className={`rounded-full px-1.5 py-0.5 ${isMine ? 'bg-white/70' : 'bg-blue-50'}`}>{name}</span>)}</div>}
                                 {msg.attachment && (
                                   <button type="button" onClick={(e) => { e.preventDefault(); handleDownload(msg.attachment, msg.attachment.name); }} className="flex w-full sm:w-auto max-w-full items-center gap-2 mt-2.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 transition-colors">
@@ -9392,7 +9444,7 @@ const notificationsToShow = [...notificationItems]
                   </div>
 
                   {/* BARRA DE ENVIO */}
-                  <div className="shrink-0 bg-white border-t border-slate-200 p-3 sm:px-7 sm:py-4 shadow-[0_-12px_35px_-30px_rgba(15,23,42,.5)]">
+                  <div className="shrink-0 bg-white border-t border-slate-200 p-2 sm:px-7 sm:py-4 shadow-[0_-12px_35px_-30px_rgba(15,23,42,.5)]">
                     {getThreadMetadata(activeThreadId).completedAt ? (
                       <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-center text-xs leading-5 text-slate-600">
                         <strong className="block text-slate-800">Conversa concluída</strong>
@@ -9426,7 +9478,7 @@ const notificationsToShow = [...notificationItems]
                         ref={messageEditorRef}
                         rows="1"
                         aria-label="Escrever resposta"
-                        placeholder="Escreva uma resposta · use @ para marcar alguém"
+                        placeholder="Escreva uma resposta"
                         value={msgText}
                         onChange={event => setMsgText(event.target.value, event.target.selectionEnd)}
                         onKeyDown={event => {
@@ -9435,7 +9487,7 @@ const notificationsToShow = [...notificationItems]
                             handleSendMessage(event);
                           }
                         }}
-                        className="min-h-12 max-h-32 min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent px-2.5 py-2.5 text-sm leading-6 focus:outline-none focus:ring-0"
+                        className="min-h-12 max-h-32 min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent px-2.5 py-2.5 text-base leading-6 focus:outline-none focus:ring-0 sm:text-sm"
                       ></textarea>
                       <BotaoEmoji aoSelecionar={(emoji) => setMsgText(prev => prev + emoji)} />
                       <button type="submit" disabled={isSendingMessage || isUploadingMessageAttachment || (!msgText.trim() && !msgAttachment)} className="bg-slate-900 hover:bg-slate-800 text-white p-3 rounded-xl transition-all shadow-sm disabled:opacity-50" aria-label={isSendingMessage ? 'Enviando mensagem' : 'Enviar mensagem'}>
