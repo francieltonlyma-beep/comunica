@@ -21,8 +21,8 @@ function publicationContext(saved = true) {
   const writes = [], notifications = [], modal = [];
   const rows = ['2026-11-02', '2026-11-03', '2026-11-04'].map(date => ({ key: 'u-' + date, userId: 'u', userName: 'Pessoa', dept: 'op', date, weekKey: '2026-11-02', status: 'Presencial', shiftStart: '08:00', shiftEnd: '17:00', breakStart: '12:00', breakEnd: '13:00', breakMinutes: 60, extraHours: 0 }));
   const context = {
-    crypto: webcrypto, dbUser: { uid: 'admin' }, absences: [], buildCoverageApproval, scheduleDraftHash, serverTimestamp: () => 'server-time', isSavingScheduleProposal: false, isManager: true, currentUser: { isAdmin: true, name: 'Admin' },
-    effectiveAccessProfile: {}, schedulePlanningDataReady: () => true,
+    crypto: webcrypto, dbUser: { uid: 'admin' }, absences: [], buildCoverageApproval, scheduleDraftHash, serverTimestamp: () => 'server-time', isSavingScheduleProposal: false, isScheduleManager: true, currentUser: { isAdmin: true, name: 'Admin' },
+    scheduleAccessProfile: {}, schedulePlanningDataReady: () => true,
     automaticScheduleRules: { name: 'Regra padrão da empresa', version: 1, restEveryDays: 7, workDaysPerWeek: 5, minRestHours: 11, maxDailyHours: 12, maxWeeklyHours: 44, maxExtraHoursPerDay: 2, limitSeverity: 'blocking' },
     automaticScheduleInput: 'same', automaticScheduleProposalInput: 'same',
     automaticScheduleProposal: prepareScheduleProposal(rows, { history }), workSchedules: history, activeCompany: { id: 'company' },
@@ -114,7 +114,7 @@ test('falta de cobertura aponta a situação de uma pessoa do setor; horário ex
 test('simulação desatualizada ou perfil de consulta não escreve', async () => {
   for (const readonly of [false, true]) {
     const state = publicationContext();
-    if (readonly) { state.context.currentUser.isAdmin = false; state.context.effectiveAccessProfile.canManageCalendar = false; }
+    if (readonly) { state.context.currentUser.isAdmin = false; state.context.scheduleAccessProfile.canManageCalendar = false; }
     else state.context.automaticScheduleInput = 'changed';
     await extract('saveAutomaticScheduleProposal', 'saveBulkSchedule', state.context)();
     assert.equal(state.writes.length, 0);
@@ -127,9 +127,8 @@ function transactionContext({ changedBefore = false, changedDuring = false, fail
   const snapshot = item => ({ id: item.id, exists: () => true, data: () => ({ ...item }) });
   const context = {
     assertSchedulePublicationSize, TextEncoder, isFirebaseAvailable: true, dbUser: { uid: 'admin' }, activeCompany: { id: 'company' }, db: {},
-    scopedScheduleSource: collection => collection, scheduleScope: { allDepartments: true }, query() {}, where() {},
+    loadCurrentSchedules: async () => changedBefore ? [{ ...source[0], locked: true }] : source,
     getTenantCollection: name => name, doc: (collection, id) => collection + '/' + id, scheduleSignature,
-    getDocsFromServer: async () => ({ docs: (changedBefore ? [{ ...source[0], locked: true }] : source).map(snapshot) }),
     runTransaction: async (db, callback) => {
       const pending = [];
       await callback({

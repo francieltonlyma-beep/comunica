@@ -1,15 +1,26 @@
 const ids = values => [...new Set((values || []).filter(Boolean).map(String))];
 
-export function scopedScheduleSource(collection, scope, { query, where }) {
-  if (scope.allDepartments) return collection;
-  // An empty scope must never fall back to reading the whole company.
-  if (!scope.departmentIds.length) throw new Error('Nenhum setor vinculado ao seu perfil.');
-  return query(collection, where('dept', 'in', scope.departmentIds.slice(0, 30)));
+export function schedulePublicationDepartments(user) {
+  const grants = user?.scheduleDepartmentIds;
+  return Array.isArray(grants) ? ids(grants.filter(id => typeof id === 'string')) : [];
+}
+
+export function scheduleDepartmentScope(user, getDepartments) {
+  const delegated = schedulePublicationDepartments(user);
+  const canEdit = user?.permissions?.canEdit !== false && user?.permissions?.canManageCalendar !== false;
+  return delegated.length && canEdit ? delegated : ids(getDepartments(user));
+}
+
+export function scopedScheduleSources(collection, scope, { query, where }) {
+  if (scope.allDepartments) return [collection];
+  const { departmentIds } = scope;
+  return Array.from({ length: Math.ceil(departmentIds.length / 30) }, (_, index) =>
+    query(collection, where('dept', 'in', departmentIds.slice(index * 30, (index + 1) * 30))));
 }
 
 export function scheduleScopeForUser(currentUser, employees, departments, getDepartments) {
   const allDepartments = Boolean(currentUser?.isAdmin || currentUser?.isDeveloper);
-  const departmentIds = allDepartments ? ids(departments.map(item => item.id)) : ids(getDepartments(currentUser));
+  const departmentIds = allDepartments ? ids(departments.map(item => item.id)) : scheduleDepartmentScope(currentUser, getDepartments);
   const allowed = new Set(departmentIds);
   const scopedEmployees = allDepartments
     ? employees

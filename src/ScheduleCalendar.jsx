@@ -19,7 +19,7 @@ const toneNames = { work: 'Presencial', remote: 'Home office', off: 'Folga', vac
 
 export default function ScheduleCalendar({
   companyName, today, selectedDate, onSelectDate, schedules, absences, events, employees, departments, getDepartments,
-  currentUser, canManage, canWrite, deletingScheduleId, onDeleteSchedule, onEditSchedule, onSwapSchedule, onRequestSwap, swapRequests = [], swapRequestBusy = false, onSwapRequestAction, onReviewSwapRequest, onDeleteAbsence, onDeleteEvent,
+  currentUser, canManage, canManageSwapRequests = canManage, canWrite, deletingScheduleId, onDeleteSchedule, onEditSchedule, onSwapSchedule, onRequestSwap, swapRequests = [], swapRequestBusy = false, onSwapRequestAction, onReviewSwapRequest, onDeleteAbsence, onDeleteEvent,
   onPlan, onAbsence, onEvent, onPresence, presence = [], modalOpen, formatDuration, onReviewRule,
   coverageHistory = null, coverageRequirements = [], coverageReady = true, coverageError = '', canConfigureCoverage = false, onSaveCoverage,
 }) {
@@ -151,7 +151,7 @@ export default function ScheduleCalendar({
 
       {needsOpen && <CoverageRequirementEditor requirements={coverageRequirements} departments={departments} canConfigure={canConfigureCoverage && canWrite} onSave={onSaveCoverage} defaultDepartment={department} ready={coverageReady} error={coverageError} />}
       {coverageHistory}
-      {swapRequestsOpen && <ScheduleSwapRequestsPanel requests={swapRequests} currentUser={currentUser} canManage={canManage} busy={swapRequestBusy} onClose={() => setSwapRequestsOpen(false)} onAction={onSwapRequestAction} onReview={onReviewSwapRequest}/>}
+      {swapRequestsOpen && <ScheduleSwapRequestsPanel requests={swapRequests} currentUser={currentUser} canManage={canManageSwapRequests} busy={swapRequestBusy} onClose={() => setSwapRequestsOpen(false)} onAction={onSwapRequestAction} onReview={onReviewSwapRequest}/>}
 
       <div className="sc-toolbar">
         <div className="sc-period">

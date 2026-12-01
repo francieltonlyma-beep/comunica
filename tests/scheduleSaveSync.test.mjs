@@ -17,7 +17,7 @@ function fixture({ syncBefore = true, success = true, pause, ready = true, requi
   const ref = { current: false };
   const notifications = [];
   const context = {
-    isManager: true, bulkScheduleSaveInFlight: ref, setIsSavingBulkSchedule: value => { pending = value; },
+    isScheduleManager: true, bulkScheduleSaveInFlight: ref, setIsSavingBulkSchedule: value => { pending = value; },
     bulkSchedule: { startDate: date, endDate: date, status: 'Presencial', shift: 'Integral', userIds: ['a'] },
     scheduleScope: { employees: [{ id: 'a', name: 'Ana' }] },
     bulkScheduleOccurrences: () => [{ startDate: date, endDate: date }], planManualScheduleEdit,

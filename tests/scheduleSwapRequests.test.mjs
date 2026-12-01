@@ -48,7 +48,6 @@ const extract = (name, next, ctx) => vm.runInNewContext('(' + app.split('const '
 test('aprovação grava as duas escalas e o pedido na mesma transação', async () => {
   for (const requestUpdatedAt of [20, 21]) {
     const writes = [], notifications = [];
-    const docs = [work, off].map(item => ({ id: item.id, data: () => { const { id, ...data } = item; return data; } }));
     const transaction = {
       get: async ref => ref.collection === 'scheduleSwapRequests'
         ? { exists: () => true, data: () => ({ status: 'pending_manager', updatedAt: requestUpdatedAt }) }
@@ -56,8 +55,8 @@ test('aprovação grava as duas escalas e o pedido na mesma transação', async 
       delete: ref => writes.push(['delete', ref]), set: (ref, data) => writes.push(['set', ref, data]), update: (ref, data) => writes.push(['update', ref, data]),
     };
     const ctx = { isFirebaseAvailable: true, dbUser: { uid: 'manager' }, currentUser: { id: 'manager', name: 'Gestora' }, db: {}, scheduleSignature,
-      scopedScheduleSource: collection => collection, scheduleScope: { allDepartments: true }, query() {}, where() {},
-    getTenantCollection: name => name, getDocsFromServer: async () => ({ docs }), doc: (collection, id) => ({ collection, id }),
+      loadCurrentSchedules: async () => [work, off],
+      getTenantCollection: name => name, doc: (collection, id) => ({ collection, id }),
       runTransaction: async (_db, callback) => callback(transaction), recordAuditEvent: async () => {}, triggerNotification: message => notifications.push(message),
     };
     const save = extract('saveApprovedScheduleSwap', 'savePublishedScheduleSwap', ctx);
@@ -79,10 +78,9 @@ test('calendário mantém solicitação, aceite e aprovação dentro da mesma in
 test('aprovação não escreve quando ausências ou versão das regras mudam no servidor', async () => {
   for (const changed of ['absences', 'rules']) {
     let writes = 0;
-    const snapshots = [work, off].map(row => ({ id: row.id, data: () => row }));
     const ctx = { isFirebaseAvailable: true, dbUser: { uid: 'manager' }, db: {}, scheduleSignature, scheduleScope: { allDepartments: true },
-      scopedScheduleSource: collection => collection, query() {}, where() {}, getTenantCollection: name => name, doc: (collection, id) => ({ collection, id }),
-      getDocsFromServer: async collection => ({ docs: collection === 'schedules' ? snapshots : changed === 'absences' ? [{ id: 'new-absence', data: () => ({ userId: 'bia', date: '2026-11-12' }) }] : [] }),
+      loadCurrentSchedules: async () => [work, off], getTenantCollection: name => name, doc: (collection, id) => ({ collection, id }),
+      getDocsFromServer: async () => ({ docs: changed === 'absences' ? [{ id: 'new-absence', data: () => ({ userId: 'bia', date: '2026-11-12' }) }] : [] }),
       runTransaction: async (_db, callback) => callback({
         get: async reference => { assert.equal(reference.collection, 'settings'); return { data: () => ({ version: 2 }) }; },
         set: () => writes++, delete: () => writes++, update: () => writes++,
