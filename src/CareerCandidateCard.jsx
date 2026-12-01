@@ -1,3 +1,4 @@
+import CareerInterviewDetails from './CareerInterviewDetails.jsx';
 import CareerInterviewReview from './CareerInterviewReview.jsx';
 import { CAREER_STAGES, careerDateMs, careerFitScore } from './careerTriage.js';
 
@@ -82,6 +83,12 @@ export default function CareerCandidateCard({
           {analyzing === application.id ? 'Gerando parecer…' : application.aiAssessment ? 'Atualizar parecer' : 'Gerar parecer'}
         </button>}
       </details>}
+      {application.interview && (
+        <section aria-label="Pré-entrevista" className="mt-3 rounded-xl border border-blue-100 bg-blue-50 p-3 text-xs text-slate-800">
+          <h6 className="mb-2 font-extrabold text-blue-900">Pré-entrevista registrada</h6>
+          <CareerInterviewDetails interview={application.interview} />
+        </section>
+      )}
       {(application.interviewReview || (stage.id === 'interview' && onInterviewReview)) &&
         <CareerInterviewReview key={application.interviewReview?.updatedAt?.toMillis?.() || 'new'} review={application.interviewReview}
           onSave={stage.id === 'interview' ? onInterviewReview : undefined} />}
@@ -91,7 +98,7 @@ export default function CareerCandidateCard({
         </select>
         {!endedEarly && <>
           <button type="button" onClick={onAdvance} className={actionClass}>Pré-selecionar e avisar</button>
-          <button type="button" onClick={onInterview} className={actionClass}>Agendar entrevista</button>
+          {onInterview && <button type="button" onClick={onInterview} className={actionClass}>{application.interview ? 'Editar pré-entrevista' : 'Agendar pré-entrevista'}</button>}
           <button type="button" onClick={onReject} className="px-2 py-2 text-xs font-bold text-rose-800">Descartar e avisar</button>
         </>}
       </div>}
