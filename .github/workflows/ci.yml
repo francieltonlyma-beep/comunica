@@ -38,6 +38,7 @@ jobs:
       - name: Verificar codigo
         env:
           NODE_OPTIONS: --max-old-space-size=6144
+          DEBUG: eslint:cli
         run: npm run lint
       - name: Executar testes
         run: node --test tests/*.test.mjs
