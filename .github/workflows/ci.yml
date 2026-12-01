@@ -38,7 +38,8 @@ jobs:
       - name: Verificar codigo
         env:
           NODE_OPTIONS: --max-old-space-size=6144
-        run: npm run lint
+        # React Compiler can emit fewer diagnostics for the legacy App screen.
+        run: npm run lint -- --pass-on-unpruned-suppressions
       - name: Executar testes
         run: node --test tests/*.test.mjs
       - name: Validar permissões reais nos emuladores
