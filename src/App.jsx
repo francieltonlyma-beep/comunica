@@ -875,6 +875,7 @@ const handleDownload = async (fileOrUrl, fallbackName = "anexo") => {
   const [careerCityFilter, setCareerCityFilter] = useState('all');
   const [careerSort, setCareerSort] = useState('recent');
   const [careerViewMode, setCareerViewMode] = useState('list');
+  const [careerApplicationSelection, setCareerApplicationSelection] = useState(null);
   const [careerScrollTarget, setCareerScrollTarget] = useState(null);
   const [pendingCareerNavigation, setPendingCareerNavigation] = useState(() => {
     const params = new URLSearchParams(window.location.search);
@@ -8028,6 +8029,7 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
 
   const openCareerApplications = useCallback((vacancyId, applicationId = '', {stage = 'all', queue = 'all', source = 'all'} = {}) => {
     setCareerWorkspace('triage');
+    setCareerApplicationSelection(null);
     setCareerQueueFilter(queue);
     setCareerSourceFilter(source);
     setCareerVacancyFilter(vacancyId);
@@ -8798,6 +8800,35 @@ const notificationsToShow = [...notificationItems]
     openCareerApplications(application.vacancyId, application.id);
   };
   const careerComparisonApplications = careerApplications.filter(application => careerComparisonIds.includes(application.id));
+  const careerApplicationDetail = careerApplicationSelection && careerApplicationSelection.companyId === activeCompany?.id
+    ? careerApplications.find(application => application.id === careerApplicationSelection.applicationId)
+    : undefined;
+  const openCareerApplicationDetail = applicationId => {
+    setCareerApplicationSelection({ companyId: activeCompany.id, applicationId });
+    setCareerScrollTarget({ applicationId });
+  };
+  const returnToCareerBoard = () => {
+    setCareerApplicationSelection(null);
+    setCareerScrollTarget({ applicationId: careerApplicationDetail.id });
+  };
+  const renderCareerCandidateCard = application => (
+    <CareerCandidateCard key={`${activeCompany.id}-${application.id}`} application={application} title={careerOpportunityTitle(application)}
+      retentionLabel={formatCareerDate(applicationRetentionMs(application))}
+      expiring={applicationRetentionMs(application) <= careerRetentionLimit} expired={applicationRetentionMs(application) <= careerNow}
+      comparisonSelected={careerComparisonIds.includes(application.id)} comparisonFull={careerComparisonApplications.length >= 3}
+      onCompare={checked => setCareerComparisonIds(previous => checked ? [...previous.filter(id => careerApplications.some(item => item.id === id)), application.id].slice(0, 3) : previous.filter(id => id !== application.id))}
+      refreshingFit={careerFitRefreshingId} analyzing={careerAiAnalyzingId} vacancy={careerVacanciesById.get(application.vacancyId)}
+      onRefreshFit={() => handleRefreshCareerFit(application)} onDownload={() => handleDownloadCareerResume(application)}
+      onAssessment={() => handleGenerateCareerAssessment(application)} onAcknowledge={() => acknowledgeCareerUpdate(application)}
+      onExtend={() => handleExtendCareerRetention(application)}
+      onInterviewReview={currentUser.isAdmin || currentUser.isDeveloper || effectiveAccessProfile.canEdit !== false ? assessment => saveInterviewReview(application, assessment) : undefined}
+      stageAge={careerStageAge(application, careerNow)} onStageChange={status => saveCareerStage(application, {status})}
+      onAdmission={canPrepareAdmission ? () => prepareHiredAdmission(application) : undefined}
+      onAdvance={() => setCareerDecisionDraft({ application, outcome: 'approved', message: `Parabéns! Você foi pré-selecionado(a) para continuar no processo da vaga ${careerOpportunityTitle(application)}.`, internalNote: '', openEmail: true })}
+      onInterview={() => setCareerInterviewDraft({ application, date: '', time: '', format: 'Online', location: '', contact: '', notes: '', internalNote: '', message: '', openEmail: true })}
+      onReject={() => setCareerDecisionDraft({ application, outcome: 'rejected', message: `Agradecemos seu interesse em ${careerOpportunityTitle(application)}. Após a análise, seu perfil não seguirá para a próxima etapa deste processo.`, internalNote: '', openEmail: true })}
+    />
+  );
   const handleSalesContact = async lead => {
     if (!functionsClient) throw new Error('Serviço de contato indisponível.');
     await httpsCallable(functionsClient, 'submitPlatformSalesContact')(lead);
@@ -11076,6 +11107,7 @@ const handleDownload = async (fileUrl, fileName) => {
                   {[['vacancies', 'Vagas'], ['triage', 'Triagem']].map(([value, label]) => (
                     <button key={value} type="button" aria-pressed={careerWorkspace === value} onClick={() => {
                       if (value === 'vacancies') setCareerVacancyDetailId('');
+                      setCareerApplicationSelection(null);
                       setCareerWorkspace(value);
                     }}
                       className="rounded-lg px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 aria-pressed:bg-blue-50 aria-pressed:text-blue-800">{label}</button>
@@ -11169,7 +11201,15 @@ const handleDownload = async (fileUrl, fileName) => {
                   {!careerVacancyDetail && !careerVisibleVacancies.length && <p className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-600">Nenhuma vaga encontrada.</p>}
                 </section>
               )}
-              {careerWorkspace === 'triage' && <>
+              {careerWorkspace === 'triage' && (careerApplicationDetail ? (
+                <section aria-label="Candidatura selecionada" className="w-full max-w-3xl space-y-3">
+                  <button type="button" onClick={returnToCareerBoard}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-blue-800">
+                    <ChevronLeft aria-hidden="true" className="h-4 w-4" /> Voltar ao quadro
+                  </button>
+                  {renderCareerCandidateCard(careerApplicationDetail)}
+                </section>
+              ) : <>
                 <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Filtros da triagem">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-wrap gap-1.5" aria-label="Origem da candidatura" role="group">
@@ -11278,9 +11318,8 @@ const handleDownload = async (fileUrl, fileName) => {
                           <span aria-hidden="true" className={`h-2.5 w-2.5 rounded-full ${stage.color}`} />{stage.label} ({careerStageGroups[stage.id].length})
                         </h5>
                         <div className="space-y-2">{careerStageGroups[stage.id].map(application => (
-                          <button type="button" key={application.id} onClick={() => {
-                            setCareerViewMode('list'); setCareerScrollTarget({applicationId: application.id});
-                          }} className="block w-full rounded-lg border border-slate-200 bg-white p-3 text-left hover:border-blue-300">
+                          <button type="button" key={application.id} id={`career-application-${application.id}`}
+                            onClick={() => openCareerApplicationDetail(application.id)} className="scroll-mt-24 block w-full rounded-lg border border-slate-200 bg-white p-3 text-left hover:border-blue-300">
                             <span className="flex items-start justify-between gap-2 text-sm font-bold text-slate-900">{application.name}<ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-blue-700" /></span>
                             <span className="mt-1 block text-xs text-slate-600">{careerOpportunityTitle(application)} · {application.city || 'Cidade não informada'}</span>
                             {careerStageAge(application, careerNow) !== null && <span className="mt-1 block text-xs text-slate-600">{careerStageAge(application, careerNow)} dia(s) na etapa</span>}
@@ -11291,26 +11330,9 @@ const handleDownload = async (fileUrl, fileName) => {
                   </div>
                 )}
                 {careerViewMode === 'list' && <div className="grid items-start gap-3 lg:grid-cols-2">
-                  {careerFilteredApplications.map(application => (
-                    <CareerCandidateCard key={`${activeCompany.id}-${application.id}`} application={application} title={careerOpportunityTitle(application)}
-                      retentionLabel={formatCareerDate(applicationRetentionMs(application))}
-                      expiring={applicationRetentionMs(application) <= careerRetentionLimit} expired={applicationRetentionMs(application) <= careerNow}
-                      comparisonSelected={careerComparisonIds.includes(application.id)} comparisonFull={careerComparisonApplications.length >= 3}
-                      onCompare={checked => setCareerComparisonIds(previous => checked ? [...previous.filter(id => careerApplications.some(item => item.id === id)), application.id].slice(0, 3) : previous.filter(id => id !== application.id))}
-                      refreshingFit={careerFitRefreshingId} analyzing={careerAiAnalyzingId} vacancy={careerVacanciesById.get(application.vacancyId)}
-                      onRefreshFit={() => handleRefreshCareerFit(application)} onDownload={() => handleDownloadCareerResume(application)}
-                      onAssessment={() => handleGenerateCareerAssessment(application)} onAcknowledge={() => acknowledgeCareerUpdate(application)}
-                      onExtend={() => handleExtendCareerRetention(application)}
-                      onInterviewReview={currentUser.isAdmin || currentUser.isDeveloper || effectiveAccessProfile.canEdit !== false ? assessment => saveInterviewReview(application, assessment) : undefined}
-                      stageAge={careerStageAge(application, careerNow)} onStageChange={status => saveCareerStage(application, {status})}
-                      onAdmission={canPrepareAdmission ? () => prepareHiredAdmission(application) : undefined}
-                      onAdvance={() => setCareerDecisionDraft({ application, outcome: 'approved', message: `Parabéns! Você foi pré-selecionado(a) para continuar no processo da vaga ${careerOpportunityTitle(application)}.`, internalNote: '', openEmail: true })}
-                      onInterview={() => setCareerInterviewDraft({ application, date: '', time: '', format: 'Online', location: '', contact: '', notes: '', internalNote: '', message: '', openEmail: true })}
-                      onReject={() => setCareerDecisionDraft({ application, outcome: 'rejected', message: `Agradecemos seu interesse em ${careerOpportunityTitle(application)}. Após a análise, seu perfil não seguirá para a próxima etapa deste processo.`, internalNote: '', openEmail: true })}
-                    />
-                  ))}
+                  {careerFilteredApplications.map(renderCareerCandidateCard)}
                 </div>}
-              </>}
+              </>)}
             </div>
           )}
 

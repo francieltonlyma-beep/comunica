@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {careerDateMs, careerFitScore, countCareerCandidates, countCareerVacancyApplications, groupCareerApplications, matchesCareerOpportunity} from '../src/careerTriage.js';
 
 test('a real zero contributes to candidate fit and missing scores do not', () => {
@@ -75,4 +76,29 @@ test('Firestore dates take precedence over numeric coercion', () => {
   assert.equal(careerDateMs({toMillis: () => 1700259000000, valueOf: () => '63835776800.0'}), 1700259000000);
   assert.equal(careerDateMs({seconds: 1700259001, nanoseconds: 345000000}), 1700259001345);
   assert.equal(careerDateMs(1700259000000), 1700259000000);
+});
+
+test('board cards open only the selected application and return without changing triage filters', () => {
+  const app = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
+  const detailStart = app.indexOf('  const careerApplicationDetail =');
+  const openStart = app.indexOf('  const openCareerApplicationDetail =', detailStart);
+  const backStart = app.indexOf('  const returnToCareerBoard =', openStart);
+  const renderStart = app.indexOf('  const renderCareerCandidateCard =', backStart);
+  assert.ok(detailStart >= 0 && openStart > detailStart && backStart > openStart && renderStart > backStart);
+  const detail = app.slice(detailStart, openStart);
+  const open = app.slice(openStart, backStart);
+  const back = app.slice(backStart, renderStart);
+  assert.match(detail, /careerApplications\.find\(application => application\.id === careerApplicationSelection\.applicationId\)/);
+  assert.match(open, /setCareerApplicationSelection\(\{ companyId: activeCompany\.id, applicationId \}\)/);
+  assert.match(back, /setCareerApplicationSelection\(null\)/);
+  assert.match(back, /setCareerScrollTarget\(\{ applicationId: careerApplicationDetail\.id \}\)/);
+  assert.doesNotMatch(open + back, /setCareer(?:ViewMode|\w*Filter)\(/);
+
+  const triage = app.indexOf("{careerWorkspace === 'triage' && (careerApplicationDetail ?");
+  const board = app.indexOf("{careerViewMode === 'pipeline' &&", triage);
+  const list = app.indexOf("{careerViewMode === 'list' &&", board);
+  assert.ok(triage >= 0 && board > triage && list > board);
+  assert.match(app.slice(triage, board), /onClick=\{returnToCareerBoard\}[\s\S]*renderCareerCandidateCard\(careerApplicationDetail\)/);
+  assert.match(app.slice(board, list), /onClick=\{\(\) => openCareerApplicationDetail\(application\.id\)\}/);
+  assert.doesNotMatch(app.slice(board, list), /setCareerViewMode|openCareerApplications\(/);
 });
