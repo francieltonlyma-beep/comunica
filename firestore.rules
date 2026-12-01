@@ -930,7 +930,9 @@ service cloud.firestore {
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['interviewReview'])
             || (canEdit(app, company) && resource.data.status == 'interview' && request.resource.data.status == 'interview'
               && validInterviewReview(request.resource.data.interviewReview)))
-          && request.resource.data.get('status', '') in ['received', 'reviewing', 'preselected', 'interview', 'rejected', 'hired', 'closed']
+          && request.resource.data.get('status', '') in ['received', 'reviewing', 'preselected', 'interview', 'rejected', 'hired', 'closed', 'withdrawn', 'no_show']
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['status'])
+            || !(request.resource.data.status in ['withdrawn', 'no_show']) || canEdit(app, company))
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['stageStart'])
             || (request.resource.data.status != resource.data.get('status', 'received')
               && request.resource.data.stageStart.keys().hasOnly(['status', 'at', 'actorName'])

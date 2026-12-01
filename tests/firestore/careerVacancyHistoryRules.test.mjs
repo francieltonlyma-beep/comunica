@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import { doc, getDoc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
@@ -84,6 +85,14 @@ try {
   await assertFails(getDoc(ref(client('recruiter', 'other-company'), 'applications/app-1')));
   await assertSucceeds(updateDoc(interview, {status: 'hired'}));
   await assertFails(updateDoc(interview, {interviewReview: {...review, technical: 4}}));
+  for (const status of ['withdrawn', 'no_show']) {
+    const changeOutcome = {status, stageStart: {status, at: serverTimestamp(), actorName: 'Recrutador'}};
+    await assertFails(updateDoc(ref(employee, 'applications/app-1'), changeOutcome));
+    await assertFails(updateDoc(ref(client('read-only'), 'applications/app-1'), changeOutcome));
+    await assertSucceeds(updateDoc(interview, changeOutcome));
+    assert.equal((await getDoc(interview)).data().status, status);
+  }
+  await assertFails(updateDoc(interview, {status: 'invalid-outcome'}));
   await assertFails(changeExpired(rh, { title: 'Prazo encerrado' }));
   await assertFails(changeExpired(rh, { closesAt: '2027-01-20' }));
   await assertFails(changeExpired(rh, { createdAt: Date.now() }));

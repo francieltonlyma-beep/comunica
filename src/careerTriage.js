@@ -17,6 +17,8 @@ export const CAREER_STAGES = [
   { id: 'interview', label: 'Entrevistas', color: 'bg-violet-500' },
   { id: 'hired', label: 'Contratados', color: 'bg-emerald-500' },
   { id: 'rejected', label: 'Não aderentes', color: 'bg-rose-500' },
+  { id: 'withdrawn', label: 'Desistentes da vaga', color: 'bg-orange-500', labelSingular: 'Desistente da vaga' },
+  { id: 'no_show', label: 'Não compareceram à entrevista', color: 'bg-pink-600', labelSingular: 'Não compareceu à entrevista' },
   { id: 'closed', label: 'Concluídas', color: 'bg-slate-500' },
 ];
 
@@ -34,6 +36,15 @@ export function groupCareerApplications(applications) {
     groups[stage].push(application);
   });
   return groups;
+}
+
+export function countCareerVacancyApplications(applications) {
+  const counts = new Map();
+  for (const { vacancyId, source, status } of applications) {
+    if (!vacancyId || source === 'talent_pool' || ['rejected', 'withdrawn', 'no_show'].includes(status)) continue;
+    counts.set(vacancyId, (counts.get(vacancyId) || 0) + 1);
+  }
+  return counts;
 }
 
 export function countCareerCandidates(applications) {

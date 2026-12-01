@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {careerDateMs, careerFitScore, countCareerCandidates, groupCareerApplications, matchesCareerOpportunity} from '../src/careerTriage.js';
+import {careerDateMs, careerFitScore, countCareerCandidates, countCareerVacancyApplications, groupCareerApplications, matchesCareerOpportunity} from '../src/careerTriage.js';
 
 test('a real zero contributes to candidate fit and missing scores do not', () => {
   assert.deepEqual([0, '0', 57, '20.5', null, undefined, '', ' ', false, -1, 101, NaN].map(careerFitScore),
@@ -12,6 +12,8 @@ test('every stage shown in the triage counters has the same applications in the 
     {id: 'missing-stage'},
     {id: 'reviewing', status: 'reviewing'},
     {id: 'rejected', status: 'rejected'},
+    {id: 'withdrawn', status: 'withdrawn'},
+    {id: 'no_show', status: 'no_show'},
     {id: 'closed', status: 'closed'},
     {id: 'hired', status: 'hired'},
   ];
@@ -34,6 +36,28 @@ test('the triage distinguishes a talent pool role from closed and archived vacan
   assert.equal(matchesCareerOpportunity(vacancyApplication, closed, 'talent_pool', 'all'), false);
   assert.equal(matchesCareerOpportunity(poolApplication, undefined, 'vacancy', 'all'), false);
   assert.equal(matchesCareerOpportunity(poolApplication, undefined, 'talent_pool', 'pool-role'), true);
+});
+
+test('vacancies exclude unsuccessful outcomes from their counter and keep their history', () => {
+  const applications = [
+    {id: 'legacy', vacancyId: 'cashier'},
+    {id: 'interview', vacancyId: 'cashier', status: 'interview'},
+    {id: 'rejected', vacancyId: 'cashier', status: 'rejected'},
+    {id: 'withdrawn', vacancyId: 'cashier', status: 'withdrawn'},
+    {id: 'no-show', vacancyId: 'cashier', status: 'no_show'},
+    {id: 'pool', vacancyId: 'cashier', source: 'talent_pool'},
+    {id: 'other', vacancyId: 'stock', status: 'received'},
+  ];
+  assert.deepEqual([...countCareerVacancyApplications(applications)], [['cashier', 2], ['stock', 1]]);
+  applications[1].status = 'rejected';
+  assert.equal(countCareerVacancyApplications(applications).get('cashier'), 1);
+  const groups = groupCareerApplications(applications.filter(item =>
+    matchesCareerOpportunity(item, {status: 'published'}, 'vacancy', 'cashier')));
+  assert.equal(groups.rejected.length, 2);
+  assert.equal(groups.withdrawn.length, 1);
+  assert.equal(groups.no_show.length, 1);
+  applications[1].status = 'reviewing';
+  assert.equal(countCareerVacancyApplications(applications).get('cashier'), 2);
 });
 
 test('people are counted once across applications and homonyms stay separate', () => {

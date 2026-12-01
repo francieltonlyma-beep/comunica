@@ -63,7 +63,7 @@ import { normalizeCoverageRequirements, validateCoverageRequirements } from './s
 import { newDayRule, normalizeRuleGroups, validateRuleGroups, buildRuleSchedule, rebalanceConsecutiveRest, scheduleRuleIssues, validateHolidayAssignments, holidayWorkTemplate, previousScheduleForDate } from './scheduleDayRules';
 const WhistleblowingAdmin = lazy(() => import('./WhistleblowingAdmin.jsx'));
 const PlatformUpdates = lazy(() => import('./PlatformUpdates.jsx'));
-import { CAREER_STAGES, careerDateMs, careerFitScore, careerInterviewNeedsReview, careerIsStalled, careerStageAge, countCareerCandidates, groupCareerApplications, matchesCareerOpportunity } from './careerTriage.js';
+import { CAREER_STAGES, careerDateMs, careerFitScore, careerInterviewNeedsReview, careerIsStalled, careerStageAge, countCareerCandidates, countCareerVacancyApplications, groupCareerApplications, matchesCareerOpportunity } from './careerTriage.js';
 import { CareerVacancyDetailEditor, CareerVacancyLibrary, CareerVacancyPublishedDetails } from './CareerVacancyDetails.jsx';
 import CareerStageTiming from './CareerStageTiming.jsx';
 import { employeeTransferImpact, hiredEmployeeId, roleChangeImpact } from './hrWorkflow.js';
@@ -862,7 +862,7 @@ const handleDownload = async (fileOrUrl, fallbackName = "anexo") => {
   const [vacanciesList, setVacanciesList] = useState([]);
   const [careerApplications, setCareerApplications] = useState([]);
   const [careerWorkspace, setCareerWorkspace] = useState('vacancies');
-  const [careerVacancyFocusId, setCareerVacancyFocusId] = useState('');
+  const [careerVacancyDetailId, setCareerVacancyDetailId] = useState('');
   const [careerSectorFilter, setCareerSectorFilter] = useState('');
   const [careerRoleFilter, setCareerRoleFilter] = useState('');
   const [careerVacancySearch, setCareerVacancySearch] = useState('');
@@ -7845,6 +7845,7 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
     setMgmtSubTab(view);
   };
   const openRoleRecruitment = (role, department) => {
+    setCareerVacancyDetailId('');
     setCareerWorkspace('vacancies');
     setCareerVacancySearch('');
     setCareerRoleFilter(role.id);
@@ -8034,7 +8035,7 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
     setCareerStageFilter(stage);
     setCareerFitFilter('all');
     setCareerCityFilter('all');
-    setCareerViewMode('list');
+    if (applicationId) setCareerViewMode('list');
     setCareerScrollTarget({applicationId});
   }, []);
 
@@ -8077,7 +8078,7 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
   }, [pendingCareerNavigation, authReady, dbUser, currentUser?.id, activeCompany?.id, authScope.companyId, canOpenCareers, openCareerApplications]);
 
   useEffect(() => {
-    if (!careerScrollTarget || activeTab !== 'careers' || careerWorkspace !== 'triage' || careerViewMode !== 'list') return;
+    if (!careerScrollTarget || activeTab !== 'careers' || careerWorkspace !== 'triage') return;
     const application = careerScrollTarget.applicationId && document.getElementById(`career-application-${careerScrollTarget.applicationId}`);
     const target = application || document.getElementById('career-application-results');
     target?.focus({preventScroll: true});
@@ -8089,21 +8090,16 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
   }, [careerScrollTarget, activeTab, careerWorkspace, careerViewMode]);
 
   const openCareerVacancy = vacancy => {
+    setCareerVacancyDetailId(vacancy.id);
     setCareerWorkspace('vacancies');
-    setCareerVacancyStatus(vacancy.status === 'archived' ? 'archived' : 'current');
-    setCareerVacancySearch('');
-    setCareerRoleFilter('');
-    setCareerSectorFilter('');
-    setCareerVacancyFocusId(vacancy.id);
   };
 
   useEffect(() => {
-    if (!careerVacancyFocusId || activeTab !== 'careers' || careerWorkspace !== 'vacancies') return;
-    const vacancy = document.getElementById(`career-vacancy-${careerVacancyFocusId}`);
+    if (!careerVacancyDetailId || activeTab !== 'careers' || careerWorkspace !== 'vacancies') return;
+    const vacancy = document.getElementById(`career-vacancy-${careerVacancyDetailId}`);
     vacancy?.focus({preventScroll: true});
     vacancy?.scrollIntoView({block: 'start'});
-    setCareerVacancyFocusId('');
-  }, [careerVacancyFocusId, activeTab, careerWorkspace]);
+  }, [careerVacancyDetailId, activeTab, careerWorkspace]);
 
   const careerNotifications = canOpenCareers && (currentUser?.isAdmin || isHumanResourcesUser(currentUser)) && activeCompany?.id === authScope.companyId
     ? careerApplications.filter(application => getNotifTs(application) >= thirtyDaysAgo).map(application => ({
@@ -8618,14 +8614,13 @@ const notificationsToShow = [...notificationItems]
     : 'Sem movimentação';
   const careerToday = careerDateInBrazil();
   const careerVacanciesById = new Map(vacanciesList.map(vacancy => [vacancy.id, vacancy]));
-  const careerVacancyCounts = new Map();
+  const careerVacancyCounts = countCareerVacancyApplications(careerApplications);
+  const careerVacancyDetail = careerVacanciesById.get(careerVacancyDetailId);
   const careerPoolRoles = new Map();
   const careerRoleNames = new Map(rolesList.map(role => [role.id, role.name]));
   careerApplications.forEach(application => {
     if (application.source === 'talent_pool') {
       careerPoolRoles.set(application.vacancyId, careerRoleNames.get(application.roleId) || application.vacancyTitle || 'Cargo não informado');
-    } else {
-      careerVacancyCounts.set(application.vacancyId, (careerVacancyCounts.get(application.vacancyId) || 0) + 1);
     }
   });
   const careerIndicatorApplications = careerApplications.filter(application =>
@@ -11079,14 +11074,19 @@ const handleDownload = async (fileUrl, fileName) => {
                 </div>
                 <nav aria-label="Banco de Talentos" className="mt-4 flex gap-2 border-t border-slate-100 pt-3">
                   {[['vacancies', 'Vagas'], ['triage', 'Triagem']].map(([value, label]) => (
-                    <button key={value} type="button" aria-pressed={careerWorkspace === value} onClick={() => setCareerWorkspace(value)}
+                    <button key={value} type="button" aria-pressed={careerWorkspace === value} onClick={() => {
+                      if (value === 'vacancies') setCareerVacancyDetailId('');
+                      setCareerWorkspace(value);
+                    }}
                       className="rounded-lg px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 aria-pressed:bg-blue-50 aria-pressed:text-blue-800">{label}</button>
                   ))}
                 </nav>
               </header>
               {careerWorkspace === 'vacancies' && (
                 <section className="space-y-3" aria-label="Gestão de vagas">
-                  <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
+                  {careerVacancyDetail ? <button type="button" onClick={() => setCareerWorkspace('triage')} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-blue-800">
+                    Voltar à triagem
+                  </button> : <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
                     <label className="relative min-w-0 flex-1 basis-52">
                       <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                       <input aria-label="Buscar vagas" placeholder="Buscar por título ou local" value={careerVacancySearch} onChange={event => setCareerVacancySearch(event.target.value)} className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm" />
@@ -11106,9 +11106,9 @@ const handleDownload = async (fileUrl, fileName) => {
                       {departmentsList.map(department => <option key={department.id} value={department.id}>{department.name}</option>)}
                     </select>
                     <span className="text-xs text-slate-600">{careerVisibleVacancies.length} {careerVisibleVacancies.length === 1 ? 'vaga' : 'vagas'}</span>
-                  </div>
-                  <div className="grid items-start gap-3 lg:grid-cols-2">
-                    {careerVisibleVacancies.map(vacancy => {
+                  </div>}
+                  <div className={careerVacancyDetail ? 'grid gap-3' : 'grid items-start gap-3 lg:grid-cols-2'}>
+                    {(careerVacancyDetail ? [careerVacancyDetail] : careerVisibleVacancies).map(vacancy => {
                       const open = isCareerVacancyOpen(vacancy, careerToday);
                       const archived = vacancy.status === 'archived';
                       const published = vacancy.status === 'published';
@@ -11149,7 +11149,10 @@ const handleDownload = async (fileUrl, fileName) => {
                             <button type="button" disabled={savingVacancyDeadline} onClick={() => setVacancyDeadlineDraft(null)} className="px-2 py-2 text-xs font-bold text-slate-600">Cancelar</button>
                           </form>}
                           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs">
-                            <button type="button" onClick={() => openCareerApplications(vacancy.id, '', {source: 'vacancy'})} className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-3 py-2 font-bold text-blue-800">
+                            <button type="button" onClick={() => {
+                              if (careerVacancyDetail?.id === careerVacancyFilter) setCareerWorkspace('triage');
+                              else openCareerApplications(vacancy.id, '', {source: 'vacancy'});
+                            }} className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-3 py-2 font-bold text-blue-800">
                               Candidaturas ({careerVacancyCounts.get(vacancy.id) || 0}) <ChevronRight aria-hidden="true" className="h-4 w-4" />
                             </button>
                             <div className="flex flex-wrap gap-3">
@@ -11163,7 +11166,7 @@ const handleDownload = async (fileUrl, fileName) => {
                       );
                     })}
                   </div>
-                  {!careerVisibleVacancies.length && <p className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-600">Nenhuma vaga encontrada.</p>}
+                  {!careerVacancyDetail && !careerVisibleVacancies.length && <p className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-600">Nenhuma vaga encontrada.</p>}
                 </section>
               )}
               {careerWorkspace === 'triage' && <>
@@ -11173,7 +11176,9 @@ const handleDownload = async (fileUrl, fileName) => {
                       {[['all', 'Todas as origens'], ['vacancy', 'Inscrições em vagas'], ['talent_pool', 'Futuras oportunidades']].map(([value, label]) => (
                         <button key={value} type="button" aria-pressed={careerSourceFilter === value} onClick={() => {
                           setCareerSourceFilter(value);
-                          setCareerVacancyFilter('all');
+                          if ((value === 'vacancy' && !careerSelectedVacancy) || (value === 'talent_pool' && careerSelectedVacancy)) {
+                            setCareerVacancyFilter('all');
+                          }
                           setCareerCityFilter('all');
                         }} className="rounded-lg px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 aria-pressed:bg-blue-50 aria-pressed:text-blue-800">{label}</button>
                       ))}
@@ -11227,8 +11232,8 @@ const handleDownload = async (fileUrl, fileName) => {
                   </div>
                 </section>
                 {careerTimingGroups && <CareerStageTiming rows={careerTimingGroups} stage={careerStageFilter} now={careerNow}
-                  selectStage={stage => openCareerApplications(careerSelectedVacancy.id, '', {source:'vacancy', stage})}
-                  selectStalled={stage => openCareerApplications(careerSelectedVacancy.id, '', {source:'vacancy', stage, queue:'stalled'})} />}
+                  selectStage={stage => { setCareerStageFilter(stage); setCareerQueueFilter('all'); }}
+                  selectStalled={stage => { setCareerStageFilter(stage); setCareerQueueFilter('stalled'); }} />}
                 {(careerExpired > 0 || careerExpiring > 0) && <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
                   <button type="button" onClick={() => openCareerApplications('all', '', {queue: 'retention'})} className="font-bold hover:underline">
                     Prazos de retenção ({careerExpired} vencidos, {careerExpiring} a vencer)

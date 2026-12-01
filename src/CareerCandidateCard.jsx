@@ -11,7 +11,8 @@ export default function CareerCandidateCard({
   const stage = CAREER_STAGES.find(item => item.id === application.status) || CAREER_STAGES[0];
   const fit = careerFitScore(application.fit?.percentage);
   const isRejected = stage.id === 'rejected';
-  const canAssess = Boolean(vacancy) && !isRejected;
+  const endedEarly = isRejected || ['withdrawn', 'no_show'].includes(stage.id);
+  const canAssess = Boolean(vacancy) && !endedEarly;
   const assessmentStale = application.aiAssessment && vacancy
     && (careerDateMs(vacancy.updatedAt || vacancy.createdAt) > careerDateMs(application.aiAssessmentVacancyUpdatedAt)
       || careerDateMs(application.candidateUpdatedAt) > careerDateMs(application.aiAssessmentAt));
@@ -30,7 +31,7 @@ export default function CareerCandidateCard({
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
         <span className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-2 py-1 font-semibold text-slate-700">
-          <span aria-hidden="true" className={`h-2 w-2 rounded-full ${stage.color}`} />{stage.label}{Number.isInteger(stageAge) && ' · ' + stageAge + ' d'}
+          <span aria-hidden="true" className={`h-2 w-2 rounded-full ${stage.color}`} />{stage.labelSingular || stage.label}{Number.isInteger(stageAge) && ' · ' + stageAge + ' d'}
         </span>
         <span className="rounded-lg bg-blue-50 px-2 py-1 font-semibold text-blue-800">{fit === null ? 'Aderência sem cálculo' : `Aderência ${fit}%`}</span>
         {application.candidateUpdatePending && <span className="rounded-lg bg-amber-50 px-2 py-1 font-semibold text-amber-900">Currículo atualizado pelo candidato</span>}
@@ -42,7 +43,7 @@ export default function CareerCandidateCard({
         <button type="button" onClick={onDownload} className="rounded-lg bg-blue-700 px-3 py-2 text-xs font-bold text-white">Baixar currículo</button>
         {onAdmission && stage.id === 'hired' && <button type="button" onClick={onAdmission} className={actionClass}>Preparar admissão</button>}
         {application.candidateUpdatePending && <button type="button" onClick={onAcknowledge} className={actionClass}>Marcar atualização como revisada</button>}
-        {!isRejected && expiring && !application.retentionExtendedCount &&
+        {!endedEarly && expiring && !application.retentionExtendedCount &&
           <button type="button" onClick={onExtend} className={actionClass}>Prorrogar 90 dias</button>}
       </div>
       <details className="mt-3 border-t border-slate-100 pt-3 text-xs text-slate-700">
@@ -86,11 +87,13 @@ export default function CareerCandidateCard({
           onSave={stage.id === 'interview' ? onInterviewReview : undefined} />}
       {!isRejected && <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
         <select aria-label={`Etapa de ${application.name}`} value={stage.id} onChange={event => onStageChange(event.target.value)} className="max-w-full rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs">
-          {CAREER_STAGES.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+          {CAREER_STAGES.map(item => <option key={item.id} value={item.id}>{item.labelSingular || item.label}</option>)}
         </select>
-        <button type="button" onClick={onAdvance} className={actionClass}>Pré-selecionar e avisar</button>
-        <button type="button" onClick={onInterview} className={actionClass}>Agendar entrevista</button>
-        <button type="button" onClick={onReject} className="px-2 py-2 text-xs font-bold text-rose-800">Descartar e avisar</button>
+        {!endedEarly && <>
+          <button type="button" onClick={onAdvance} className={actionClass}>Pré-selecionar e avisar</button>
+          <button type="button" onClick={onInterview} className={actionClass}>Agendar entrevista</button>
+          <button type="button" onClick={onReject} className="px-2 py-2 text-xs font-bold text-rose-800">Descartar e avisar</button>
+        </>}
       </div>}
     </article>
   );
