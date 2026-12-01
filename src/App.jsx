@@ -3888,12 +3888,12 @@ const getStatusEmTempoReal = (colaborador) => {
       }
     } catch (error) {
       if (['stage-changed', 'interview-changed'].includes(error.message)) {
-        throw new Error('A candidatura foi atualizada. Feche e abra o agendamento para conferir os dados atuais.');
+        throw new Error('A candidatura foi atualizada. Feche e abra o agendamento para conferir os dados atuais.', { cause: error });
       }
       if (error.code === 'permission-denied' || error.message === 'permission-denied') {
-        throw new Error('Seu acesso não permite salvar o agendamento.');
+        throw new Error('Seu acesso não permite salvar o agendamento.', { cause: error });
       }
-      throw new Error('Não foi possível salvar a pré-entrevista. Tente novamente.');
+      throw new Error('Não foi possível salvar a pré-entrevista. Tente novamente.', { cause: error });
     }
 
     setCareerInterviewDraft(null);
