@@ -66,7 +66,7 @@ const extract = (name, next, ctx) => vm.runInNewContext('(' + app.split('const '
 test('salvamento real confirma os dois registros em uma transação protegida', async () => {
   for (const ok of [false, true]) {
     const swap = { source: work, date: sourceDate, companyId: 'company', history, absences: [], rules: context.rules };
-    const ctx = { calendarEvents: [], scheduleScope: { allDepartments: true, employees: [{ id: 'ana' }, { id: 'bia' }] }, getUserDepts: user => user?.depts || [], currentUser: { id: 'admin', name: 'Gestora', isAdmin: true }, isManager: true, effectiveAccessProfile: {}, publishedScheduleSwap: swap,
+    const ctx = { calendarEvents: [], scheduleScope: { allDepartments: true, employees: [{ id: 'ana' }, { id: 'bia' }] }, getUserDepts: user => user?.depts || [], currentUser: { id: 'admin', name: 'Gestora', isAdmin: true }, isScheduleManager: true, scheduleAccessProfile: {}, publishedScheduleSwap: swap,
       setWorkSchedules: update => { ctx.updated = update(history); }, publishedSwapSaveInFlight: { current: false }, isSavingPublishedSchedule: false, activeCompany: { id: 'company' }, workSchedules: history, absences: [], automaticScheduleRules: context.rules,
       schedulePlanningDataReady: () => true, scheduleSignature, planPublishedScheduleSwap, crypto: webcrypto, notifications: [], writes: [], setIsSavingPublishedSchedule() {},
     };
@@ -121,7 +121,7 @@ test('verifica descanso entre jornadas na virada do mês', () => {
 
 test('impede dois salvamentos simultâneos e libera tentativa após falha confirmada', async () => {
   let finish;
-  const ctx = { calendarEvents: [], scheduleScope: { allDepartments: true, employees: [{ id: 'ana' }, { id: 'bia' }] }, getUserDepts: () => ['loja'], currentUser: { id: 'admin', name: 'Gestora', isAdmin: true }, isManager: true, effectiveAccessProfile: {},
+  const ctx = { calendarEvents: [], scheduleScope: { allDepartments: true, employees: [{ id: 'ana' }, { id: 'bia' }] }, getUserDepts: () => ['loja'], currentUser: { id: 'admin', name: 'Gestora', isAdmin: true }, isScheduleManager: true, scheduleAccessProfile: {},
     publishedScheduleSwap: { source: work, date: sourceDate, companyId: 'company', history, absences: [], rules: context.rules }, publishedSwapSaveInFlight: { current: false }, isSavingPublishedSchedule: false,
     activeCompany: { id: 'company' }, workSchedules: history, absences: [], automaticScheduleRules: context.rules, schedulePlanningDataReady: () => true,
     scheduleSignature, planPublishedScheduleSwap, crypto: webcrypto, triggerNotification() {}, setIsSavingPublishedSchedule() {}, setPublishedScheduleSwap() {},
@@ -143,7 +143,7 @@ test('não escreve sem motivo, fora do escopo, com perfil sem edição ou dados 
   for (const scenario of ['reason', 'scope', 'permission', 'stale']) {
     let writes = 0;
     const ctx = { calendarEvents: [], scheduleScope: { allDepartments: true, employees: scenario === 'scope' ? [{ id: 'ana' }] : [{ id: 'ana' }, { id: 'bia' }] }, getUserDepts: () => ['loja'],
-      currentUser: { id: 'manager', name: 'Gestora' }, isManager: true, effectiveAccessProfile: { canEdit: scenario !== 'permission' },
+      currentUser: { id: 'manager', name: 'Gestora' }, isScheduleManager: true, scheduleAccessProfile: { canEdit: scenario !== 'permission' },
       publishedScheduleSwap: { source: work, date: sourceDate, companyId: 'company', history, absences: [], rules: context.rules }, publishedSwapSaveInFlight: { current: false }, isSavingPublishedSchedule: false,
       activeCompany: { id: 'company' }, workSchedules: scenario === 'stale' ? [] : history, absences: [], automaticScheduleRules: context.rules,
       schedulePlanningDataReady: () => true, scheduleSignature, planPublishedScheduleSwap, crypto: webcrypto, triggerNotification() {}, setIsSavingPublishedSchedule() {}, setPublishedScheduleSwap() {},

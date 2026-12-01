@@ -569,9 +569,23 @@ service cloud.firestore {
         || department in profile.get('depts', []) || department in profile.get('departments', [])
       ));
     }
+    function schedulePublicationDepartments(app, company) {
+      return get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data.get('scheduleDepartmentIds', []);
+    }
+    function delegatedSchedulePublisher(app, company) {
+      return member(company) && schedulePublicationDepartments(app, company).size() > 0
+        && canManageCalendar(app, company) && canEdit(app, company);
+    }
+    function scheduleWriteDepartmentInScope(app, company, data) {
+      return manages(app, company) || (member(company) &&
+        (schedulePublicationDepartments(app, company).size() > 0
+          ? data.get('dept', '') in schedulePublicationDepartments(app, company)
+          : scheduleManager(app, company) && scheduleDepartmentInScope(app, company, data)));
+    }
     function scheduleDraftInScope(app, company, data) {
       let profile = get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data;
-      let allowed = profile.get('depts', []).concat(profile.get('departments', [])).concat([profile.get('dept', ''), profile.get('department', '')]);
+      let delegated = profile.get('scheduleDepartmentIds', []);
+      let allowed = delegated.size() > 0 ? delegated : profile.get('depts', []).concat(profile.get('departments', [])).concat([profile.get('dept', ''), profile.get('department', '')]);
       return manages(app, company) || (member(company) && data.get('departmentIds', []).size() > 0 && data.get('departmentIds', []).hasOnly(allowed));
     }
     function validScheduleDraft(data) {
@@ -770,7 +784,7 @@ service cloud.firestore {
         }
       }
       match /users/{uid}/scheduleDrafts/{draftId} {
-        function ownsDraft() { return request.auth != null && request.auth.uid == uid && scheduleManager(app, company) && canManageCalendar(app, company); }
+        function ownsDraft() { return request.auth != null && request.auth.uid == uid && ((scheduleManager(app, company) && canManageCalendar(app, company)) || delegatedSchedulePublisher(app, company)); }
         function canReadDraft() { return ownsDraft() || (request.auth != null && manages(app, company)); }
         allow read: if canReadDraft();
         allow create: if ownsDraft() && validScheduleDraft(request.resource.data) && scheduleDraftInScope(app, company, request.resource.data);
@@ -804,7 +818,8 @@ service cloud.firestore {
       }
       match /{kind}/{id} {
         allow read: if kind in ['departments', 'roles', 'announcements', 'posts', 'polls', 'events', 'absences', 'presence', 'settings', 'vacancies', 'activities', 'activityTemplates'] && access(company);
-        allow read: if kind == 'schedules' && access(company) && scheduleDepartmentInScope(app, company, resource.data);
+        allow read: if kind == 'schedules' && access(company) && (scheduleDepartmentInScope(app, company, resource.data)
+          || (delegatedSchedulePublisher(app, company) && resource.data.get('dept', '') in schedulePublicationDepartments(app, company)));
         allow read: if kind == 'scheduleSwapRequests' && access(company) && ((scheduleManager(app, company) && canManageCalendar(app, company))
           || resource.data.get('requesterId', '') == request.auth.uid || resource.data.get('targetUserId', '') == request.auth.uid);
         allow read: if kind == 'documents' && documentAudience(app, company, resource.data);
@@ -825,12 +840,12 @@ service cloud.firestore {
           && scheduleManager(app, company) && canManageScheduleRules(app, company) && canEdit(app, company)
           && (manages(app, company) || (exists(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/settings/$(id))
             && request.resource.data.get('coverageRequirements', []) == resource.data.get('coverageRequirements', [])));
-        allow create: if kind == 'schedules' && scheduleManager(app, company) && canManageCalendar(app, company) && canEdit(app, company)
-          && scheduleDepartmentInScope(app, company, request.resource.data);
-        allow update: if kind == 'schedules' && scheduleManager(app, company) && canManageCalendar(app, company) && canEdit(app, company)
-          && scheduleDepartmentInScope(app, company, resource.data) && scheduleDepartmentInScope(app, company, request.resource.data);
-        allow delete: if kind == 'schedules' && scheduleManager(app, company) && canManageCalendar(app, company) && canEdit(app, company)
-          && scheduleDepartmentInScope(app, company, resource.data);
+        allow create: if kind == 'schedules' && canManageCalendar(app, company) && canEdit(app, company)
+          && scheduleWriteDepartmentInScope(app, company, request.resource.data);
+        allow update: if kind == 'schedules' && canManageCalendar(app, company) && canEdit(app, company)
+          && scheduleWriteDepartmentInScope(app, company, resource.data) && scheduleWriteDepartmentInScope(app, company, request.resource.data);
+        allow delete: if kind == 'schedules' && canManageCalendar(app, company) && canEdit(app, company)
+          && scheduleWriteDepartmentInScope(app, company, resource.data);
         allow create: if kind == 'scheduleSwapRequests' && member(company)
           && request.resource.data.keys().hasOnly(['requesterId', 'requesterName', 'sourceScheduleId', 'sourceDate', 'targetUserId', 'targetName', 'targetScheduleId', 'targetDate', 'reason', 'status', 'scheduleSignature', 'createdAt', 'updatedAt'])
           && request.resource.data.get('requesterId', '') == request.auth.uid

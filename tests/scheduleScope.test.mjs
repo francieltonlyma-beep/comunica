@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { scopedScheduleSource, scheduleDepartmentForEmployee, scheduleRecordInScope, scheduleScopeForUser } from '../src/scheduleScope.js';
+import { scopedScheduleSources, scheduleDepartmentForEmployee, scheduleRecordInScope, scheduleScopeForUser } from '../src/scheduleScope.js';
 
 const departments = [{ id: 'sales' }, { id: 'plant' }, { id: 'finance' }];
 const employees = [
@@ -15,9 +15,9 @@ const getDepartments = user => user?.depts || [];
 test('publicação e trocas consultam no servidor somente os setores permitidos', () => {
   const scope = scheduleScopeForUser(employees[0], employees, departments, getDepartments);
   const api = { query: (...args) => args, where: (...args) => args };
-  assert.deepEqual(scopedScheduleSource('schedules', scope, api), ['schedules', ['dept', 'in', ['plant']]]);
-  assert.equal(scopedScheduleSource('schedules', { allDepartments: true }, api), 'schedules');
-  assert.throws(() => scopedScheduleSource('schedules', { allDepartments: false, departmentIds: [] }, api));
+  assert.deepEqual(scopedScheduleSources('schedules', scope, api), [['schedules', ['dept', 'in', ['plant']]]]);
+  assert.deepEqual(scopedScheduleSources('schedules', { allDepartments: true }, api), ['schedules']);
+  assert.deepEqual(scopedScheduleSources('schedules', { allDepartments: false, departmentIds: [] }, api), []);
 });
 
 test('gestor comum vê somente setores e colaboradores vinculados a ele', () => {
@@ -45,5 +45,21 @@ test('Firebase limita leitura e escrita de escalas ao setor do gestor', () => {
   const rules = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
   assert.match(rules, /function scheduleDepartmentInScope/);
   assert.match(rules, /kind == 'schedules'[\s\S]*scheduleDepartmentInScope\(app, company, resource\.data\)/);
-  assert.match(rules, /scheduleDepartmentInScope\(app, company, request\.resource\.data\)/);
+  assert.match(rules, /scheduleWriteDepartmentInScope\(app, company, request\.resource\.data\)/);
+});
+
+test('escopo individual da loja permite planejar os setores escolhidos', () => {
+  const manager = { ...employees[0], role: 'Gerente da loja', scheduleDepartmentIds: ['plant', 'sales'] };
+  const scope = scheduleScopeForUser(manager, employees, departments, getDepartments);
+  assert.deepEqual(scope.departmentIds, ['plant', 'sales']);
+  assert.deepEqual(scope.employees.map(item => item.id), ['manager', 'worker', 'shared', 'seller']);
+  assert.equal(scheduleRecordInScope({ dept: 'finance' }, scope, employees, getDepartments), false);
+  const revoked = scheduleScopeForUser({ ...manager, permissions: { canManageCalendar: false } }, employees, departments, getDepartments);
+  assert.deepEqual(revoked.departmentIds, ['plant']);
+});
+
+test('consultas de lojas com mais de 30 setores cobrem todos os setores autorizados', () => {
+  const departmentIds = Array.from({ length: 35 }, (_, index) => `sector-${index}`);
+  const api = { query: (_collection, filter) => filter, where: (_field, _operator, values) => values };
+  assert.deepEqual(scopedScheduleSources('schedules', { departmentIds }, api).flat(), departmentIds);
 });

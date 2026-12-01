@@ -9,7 +9,7 @@ const restore = context => vm.runInNewContext('(' + source.split('const restoreA
 const saved = { bulk: { userIds: ['u'], startDate: '2026-11-02', endDate: '2026-11-02', notes: 'Em edição' }, rows: [{ userId: 'u', dept: 'op', date: '2026-11-02', manuallyAdjusted: true, shiftStart: '07:00', shiftEnd: '12:00' }], holidayAssignments: { '2026-11-02': { u: { status: 'Presencial' } } }, weeklyHours: '40:00', inputHash: 'hash' };
 function context() {
   const changes = {};
-  const state = { validateScheduleDraftScope, scheduleScope: { employeeIds: ['u'], departmentIds: ['op'], allDepartments: false }, isManager: true, currentUser: { isAdmin: false }, effectiveAccessProfile: {}, activeCompany: { id: 'company' } };
+  const state = { validateScheduleDraftScope, scheduleScope: { employeeIds: ['u'], departmentIds: ['op'], allDepartments: false }, isScheduleManager: true, currentUser: { isAdmin: false }, scheduleAccessProfile: {}, activeCompany: { id: 'company' } };
   for (const name of ['AutomaticScheduleProblem', 'BulkSchedule', 'AutomaticScheduleHolidayDraft', 'AutomaticScheduleProposal', 'AutomaticScheduleProposalInput', 'AutomaticScheduleWeeklyHoursText', 'AutomaticSchedulePreviewDate', 'AutomaticScheduleOptimization', 'AutomaticScheduleRuleTab', 'BulkScheduleMode', 'AutomaticScheduleDraftRestore']) state[`set${name}`] = value => { changes[name] = typeof value === 'function' ? value({}) : value; };
   return { state, changes };
 }
@@ -29,7 +29,7 @@ test('reabertura não altera estado quando há usuário fora do setor ou permiss
   for (const inaccessible of [true, false]) {
     const { state, changes } = context();
     if (inaccessible) state.scheduleScope.employeeIds = [];
-    else state.effectiveAccessProfile.canManageCalendar = false;
+    else state.scheduleAccessProfile.canManageCalendar = false;
     await assert.rejects(restore(state)(saved));
     assert.equal(Object.keys(changes).length, 0);
   }

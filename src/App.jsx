@@ -20,7 +20,7 @@ import { auditScheduleConfiguration, suggestCompatibleScheduleRules } from './sc
 import ScheduleShiftEditor from './ScheduleShiftEditor.jsx';
 import { normalizeScheduleShifts, validateScheduleShifts } from './scheduleShifts.js';
 import { CoverageRequirementEditor } from './ScheduleCoveragePanel.jsx';
-import { scopedScheduleSource } from './scheduleScope.js';
+import { scheduleDepartmentScope, schedulePublicationDepartments, scopedScheduleSources } from './scheduleScope.js';
 import ConversationInvites from './ConversationInvites.jsx';
 import React, { Suspense, lazy, useState, useEffect, useEffectEvent, useRef, useCallback } from 'react';
 const ScheduleConfigurationAudit = lazy(() => import('./ScheduleConfigurationAudit.jsx'));
@@ -2287,19 +2287,10 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
     const setupSync = (collectionName, setState) => {
       const publicDirectory = collectionName === 'users' && !currentUser?.isAdmin && !currentUser?.isDeveloper;
       const colRef = publicDirectory ? getCollectionPath('userDirectory') : getCollectionPath(collectionName);
-      const canSeeAllSchedules = Boolean(currentUser?.isAdmin || currentUser?.isDeveloper);
-      const ownScheduleDepartments = [...new Set(getUserDepts(currentUser).filter(Boolean).map(String))].slice(0, 30);
-      if (collectionName === 'schedules' && !canSeeAllSchedules && !ownScheduleDepartments.length) {
-        setState([]);
-        setScheduleCoverageSources(previous => ({ ...(previous.companyId === activeCompany.id ? previous : {}), companyId: activeCompany.id, schedules: 'ready' }));
-        return () => {};
-      }
       const source = collectionName === 'messages' && dbUser.uid !== 'platform-support-francielton'
         ? query(colRef, or(where('participants', 'array-contains', dbUser.uid), where('senderId', '==', dbUser.uid), where('receiverId', '==', dbUser.uid)))
-        : collectionName === 'schedules' && !canSeeAllSchedules
-          ? query(colRef, where('dept', 'in', ownScheduleDepartments))
         : colRef;
-      const affectsCoverage = ['users', 'departments', 'schedules', 'absences'].includes(collectionName);
+      const affectsCoverage = ['users', 'departments', 'absences'].includes(collectionName);
       return onSnapshot(source, { includeMetadataChanges: affectsCoverage || requiredSources.has(collectionName) }, (snapshot) => {
         markSource(collectionName, snapshot.metadata.fromCache ? 'cache' : 'ready');
         if (affectsCoverage) setScheduleCoverageSources(previous => ({ ...(previous.companyId === activeCompany.id ? previous : {}), companyId: activeCompany.id, [collectionName]: snapshot.metadata.fromCache ? 'loading' : 'ready' }));
@@ -2342,7 +2333,6 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
     const unsubActivities = setupSync('activities', setStandaloneActivities);
     const unsubEvents = setupSync('events', setCalendarEvents);
     const unsubAbsences = setupSync('absences', setAbsences);
-    const unsubSchedules = setupSync('schedules', setWorkSchedules);
     const unsubPresence = setupSync('presence', setPresenceList);
     const unsubDocuments = () => {};
     const unsubPolls = setupSync('polls', setPollsList);
@@ -2358,12 +2348,56 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
       unsubActivities();
       unsubEvents();
       unsubAbsences();
-      unsubSchedules();
       unsubPresence();
       unsubDocuments();
       unsubPolls();
     };
   }, [authReady, authScope.companyId, authScope.isDeveloper, dbUser, activeCompany, currentUser?.id, currentUser?.isAdmin, currentUser?.prodGroup, currentUser?.role]);
+
+  const liveSectorProfile = sectorProfile?.companyId === activeCompany?.id && sectorProfile?.uid === currentUser?.id ? sectorProfile?.profile : undefined;
+  const scheduleUser = currentUser?.isDeveloper ? currentUser : liveSectorProfile === undefined ? currentUser : liveSectorProfile;
+  const scheduleDepartmentKey = JSON.stringify(scheduleDepartmentScope(scheduleUser, getUserDepts));
+  const scheduleAllDepartments = Boolean(scheduleUser?.isAdmin || scheduleUser?.isDeveloper);
+  const scheduleCompanyId = activeCompany?.id || '';
+  const scheduleUserId = currentUser?.id;
+  useEffect(() => {
+    setWorkSchedules([]);
+    if (!isFirebaseAvailable || !authReady || !scheduleCompanyId || !dbUser || scheduleUserId !== dbUser.uid ||
+      (!authScope.isDeveloper && authScope.companyId !== scheduleCompanyId)) return;
+
+    const scope = { allDepartments: scheduleAllDepartments, departmentIds: JSON.parse(scheduleDepartmentKey) };
+    const reference = collection(db, 'artifacts', appId, 'public', 'data', 'companies', scheduleCompanyId, 'schedules');
+    const sources = scopedScheduleSources(reference, scope, { query, where });
+    const snapshots = new Map();
+    let failed = false;
+    const markStatus = status => setScheduleCoverageSources(previous => ({
+      ...(previous.companyId === scheduleCompanyId ? previous : {}), companyId: scheduleCompanyId, schedules: status,
+    }));
+    markStatus(sources.length ? 'loading' : 'ready');
+    const unsubscribe = sources.map((source, index) => onSnapshot(source, { includeMetadataChanges: true }, snapshot => {
+      if (failed) return;
+      snapshots.set(index, snapshot);
+      if (snapshots.size !== sources.length) return;
+      const received = [...snapshots.values()];
+      setWorkSchedules(sortCollectionRecords(received.flatMap(part => part.docs.map(item => ({ id: item.id, ...item.data() })))));
+      markStatus(received.some(part => part.metadata.fromCache) ? 'loading' : 'ready');
+    }, error => {
+      if (failed) return;
+      failed = true;
+      setWorkSchedules([]);
+      markStatus('error');
+      console.error('Falha ao sincronizar escalas', error);
+      triggerNotification('Não foi possível carregar as escalas. Confira sua conexão e permissão.', 'error');
+    }));
+    return () => unsubscribe.forEach(stop => stop());
+  }, [authReady, authScope.companyId, authScope.isDeveloper, dbUser, scheduleAllDepartments, scheduleCompanyId, scheduleDepartmentKey, scheduleUserId]);
+
+  const loadCurrentSchedules = async reference => {
+    const sources = scopedScheduleSources(reference, scheduleScope, { query, where });
+    if (!sources.length) throw new Error('Nenhum setor vinculado ao seu perfil.');
+    const snapshots = await Promise.all(sources.map(source => getDocsFromServer(source)));
+    return snapshots.flatMap(snapshot => snapshot.docs.map(item => ({ id: item.id, ...item.data() })));
+  };
 
   useEffect(() => {
     setProductivityLogs([]);
@@ -2780,8 +2814,7 @@ const getStatusEmTempoReal = (colaborador) => {
         if (scheduleGuard.companyId !== activeCompany?.id || !records.length || records.some(record => record.collection !== 'schedules' && record.collection !== 'scheduleCoverageApprovals')) throw new Error('Publicação de escala inválida.');
         assertSchedulePublicationSize(records, scheduleGuard.replaced);
         const schedulesCollection = getTenantCollection('schedules');
-        const fresh = await getDocsFromServer(scopedScheduleSource(schedulesCollection, scheduleScope, { query, where }));
-        const currentSchedules = fresh.docs.map(item => ({ id: item.id, ...item.data() }));
+        const currentSchedules = await loadCurrentSchedules(schedulesCollection);
         if (scheduleSignature(currentSchedules) !== scheduleSignature(scheduleGuard.history)) throw Object.assign(new Error('Escalas alteradas durante a revisão'), { code: 'planning-stale' });
         if (scheduleGuard.absences) {
           const freshAbsences = await getDocsFromServer(getTenantCollection('absences'));
@@ -4726,7 +4759,7 @@ const submitPresence = async (e) => {
   };
   const restoreAutomaticScheduleDraft = async saved => {
     validateScheduleDraftScope(saved, scheduleScope);
-    if (!isManager || (!currentUser.isAdmin && !currentUser.isDeveloper && (effectiveAccessProfile.canEdit === false || effectiveAccessProfile.canManageCalendar === false))) throw new Error('Seu perfil não pode editar escalas.');
+    if (!isScheduleManager || (!currentUser.isAdmin && !currentUser.isDeveloper && (scheduleAccessProfile.canEdit === false || scheduleAccessProfile.canManageCalendar === false))) throw new Error('Seu perfil não pode editar escalas.');
     setAutomaticScheduleProblem(null);
     setBulkSchedule(previous => ({ ...previous, ...saved.bulk }));
     setAutomaticScheduleHolidayDraft({ companyId: activeCompany.id, assignments: saved.holidayAssignments || {} });
@@ -4856,8 +4889,8 @@ const submitPresence = async (e) => {
 
   const saveAutomaticScheduleProposal = async (authorization = null) => {
     let deficitAnalysis = null;
-    if (isSavingScheduleProposal || !isManager || !automaticScheduleProposal.length) return;
-    if (!currentUser.isAdmin && !currentUser.isDeveloper && (effectiveAccessProfile.canEdit === false || effectiveAccessProfile.canManageCalendar === false)) return triggerNotification('Seu perfil não pode publicar escalas.', 'error');
+    if (isSavingScheduleProposal || !isScheduleManager || !automaticScheduleProposal.length) return;
+    if (!currentUser.isAdmin && !currentUser.isDeveloper && (scheduleAccessProfile.canEdit === false || scheduleAccessProfile.canManageCalendar === false)) return triggerNotification('Seu perfil não pode publicar escalas.', 'error');
     if (!schedulePlanningDataReady()) return triggerNotification('Aguarde a confirmação dos dados da empresa.', 'error');
     if (automaticScheduleProposalInput !== automaticScheduleInput) return triggerNotification('As regras ou o período mudaram. Gere uma nova simulação antes de publicar.', 'error');
     const ruleIssues = scheduleRuleIssues(automaticScheduleProposal, workSchedules).filter(issue => issue.blocking);
@@ -4960,7 +4993,7 @@ const submitPresence = async (e) => {
     bulkScheduleSaveInFlight.current = true;
     setIsSavingBulkSchedule(true);
     try {
-      if (!isManager) {
+      if (!isScheduleManager) {
         triggerNotification('Apenas gestores podem alterar escalas em lote.', 'error');
         return;
       }
@@ -5009,7 +5042,7 @@ const submitPresence = async (e) => {
   };
 
   const openPublishedScheduleSwap = (source, date) => {
-    if ((!isManager && !currentUser?.isAdmin && !currentUser?.isDeveloper) || (!currentUser.isAdmin && !currentUser.isDeveloper && (effectiveAccessProfile.canEdit === false || effectiveAccessProfile.canManageCalendar === false))) return triggerNotification('Seu perfil não pode trocar escalas.', 'error');
+    if ((!isScheduleManager && !currentUser?.isAdmin && !currentUser?.isDeveloper) || (!currentUser.isAdmin && !currentUser.isDeveloper && (scheduleAccessProfile.canEdit === false || scheduleAccessProfile.canManageCalendar === false))) return triggerNotification('Seu perfil não pode trocar escalas.', 'error');
     if (!canEditPublishedSchedule(source) || !schedulePlanningDataReady()) return triggerNotification('Aguarde os dados da empresa. A troca usa apenas escalas publicadas.', 'error');
     setPublishedScheduleSwap({ source, date, companyId: activeCompany.id, history: workSchedules, absences, rules: automaticScheduleRules });
   };
@@ -5042,7 +5075,7 @@ const submitPresence = async (e) => {
   const updateScheduleSwapRequest = async (request, action) => {
     if (isSavingScheduleSwapRequest || !request?.id || !isFirebaseAvailable || !dbUser) return false;
     const managerAction = action === 'reject-manager';
-    if (managerAction && ((!isManager && !currentUser?.isAdmin && !currentUser?.isDeveloper) || (!currentUser.isAdmin && !currentUser.isDeveloper && effectiveAccessProfile.canManageCalendar === false))) return triggerNotification('Seu perfil não pode decidir solicitações de troca.', 'error');
+    if (managerAction && ((!isManager && !currentUser?.isAdmin && !currentUser?.isDeveloper) || (!currentUser.isAdmin && !currentUser.isDeveloper && scheduleAccessProfile.canManageCalendar === false))) return triggerNotification('Seu perfil não pode decidir solicitações de troca.', 'error');
     let patch;
     try { patch = swapRequestPatch(request, action, currentUser, Date.now()); }
     catch (error) { triggerNotification(error.message, 'error'); return false; }
@@ -5070,8 +5103,7 @@ const submitPresence = async (e) => {
       if (!isFirebaseAvailable || !dbUser || plan.records.length > 450 || plan.records.some(record => record.collection !== 'schedules')) throw new Error('Aprovação inválida.');
       const schedulesCollection = getTenantCollection('schedules');
       const requestsCollection = getTenantCollection('scheduleSwapRequests');
-      const fresh = await getDocsFromServer(scopedScheduleSource(schedulesCollection, scheduleScope, { query, where }));
-      const currentSchedules = fresh.docs.map(item => ({ id: item.id, ...item.data() }));
+      const currentSchedules = await loadCurrentSchedules(schedulesCollection);
       if (scheduleSignature(currentSchedules) !== scheduleSignature(swap.history)) throw Object.assign(new Error('Escalas alteradas durante a revisão'), { code: 'planning-stale' });
       if (swap.absences) {
         const freshAbsences = await getDocsFromServer(getTenantCollection('absences'));
@@ -5104,7 +5136,7 @@ const submitPresence = async (e) => {
   };
   const savePublishedScheduleSwap = async ({ target, targetDate, reason, publicationId }) => {
     if (publishedSwapSaveInFlight.current || isSavingPublishedSchedule || !publishedScheduleSwap) return false;
-    if ((!isManager && !currentUser?.isAdmin && !currentUser?.isDeveloper) || (!currentUser.isAdmin && !currentUser.isDeveloper && (effectiveAccessProfile.canEdit === false || effectiveAccessProfile.canManageCalendar === false))) { triggerNotification('Seu perfil não pode trocar escalas.', 'error'); return false; }
+    if ((!isScheduleManager && !currentUser?.isAdmin && !currentUser?.isDeveloper) || (!currentUser.isAdmin && !currentUser.isDeveloper && (scheduleAccessProfile.canEdit === false || scheduleAccessProfile.canManageCalendar === false))) { triggerNotification('Seu perfil não pode trocar escalas.', 'error'); return false; }
     const swap = publishedScheduleSwap;
     if (!schedulePlanningDataReady() || swap.companyId !== activeCompany?.id) { triggerNotification('Aguarde os dados da empresa correta antes de salvar.', 'error'); return false; }
     if (scheduleSignature(workSchedules) !== scheduleSignature(swap.history) || JSON.stringify(absences) !== JSON.stringify(swap.absences) || JSON.stringify(automaticScheduleRules) !== JSON.stringify(swap.rules)) { triggerNotification('Os dados mudaram. Feche e abra novamente esta troca para revisar a versão atual.', 'error'); return false; }
@@ -5128,13 +5160,13 @@ const submitPresence = async (e) => {
   };
 
   const openPublishedScheduleEdit = (source, date) => {
-    if ((!isManager && !currentUser?.isAdmin && !currentUser?.isDeveloper) || (!currentUser.isAdmin && !currentUser.isDeveloper && (effectiveAccessProfile.canEdit === false || effectiveAccessProfile.canManageCalendar === false))) return triggerNotification('Seu perfil não pode editar escalas.', 'error');
+    if ((!isScheduleManager && !currentUser?.isAdmin && !currentUser?.isDeveloper) || (!currentUser.isAdmin && !currentUser.isDeveloper && (scheduleAccessProfile.canEdit === false || scheduleAccessProfile.canManageCalendar === false))) return triggerNotification('Seu perfil não pode editar escalas.', 'error');
     if (!canEditPublishedSchedule(source) || !schedulePlanningDataReady()) return triggerNotification('Aguarde os dados da empresa. Ausências e férias são alteradas na aba própria.', 'error');
     setPublishedScheduleEdit({ source, date, companyId: activeCompany.id, history: workSchedules, absences, rules: automaticScheduleRules });
   };
   const savePublishedScheduleEdit = async draft => {
     if (isSavingPublishedSchedule || !publishedScheduleEdit) return false;
-    if ((!isManager && !currentUser?.isAdmin && !currentUser?.isDeveloper) || (!currentUser.isAdmin && !currentUser.isDeveloper && (effectiveAccessProfile.canEdit === false || effectiveAccessProfile.canManageCalendar === false))) { triggerNotification('Seu perfil não pode editar escalas.', 'error'); return false; }
+    if ((!isScheduleManager && !currentUser?.isAdmin && !currentUser?.isDeveloper) || (!currentUser.isAdmin && !currentUser.isDeveloper && (scheduleAccessProfile.canEdit === false || scheduleAccessProfile.canManageCalendar === false))) { triggerNotification('Seu perfil não pode editar escalas.', 'error'); return false; }
     const edit = publishedScheduleEdit;
     if (!schedulePlanningDataReady() || edit.companyId !== activeCompany?.id) { triggerNotification('Aguarde os dados da empresa correta antes de salvar.', 'error'); return false; }
     if (scheduleSignature(workSchedules) !== scheduleSignature(edit.history) || JSON.stringify(absences) !== JSON.stringify(edit.absences) || JSON.stringify(automaticScheduleRules) !== JSON.stringify(edit.rules)) { triggerNotification('Os dados mudaram. Feche e abra novamente este ajuste para revisar a versão atual.', 'error'); return false; }
@@ -5154,7 +5186,7 @@ const submitPresence = async (e) => {
 
   const handleDeleteSchedule = async (schedule) => {
     if (!schedule?.id || deletingScheduleId) return;
-    if (!isManager && !currentUser?.isAdmin) {
+    if (!isScheduleManager && !currentUser?.isAdmin) {
       triggerNotification('Apenas gestores podem excluir escalas.', 'error');
       return;
     }
@@ -6232,7 +6264,6 @@ try {
   }).sort((a, b) => String(b.hireDate).localeCompare(String(a.hireDate))).slice(0, 4);
 
   const userAllowedDepts = currentUser ? (currentUser.isAdmin ? departmentsList.map(d => d.id) : getUserDepts(currentUser)) : [];
-  const liveSectorProfile = sectorProfile?.companyId === activeCompany?.id && sectorProfile?.uid === currentUser?.id ? sectorProfile?.profile : undefined;
   const channelProfile = liveSectorProfile === undefined ? currentUser : liveSectorProfile;
   const channelDepts = channelProfile?.isAdmin ? departmentsList.map(dept => dept.id) : sectorMembership(channelProfile);
   const filteredSectorPosts = sectorPosts.filter(post => {
@@ -6294,8 +6325,9 @@ try {
   }).sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0) || Number(a.formOrder || 0) - Number(b.formOrder || 0));
 
   const isManager = currentUser && (currentUser.isAdmin || ['coordenador', 'encarregado', 'supervis', 'diretor', 'rh', 'gest'].some(r => currentUser.role.toLowerCase().includes(r)));
+  const isScheduleManager = Boolean(isManager || scheduleUser?.isDeveloper || schedulePublicationDepartments(scheduleUser).length);
   const { scheduleScope, scheduleScopedSchedules, scheduleScopedAbsences, scheduleScopedCoverageRequirements } = useScheduleWorkspace(
-    currentUser, employeesList, departmentsList, workSchedules, absences, automaticScheduleRules.coverageRequirements, getUserDepts,
+    scheduleUser, employeesList, departmentsList, workSchedules, absences, automaticScheduleRules.coverageRequirements, getUserDepts,
   );
   const isProductionSupervisor = Boolean(currentUser?.role && /encarregado.*produ|produ.*encarregado/i.test(currentUser.role));
   const canAccessProductivity = Boolean(currentUser && (currentUser.isAdmin || currentUser.prodGroup || isProductionSupervisor));
@@ -7939,7 +7971,8 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
     }
   };
   const effectiveAccessProfile = accessProfileForUser(currentUser);
-  const canConfigureScheduleRules = Boolean(currentUser?.isAdmin || currentUser?.isDeveloper || effectiveAccessProfile.canManageScheduleRules !== false);
+  const scheduleAccessProfile = accessProfileForUser(scheduleUser);
+  const canConfigureScheduleRules = Boolean(currentUser?.isAdmin || currentUser?.isDeveloper || (isManager && effectiveAccessProfile.canManageScheduleRules !== false));
   const canManageActivities = Boolean(currentUser?.isAdmin || currentUser?.isDeveloper || (effectiveAccessProfile.canEdit !== false && effectiveAccessProfile.canManageActivities !== false));
   const canEditMessageActivity = message => canEditServiceActivity(currentUser, normalizeMessageActivity(message?.activity), message, canManageActivities);
   const canToggleMessageActivity = message => canManageActivities && (currentUser?.isAdmin || currentUser?.isDeveloper ||
@@ -8192,14 +8225,15 @@ const notificationsToShow = [...notificationItems]
     if (!targetId) return setPermissionDraft(fullAccessProfile());
     if (scope === 'sector') return setPermissionDraft(normalizeAccessProfile(accessControl.sectorPermissions?.[targetId] || {}));
     const user = employeesList.find(item => item.id === targetId);
-    setPermissionDraft(accessProfileForUser(user));
+    setPermissionDraft({ ...accessProfileForUser(user), scheduleDepartmentIds: schedulePublicationDepartments(user) });
   };
   const savePermissionTarget = async () => {
     if (!currentUser?.isAdmin && !currentUser?.isDeveloper) return;
     if (!permissionTargetId) return triggerNotification('Selecione um colaborador ou setor.', 'error');
-    const payload = normalizeAccessProfile(permissionDraft);
+    const { scheduleDepartmentIds = [], ...individualPermissions } = permissionDraft;
+    const payload = normalizeAccessProfile(individualPermissions);
     if (permissionScope === 'user') {
-      if (!await updateDocField('users', permissionTargetId, { permissions: payload, permissionsUpdatedAt: Date.now(), permissionsUpdatedBy: currentUser.name })) return;
+      if (!await updateDocField('users', permissionTargetId, { scheduleDepartmentIds, permissions: payload, permissionsUpdatedAt: Date.now(), permissionsUpdatedBy: currentUser.name })) return;
     } else {
       const sectorPermissions = { ...(accessControl.sectorPermissions || {}), [permissionTargetId]: payload };
       if (!await saveDoc('settings', 'access-control', { sectorPermissions, updatedAt: Date.now(), updatedBy: currentUser.name })) return;
@@ -11533,8 +11567,8 @@ const handleDownload = async (fileUrl, fileName) => {
               today={todayStr} selectedDate={selectedCalendarDay} onSelectDate={setSelectedCalendarDay}
               schedules={scheduleScopedSchedules} absences={scheduleScopedAbsences} events={calendarEvents}
               employees={scheduleScope.employees} departments={scheduleScope.departments} getDepartments={getUserDepts}
-              currentUser={currentUser} canManage={Boolean(isManager || currentUser.isAdmin)}
-              canWrite={Boolean(currentUser.isAdmin || currentUser.isDeveloper || (effectiveAccessProfile.canEdit !== false && effectiveAccessProfile.canManageCalendar !== false))}
+              currentUser={currentUser} canManage={isScheduleManager} canManageSwapRequests={Boolean(isManager || currentUser.isDeveloper)}
+              canWrite={Boolean(currentUser.isAdmin || currentUser.isDeveloper || (scheduleAccessProfile.canEdit !== false && scheduleAccessProfile.canManageCalendar !== false))}
               deletingScheduleId={deletingScheduleId} onDeleteSchedule={handleDeleteSchedule} onEditSchedule={openPublishedScheduleEdit}
               onReviewRule={(row, ruleId) => reviewScheduleRuleOrigin(row, ruleId, true)}
               onSwapSchedule={openPublishedScheduleSwap}
@@ -12303,6 +12337,22 @@ const handleDownload = async (fileUrl, fileName) => {
                     <label><input type="checkbox" disabled={!permissionDraft.personnel} checked={permissionDraft.personnelPrivate === true} onChange={e=>setPermissionDraft(p=>({...p,personnelPrivate:e.target.checked}))}/> Acessar exames e advertências</label>
                   </fieldset>
                   <div className="mt-4 grid gap-2 border-t border-slate-100 pt-4 sm:grid-cols-2"><label className={`flex cursor-pointer items-center justify-between rounded-xl border p-3 text-xs font-bold ${permissionDraft.canEdit ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-slate-200 bg-slate-50 text-slate-500'}`}><span>Alterar informações</span><input type="checkbox" checked={permissionDraft.canEdit !== false} onChange={event => setPermissionDraft(previous => ({ ...previous, canEdit: event.target.checked, ...(!event.target.checked ? { canManageActivities: false, canManageActivityTemplates: false } : {}) }))} className="accent-emerald-700" /></label><label className={`flex cursor-pointer items-center justify-between rounded-xl border p-3 text-xs font-bold ${permissionDraft.canManageCalendar ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-slate-200 bg-slate-50 text-slate-500'}`}><span>Alterar escalas e calendário</span><input type="checkbox" checked={permissionDraft.canManageCalendar !== false} onChange={event => setPermissionDraft(previous => ({ ...previous, canManageCalendar: event.target.checked, ...(!event.target.checked ? { canManageScheduleRules: false } : {}) }))} className="accent-amber-700" /></label><label className={`flex cursor-pointer items-center justify-between rounded-xl border p-3 text-xs font-bold ${permissionDraft.canManageScheduleRules !== false ? 'border-cyan-200 bg-cyan-50 text-cyan-900' : 'border-slate-200 bg-slate-50 text-slate-500'} ${permissionDraft.canManageCalendar === false ? 'cursor-not-allowed opacity-60' : ''}`}><span>Configurar regras da escala inteligente</span><input type="checkbox" disabled={permissionDraft.canManageCalendar === false} checked={permissionDraft.canManageScheduleRules !== false} onChange={event => setPermissionDraft(previous => ({ ...previous, canManageScheduleRules: event.target.checked }))} className="accent-cyan-700" /></label><label className={`flex cursor-pointer items-center justify-between rounded-xl border p-3 text-xs font-bold ${permissionDraft.canManageActivities !== false ? 'border-violet-200 bg-violet-50 text-violet-900' : 'border-slate-200 bg-slate-50 text-slate-500'} ${permissionDraft.canEdit === false ? 'cursor-not-allowed opacity-60' : ''}`}><span>Criar e alterar atividades</span><input type="checkbox" disabled={permissionDraft.canEdit === false} checked={permissionDraft.canManageActivities !== false} onChange={event => setPermissionDraft(previous => ({ ...previous, canManageActivities: event.target.checked, ...(!event.target.checked ? { canManageActivityTemplates: false } : {}) }))} className="accent-violet-700" /></label><label className={`flex cursor-pointer items-center justify-between rounded-xl border p-3 text-xs font-bold ${permissionDraft.canManageActivityTemplates ? 'border-fuchsia-200 bg-fuchsia-50 text-fuchsia-900' : 'border-slate-200 bg-slate-50 text-slate-500'} ${permissionDraft.canManageActivities === false ? 'cursor-not-allowed opacity-60' : ''}`}><span>Administrar modelos de checklist</span><input type="checkbox" disabled={permissionDraft.canManageActivities === false} checked={permissionDraft.canManageActivityTemplates === true} onChange={event => setPermissionDraft(previous => ({ ...previous, canManageActivityTemplates: event.target.checked }))} className="accent-fuchsia-700" /></label><label className={`flex cursor-pointer items-center justify-between rounded-xl border p-3 text-xs font-bold ${permissionDraft.canViewActivityInsights ? 'border-indigo-200 bg-indigo-50 text-indigo-900' : 'border-slate-200 bg-slate-50 text-slate-500'}`}><span>Ver indicadores das atividades</span><input type="checkbox" checked={permissionDraft.canViewActivityInsights === true} onChange={event => setPermissionDraft(previous => ({ ...previous, canViewActivityInsights: event.target.checked }))} className="accent-indigo-700" /></label><label className={`flex cursor-pointer items-center justify-between rounded-xl border p-3 text-xs font-bold ${permissionDraft.canPublishAbsenceForOthers ? 'border-sky-200 bg-sky-50 text-sky-900' : 'border-slate-200 bg-slate-50 text-slate-500'}`}><span>Publicar ausência de outras pessoas</span><input type="checkbox" checked={permissionDraft.canPublishAbsenceForOthers === true} onChange={event => setPermissionDraft(previous => ({ ...previous, canPublishAbsenceForOthers: event.target.checked }))} className="accent-sky-700" /></label><label className={`flex cursor-pointer items-center justify-between rounded-xl border p-3 text-xs font-bold ${permissionDraft.canViewEngagement ? 'border-violet-200 bg-violet-50 text-violet-900' : 'border-slate-200 bg-slate-50 text-slate-500'}`}><span>Ver confirmações e curtidas</span><input type="checkbox" checked={permissionDraft.canViewEngagement === true} onChange={event => setPermissionDraft(previous => ({ ...previous, canViewEngagement: event.target.checked }))} className="accent-violet-700" /></label></div>
+                  {permissionScope === 'user' && permissionTargetId && <fieldset className="mt-4 rounded-xl border p-3">
+                    <legend className="px-1 text-sm font-bold">Setores autorizados para publicar escalas</legend>
+                    <p className="mb-2 text-xs text-slate-500">Selecione todos os setores da loja que a pessoa pode gerenciar. Sem seleção, vale a regra do cargo e dos setores do cadastro.</p>
+                    <div className="grid max-h-52 gap-2 overflow-y-auto sm:grid-cols-2">
+                      {[...departmentsList].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')).map(department => <label key={department.id} className="flex items-center gap-2 text-xs">
+                        <input type="checkbox" checked={(permissionDraft.scheduleDepartmentIds || []).includes(department.id)} onChange={event => {
+                          const checked = event.target.checked;
+                          setPermissionDraft(previous => {
+                            const ids = previous.scheduleDepartmentIds || [];
+                            return { ...previous, scheduleDepartmentIds: checked ? [...ids, department.id] : ids.filter(id => id !== department.id) };
+                          });
+                        }} />
+                        {department.name}
+                      </label>)}
+                    </div>
+                  </fieldset>}
                   <div className="mt-5 flex justify-end"><button type="button" onClick={savePermissionTarget} disabled={!permissionTargetId} className="rounded-xl bg-slate-900 px-5 py-3 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-40">Salvar permissões</button></div>
                 </section>
                 <section className="rounded-2xl border border-cyan-200 bg-gradient-to-br from-cyan-50 via-white to-blue-50 p-4 shadow-sm sm:col-span-2 sm:p-5">
@@ -12959,7 +13009,7 @@ const handleDownload = async (fileUrl, fileName) => {
             <form onSubmit={event => { if (bulkScheduleMode === 'manual') return saveBulkSchedule(event); event.preventDefault(); generateAutomaticSchedule(); }} className="space-y-4 p-5 sm:p-6"><fieldset disabled={isSavingScheduleProposal} className="contents">
               <div className="grid grid-cols-2 gap-2 rounded-2xl border border-slate-200 bg-slate-100 p-1.5"><button type="button" onClick={() => setBulkScheduleMode('smart')} className={`rounded-xl px-4 py-2.5 text-xs font-extrabold transition ${bulkScheduleMode === 'smart' ? 'bg-white text-cyan-900 shadow-sm' : 'text-slate-500'}`}><Sparkles className="mr-1.5 inline h-4 w-4" />Escala inteligente</button><button type="button" onClick={() => { setBulkScheduleMode('manual'); setAutomaticScheduleProposal([]); }} className={`rounded-xl px-4 py-2.5 text-xs font-extrabold transition ${bulkScheduleMode === 'manual' ? 'bg-white text-violet-900 shadow-sm' : 'text-slate-500'}`}><Edit2 className="mr-1.5 inline h-4 w-4" />Marcação simples</button></div>
               {bulkScheduleMode === 'smart' && <>
-              {isFirebaseAvailable && dbUser && activeCompany?.id && <ScheduleDraftBar key={`${activeCompany.id}|${dbUser.uid}`} api={{ db, collection, doc, getDoc, getDocs, runTransaction }} appId={appId} companyId={activeCompany.id} ownerId={dbUser.uid} draftOwners={scheduleScope.employees.map(user => ({ id: String(user.id), name: user.name }))} canViewTeamDrafts={Boolean(currentUser.isAdmin || currentUser.isDeveloper)} snapshot={{ bulk: bulkSchedule, rows: automaticScheduleProposal, holidayAssignments: automaticScheduleHolidayAssignments, weeklyHours: automaticScheduleWeeklyHoursText, selectedDate: automaticSchedulePreviewDate, proposalInput: automaticScheduleProposalInput }} departmentIds={[...new Set([...automaticScheduleProposal.map(row => row.dept), ...scheduleScope.employees.filter(user => bulkSchedule.userIds.some(id => String(id) === String(user.id))).map(user => scheduleDepartmentForEmployee(user, scheduleScope, getUserDepts))].filter(Boolean))]} onRestore={restoreAutomaticScheduleDraft} disabled={isSavingScheduleProposal || !schedulePlanningDataReady() || (!currentUser.isAdmin && !currentUser.isDeveloper && (effectiveAccessProfile.canEdit === false || effectiveAccessProfile.canManageCalendar === false))} />}
+              {isFirebaseAvailable && dbUser && activeCompany?.id && <ScheduleDraftBar key={`${activeCompany.id}|${dbUser.uid}`} api={{ db, collection, doc, getDoc, getDocs, runTransaction }} appId={appId} companyId={activeCompany.id} ownerId={dbUser.uid} draftOwners={scheduleScope.employees.map(user => ({ id: String(user.id), name: user.name }))} canViewTeamDrafts={Boolean(currentUser.isAdmin || currentUser.isDeveloper)} snapshot={{ bulk: bulkSchedule, rows: automaticScheduleProposal, holidayAssignments: automaticScheduleHolidayAssignments, weeklyHours: automaticScheduleWeeklyHoursText, selectedDate: automaticSchedulePreviewDate, proposalInput: automaticScheduleProposalInput }} departmentIds={[...new Set([...automaticScheduleProposal.map(row => row.dept), ...scheduleScope.employees.filter(user => bulkSchedule.userIds.some(id => String(id) === String(user.id))).map(user => scheduleDepartmentForEmployee(user, scheduleScope, getUserDepts))].filter(Boolean))]} onRestore={restoreAutomaticScheduleDraft} disabled={isSavingScheduleProposal || !schedulePlanningDataReady() || (!currentUser.isAdmin && !currentUser.isDeveloper && (scheduleAccessProfile.canEdit === false || scheduleAccessProfile.canManageCalendar === false))} />}
               <section className="overflow-hidden rounded-2xl border border-cyan-200 bg-gradient-to-br from-cyan-50 via-white to-violet-50">
                 <div className="flex flex-col gap-3 border-b border-cyan-100 p-4 sm:flex-row sm:items-center sm:justify-between">
                   <div><span className="inline-flex items-center gap-1.5 rounded-full bg-cyan-100 px-2.5 py-1 text-[9px] font-black uppercase tracking-wide text-cyan-900"><Sparkles className="h-3.5 w-3.5" /> Planejamento inteligente</span><h4 className="mt-2 text-sm font-extrabold text-slate-900">Monte uma escala baseada em regras reais</h4><p className="mt-1 max-w-2xl text-[11px] leading-5 text-slate-600">Defina a política uma vez, reutilize o padrão de cada colaborador e revise o quadro antes de publicar.</p></div>
@@ -13028,8 +13078,8 @@ const handleDownload = async (fileUrl, fileName) => {
               {automaticScheduleProposal.length > 0 && <section className="overflow-hidden rounded-2xl border border-emerald-200 bg-emerald-50/70">
                 <div className="flex flex-col gap-3 border-b border-emerald-100 bg-white p-4 lg:flex-row lg:items-center lg:justify-between"><div><span className="text-[9px] font-black uppercase tracking-[.16em] text-emerald-700">Quadro diário da equipe</span><h4 className="mt-1 text-base font-extrabold text-slate-950">Revise horários e carga de trabalho</h4><p className="mt-1 text-[11px] text-slate-500">Ajuste os dias livres da prévia. Lançamentos manuais, ausências e dias fixos são preservados.</p></div><button type="button" disabled={isSavingScheduleProposal} onClick={() => saveAutomaticScheduleProposal()} className="disabled:cursor-not-allowed disabled:opacity-50 shrink-0 rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-800"><CheckCircle2 className="mr-1.5 inline h-4 w-4" />{isSavingScheduleProposal ? 'Publicando...' : 'Salvar e publicar no calendário'}</button></div>
                 <ScheduleCoverageApproval key={JSON.stringify({ input: automaticScheduleInput, rows: automaticScheduleProposal })} analysis={automaticScheduleCoverage} binding={JSON.stringify({ input: automaticScheduleInput, rows: automaticScheduleProposal })} canApprove={Boolean(currentUser.isAdmin || currentUser.isDeveloper)} disabled={isSavingScheduleProposal || !schedulePlanningDataReady() || automaticScheduleIssues.some(issue => issue.blocking)} departments={scheduleScope.departments} onAuthorize={saveAutomaticScheduleProposal} />
-                <Suspense fallback={<p role="status">Carregando análise de escalas…</p>}><ScheduleAiPanel rows={automaticScheduleProposal} requirements={scheduleScopedCoverageRequirements} context={{ ...schedulePlanningContext(), departments: departmentsList }} inputBinding={automaticScheduleInput} disabled={isSavingScheduleProposal || !schedulePlanningDataReady() || automaticScheduleInput !== automaticScheduleProposalInput || !isManager || (!currentUser.isAdmin && !currentUser.isDeveloper && (effectiveAccessProfile.canEdit === false || effectiveAccessProfile.canManageCalendar === false))} onAnalyze={callGemini} onApply={result => {
-                  if (!isManager || isSavingScheduleProposal || !schedulePlanningDataReady() || automaticScheduleInput !== automaticScheduleProposalInput || (!currentUser.isAdmin && !currentUser.isDeveloper && (effectiveAccessProfile.canEdit === false || effectiveAccessProfile.canManageCalendar === false))) return;
+                <Suspense fallback={<p role="status">Carregando análise de escalas…</p>}><ScheduleAiPanel rows={automaticScheduleProposal} requirements={scheduleScopedCoverageRequirements} context={{ ...schedulePlanningContext(), departments: departmentsList }} inputBinding={automaticScheduleInput} disabled={isSavingScheduleProposal || !schedulePlanningDataReady() || automaticScheduleInput !== automaticScheduleProposalInput || !isScheduleManager || (!currentUser.isAdmin && !currentUser.isDeveloper && (scheduleAccessProfile.canEdit === false || scheduleAccessProfile.canManageCalendar === false))} onAnalyze={callGemini} onApply={result => {
+                  if (!isScheduleManager || isSavingScheduleProposal || !schedulePlanningDataReady() || automaticScheduleInput !== automaticScheduleProposalInput || (!currentUser.isAdmin && !currentUser.isDeveloper && (scheduleAccessProfile.canEdit === false || scheduleAccessProfile.canManageCalendar === false))) return;
                   setAutomaticScheduleProposal(result.rows);
                   setAutomaticScheduleOptimization({ before: result.before, swaps: result.swaps.length, limited: false });
                   setAutomaticSchedulePreviewDate(result.week);
