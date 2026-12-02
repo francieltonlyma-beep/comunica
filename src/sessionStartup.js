@@ -23,8 +23,11 @@ export function observeSessionStartup({ subscribe, validate, onReady, onError, o
   const unsubscribe = subscribe(user => {
     if (disposed) return;
     const attempt = begin();
-    Promise.resolve().then(() => validate(user)).then(result => {
-      if (disposed || attempt !== generation) return;
+    const isCurrent = () => !disposed && attempt === generation;
+    Promise.resolve().then(() => {
+      if (isCurrent()) return validate(user, isCurrent);
+    }).then(result => {
+      if (!isCurrent()) return;
       clearTimeout(timer);
       onReady(result);
     }, error => fail(error, attempt));

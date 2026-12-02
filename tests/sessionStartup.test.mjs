@@ -45,12 +45,18 @@ test('a validated profile can finish recovery after the deadline', async t => {
 
 test('signing out supersedes a pending previous session after the deadline', async t => {
   let resolve;
-  const h = harness(t, user => user ? new Promise(done => { resolve = done; }) : null);
+  let previousIsCurrent;
+  const h = harness(t, (user, isCurrent) => user ? new Promise(done => {
+    previousIsCurrent = isCurrent;
+    resolve = done;
+  }) : null);
   h.next({ uid: 'previous' });
   await flush();
+  assert.equal(previousIsCurrent(), true);
   t.mock.timers.tick(15000);
   assert.equal(h.timeouts(), 1);
   h.next(null);
+  assert.equal(previousIsCurrent(), false);
   await flush();
   resolve({ id: 'previous' });
   await flush();
