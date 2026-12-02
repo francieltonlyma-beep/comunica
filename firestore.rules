@@ -839,7 +839,46 @@ service cloud.firestore {
           && request.resource.data.before.get('changeId', '') != revisionId
           && request.resource.data.after.changeId == revisionId;
       }
+      function recordedUnavailability(id) {
+        return id.matches('abs-status-.+');
+      }
+      function canManageRecordedUnavailability() {
+        return personnelAccess(true) && canEdit(app, company) && canManageCalendar(app, company);
+      }
+      function validRecordedUnavailability(id, data, kind) {
+        return data.keys().hasOnly(['id', 'type', 'reason', 'userId', 'userName', 'dept', 'startDate', 'endDate', 'startTime', 'endTime', 'createdBy', 'createdByName'])
+          && data.id == id && data.type == 'unavailable' && data.reason == 'Indisponível'
+          && data.userId is string && data.userName is string && data.dept is string
+          && exists(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(data.userId))
+          && data.startDate is string && data.startDate.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+          && data.endDate is string && data.endDate.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') && data.startDate <= data.endDate
+          && data.createdBy == request.auth.uid && data.createdByName is string
+          && ((kind == 'certificate' && data.startTime == '' && data.endTime == '')
+            || (kind == 'declaration' && data.startDate == data.endDate
+              && data.startTime is string && data.startTime.matches('([01][0-9]|2[0-3]):[0-5][0-9]')
+              && data.endTime is string && data.endTime.matches('([01][0-9]|2[0-3]):[0-5][0-9]')
+              && data.startTime < data.endTime));
+      }
+      match /attendancePrivate/{id} {
+        function calendarPath() {
+          return /databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/absences/$(id);
+        }
+        allow read: if personnelAccess(true);
+        allow create: if canManageRecordedUnavailability() && recordedUnavailability(id)
+          && request.resource.data.keys().hasOnly(['kind'])
+          && !exists(calendarPath())
+          && validRecordedUnavailability(id, getAfter(calendarPath()).data, request.resource.data.kind);
+        allow delete: if canManageRecordedUnavailability() && !existsAfter(calendarPath());
+      }
       match /{kind}/{id} {
+        function privateAttendancePath() {
+          return /databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/attendancePrivate/$(id);
+        }
+        allow create: if kind == 'absences' && recordedUnavailability(id) && canManageRecordedUnavailability()
+          && !exists(privateAttendancePath())
+          && validRecordedUnavailability(id, request.resource.data, getAfter(privateAttendancePath()).data.kind);
+        allow delete: if kind == 'absences' && recordedUnavailability(id) && canManageRecordedUnavailability()
+          && !existsAfter(privateAttendancePath());
         allow read: if kind in ['departments', 'roles', 'announcements', 'posts', 'polls', 'events', 'absences', 'presence', 'settings', 'vacancies', 'activities', 'activityTemplates'] && access(company);
         allow read: if kind == 'schedules' && access(company) && (scheduleDepartmentInScope(app, company, resource.data)
           || (delegatedSchedulePublisher(app, company) && resource.data.get('dept', '') in schedulePublicationDepartments(app, company)));
@@ -994,13 +1033,14 @@ service cloud.firestore {
           (manages(app, company) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['likes','likedBy','comments','openedBy','readBy']))
           || (scheduleDepartmentInScope(app, company, resource.data) && (validPostReceipt() || validPostLike() || validPostComment())));
         allow delete: if kind == 'posts' && access(company) && canEdit(app, company) && (manages(app, company) || resource.data.get('authorId', '') == request.auth.uid || absencePostOwner(app, company, id));
-        allow create: if kind == 'absences' && access(company) && (isMissedWork(request.resource.data)
+        allow create: if kind == 'absences' && !recordedUnavailability(id) && request.resource.data.get('type', '') != 'unavailable' && access(company) && (isMissedWork(request.resource.data)
           ? app == 'comunica-salvador' && validMissedWork(id, request.resource.data) && canRegisterMissedWork(app, company, request.resource.data)
           : !id.matches('abs-falta-.+') && (manages(app, company) || (request.resource.data.get('userId', '') == request.auth.uid && canManageCalendar(app, company)) || (request.resource.data.get('createdBy', '') == request.auth.uid && ((scheduleManager(app, company) && canManageCalendar(app, company)) || canPublishAbsenceForOthers(app, company)))));
         allow update: if kind == 'absences' && access(company) && canManageCalendar(app, company)
+          && !recordedUnavailability(id) && request.resource.data.get('type', '') != 'unavailable'
           && !isMissedWork(resource.data) && !isMissedWork(request.resource.data)
           && (manages(app, company) || resource.data.get('userId', '') == request.auth.uid);
-        allow delete: if kind == 'absences' && access(company) && canManageCalendar(app, company)
+        allow delete: if kind == 'absences' && !recordedUnavailability(id) && access(company) && canManageCalendar(app, company)
           && (manages(app, company) || (!isMissedWork(resource.data) && resource.data.get('userId', '') == request.auth.uid));
       }
       function fleetManager() {

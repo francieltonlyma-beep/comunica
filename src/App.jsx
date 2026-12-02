@@ -4,7 +4,7 @@ import TeamOverview from './TeamOverview.jsx';
 import { teamHeadcount } from './teamHeadcount.js';
 import TeamManagementNavigation from './TeamManagementNavigation.jsx';
 import EmployeeAbsenceReport from './EmployeeAbsenceReport.jsx';
-import { createMissedWorkRecord, isMissedWork } from './employeeAttendance.js';
+import { activeRecordedUnavailability, createMedicalAttendance, createMissedWorkRecord, isMissedWork, isRecordedUnavailability, MEDICAL_ATTENDANCE_LABELS } from './employeeAttendance.js';
 import { Managers } from './TeamInsights.jsx';
 import EmployeeChecklist from './EmployeeChecklist.jsx';
 import PurchaseSelect from './PurchaseSelect.jsx';
@@ -2585,6 +2585,8 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
     triggerNotification(`${pending} candidatura(s) em análise foram atualizadas pelo candidato. Revise o Banco de Talentos.`, 'error');
   }, [activeCompany?.id, careerApplications, currentUser?.id, currentUser?.isAdmin, currentUser?.role, notificationPreferences]);
 const getStatusEmTempoReal = (colaborador) => {
+  const unavailable = activeRecordedUnavailability(absences, colaborador.id, todayStr, attendanceTime);
+  if (unavailable) return MEDICAL_ATTENDANCE_LABELS[medicalKinds.get(unavailable.id)] || unavailable.reason;
   if (absences.some(record => isMissedWork(record) && record.userId === String(colaborador.id) && record.startDate === todayStr)) return 'Falta';
   const hoje = new Date();
   hoje.setHours(0, 0, 0, 0);
@@ -4335,6 +4337,43 @@ const submitPresence = async (e) => {
       return;
     }
 
+    if (Object.hasOwn(MEDICAL_ATTENDANCE_LABELS, newPresence.status)) {
+      if (!canRegisterMedicalAttendance) {
+        triggerNotification('Seu perfil não pode registrar este documento.', 'error');
+        return;
+      }
+      if (!attendanceDb || !activeCompany?.id) {
+        triggerNotification('Conexão indisponível. Tente registrar o documento novamente.', 'error');
+        return;
+      }
+
+      let record;
+      try {
+        record = createMedicalAttendance({
+          kind: newPresence.status, employee: targetUser, actor: currentUser, department: getUserDepts(targetUser)[0],
+          startDate: newPresence.medicalStartDate ?? newPresence.startDate,
+          endDate: newPresence.medicalEndDate ?? newPresence.medicalStartDate ?? newPresence.startDate,
+          startTime: newPresence.medicalStartTime, endTime: newPresence.medicalEndTime, today: todayStr,
+        });
+      } catch (error) {
+        triggerNotification(error.message, 'error');
+        return;
+      }
+
+      const { calendarRecord, privateRecord } = record;
+      const calendarRef = doc(getTenantCollection('absences'), calendarRecord.id);
+      const privateRef = doc(getTenantCollection('attendancePrivate'), calendarRecord.id);
+      const registered = await runTransaction(attendanceDb, async transaction => {
+        if ((await transaction.get(calendarRef)).exists()) return false;
+        transaction.set(calendarRef, calendarRecord);
+        transaction.set(privateRef, privateRecord);
+        return true;
+      });
+      triggerNotification(registered ? 'Documento registrado no status do colaborador.' : 'Já existe um registro para este colaborador no período informado.');
+      setShowPresenceModal(false);
+      return;
+    }
+
     if (newPresence.status === 'Falta') {
       const delegated = schedulePublicationDepartments(currentUser);
       const departments = getUserDepts(targetUser);
@@ -5263,7 +5302,21 @@ const submitPresence = async (e) => {
   };
 
   const handleDeleteAbsence = async (absId, absUserId) => {
-    const missedWork = isMissedWork(absences.find(record => record.id === absId));
+    const record = absences.find(item => item.id === absId);
+    if (isRecordedUnavailability(record)) {
+      if (!canRegisterMedicalAttendance || !attendanceDb || !window.confirm('Remover este registro do calendário e da consulta do RH?')) return;
+      try {
+        const batch = writeBatch(attendanceDb);
+        batch.delete(doc(getTenantCollection('absences'), absId));
+        batch.delete(doc(getTenantCollection('attendancePrivate'), absId));
+        await batch.commit();
+        triggerNotification('Registro removido.');
+      } catch {
+        triggerNotification('Não foi possível remover o registro. Tente novamente.', 'error');
+      }
+      return;
+    }
+    const missedWork = isMissedWork(record);
     if (!currentUser.isAdmin && (missedWork || absUserId !== currentUser.id)) {
       triggerNotification('Acesso negado. Você só pode remover seus próprios agendamentos.', 'error');
       return;
@@ -5992,7 +6045,7 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
       productivityLogs,
       privateMessages,
       calendarEvents,
-      absences,
+      absences: absences.filter(record => !isRecordedUnavailability(record)),
       presenceList
     };
     const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(exportData));
@@ -6301,6 +6354,21 @@ try {
   };
 
 
+  const canUsePersonnel = Boolean(!currentUser?.isDeveloper && (currentUser?.isAdmin || currentUser?.permissions?.personnel === true));
+  const confidentialPersonnel = Boolean(canUsePersonnel && (currentUser?.isAdmin || currentUser?.permissions?.personnelPrivate === true));
+  const attendanceDb = dbUser?.uid === currentUser?.id && authScope.companyId === activeCompany?.id ? db : null;
+  const privateAttendance = usePersonnelRows(attendanceDb, activeCompany?.id,
+    attendanceDb && confidentialPersonnel && ['management', 'dashboard', 'scale'].includes(activeTab) ? 'attendancePrivate' : '',
+    `attendance-${liveDataAttempt}`, dbUser?.uid);
+  const medicalKinds = new Map(privateAttendance.rows.map(({ id, kind }) => [id, kind]));
+  const attendanceTime = `${String(todayObj.getHours()).padStart(2, '0')}:${String(todayObj.getMinutes()).padStart(2, '0')}`;
+  const hasTimedAttendance = absences.some(record => isRecordedUnavailability(record) && record.startTime && record.endDate >= todayStr);
+  const [, refreshAttendanceTime] = useState(0);
+  useEffect(() => {
+    if (!hasTimedAttendance) return;
+    const timer = setInterval(() => refreshAttendanceTime(value => value + 1), 15000);
+    return () => clearInterval(timer);
+  }, [hasTimedAttendance]);
   const teamStatus = employeesList.map(user => ({ ...user, currentStatus: getStatusEmTempoReal(user) }));
   const teamPresenceList = teamStatus.map(user => {
     const savedPresence = presenceList.find(presence => String(presence.name).toLowerCase() === String(user.name).toLowerCase());
@@ -6308,7 +6376,7 @@ try {
       ...user,
       dept: savedPresence?.dept || getUserDepts(user)[0] || 'rh',
       notes: savedPresence?.notes || '',
-      status: user.currentStatus === 'Falta' ? user.currentStatus : savedPresence?.status || user.currentStatus
+      status: ['Falta', 'Indisponível', ...Object.values(MEDICAL_ATTENDANCE_LABELS)].includes(user.currentStatus) ? user.currentStatus : savedPresence?.status || user.currentStatus
     };
   });
   const activeMembers = teamStatus.filter(user => user.currentStatus === 'Presencial' || user.currentStatus === 'Home Office');
@@ -7902,8 +7970,6 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
       });
     }, 100);
   };
-  const canUsePersonnel = Boolean(!currentUser?.isDeveloper && (currentUser?.isAdmin || currentUser?.permissions?.personnel === true));
-  const confidentialPersonnel = Boolean(canUsePersonnel && (currentUser?.isAdmin || currentUser?.permissions?.personnelPrivate === true));
   const managementView = !currentUser?.isAdmin && !(['hr-pending', 'hr-action', 'hr-file', 'hr-absences'].includes(mgmtSubTab)
     || (confidentialPersonnel && ['dpi', 'development', 'salary', 'managers'].includes(mgmtSubTab))) ? 'hr-pending' : mgmtSubTab;
   const personnelEmployee = teamEmployeeSelection?.companyId === activeCompany?.id && teamEmployeeSelection?.uid === dbUser?.uid
@@ -8037,6 +8103,13 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
   const effectiveAccessProfile = accessProfileForUser(currentUser);
   const canEditAttendance = Boolean(currentUser?.isAdmin || currentUser?.isDeveloper || (effectiveAccessProfile.canEdit !== false && effectiveAccessProfile.canManageCalendar !== false));
   const mayRegisterCompanyMissedWork = Boolean(currentUser?.isAdmin || currentUser?.isDeveloper || isManager || effectiveAccessProfile.canPublishAbsenceForOthers === true);
+  const canRegisterMedicalAttendance = confidentialPersonnel && canEditAttendance;
+  const openMedicalAttendance = () => {
+    setNewPresence({ userId: currentUser.id, name: currentUser.name, dept: getUserDepts(currentUser)[0] || 'rh',
+      status: 'certificate', notes: '', startDate: todayStr, endDate: todayStr });
+    setShowPresenceModal(true);
+  };
+  const medicalStatusSelected = Object.hasOwn(MEDICAL_ATTENDANCE_LABELS, newPresence.status);
   const canRegisterMissedWork = canEditAttendance && (mayRegisterCompanyMissedWork || schedulePublicationDepartments(currentUser).length > 0);
   const scheduleAccessProfile = accessProfileForUser(scheduleUser);
   const canConfigureScheduleRules = Boolean(currentUser?.isAdmin || currentUser?.isDeveloper || (isManager && effectiveAccessProfile.canManageScheduleRules !== false));
@@ -11678,7 +11751,7 @@ const handleDownload = async (fileUrl, fileName) => {
               onReviewRule={(row, ruleId) => reviewScheduleRuleOrigin(row, ruleId, true)}
               onSwapSchedule={openPublishedScheduleSwap}
               onRequestSwap={openPublishedScheduleSwapRequest} swapRequests={scheduleSwapRequests} swapRequestBusy={isSavingScheduleSwapRequest || isSavingPublishedSchedule} onSwapRequestAction={updateScheduleSwapRequest} onReviewSwapRequest={reviewScheduleSwapRequest}
-              onDeleteAbsence={handleDeleteAbsence} onDeleteEvent={handleDeleteEvent}
+              onDeleteAbsence={handleDeleteAbsence} onDeleteEvent={handleDeleteEvent} canDeleteRecordedUnavailability={canRegisterMedicalAttendance}
               coverageHistory={(currentUser.isAdmin || currentUser.isDeveloper) && db && activeCompany?.id ? <ScheduleCoverageApprovalHistory key={activeCompany.id} db={db} path={`artifacts/${appId}/public/data/companies/${activeCompany.id}/scheduleCoverageApprovals`} departments={scheduleScope.departments}/> : null}
               coverageRequirements={scheduleScopedCoverageRequirements}
               coverageReady={scheduleCoverageReady && scheduleCoverageSources.companyId === activeCompany?.id && ['users', 'departments', 'schedules', 'absences'].every(source => scheduleCoverageSources[source] === 'ready')} coverageError={scheduleCoverageError || (Object.values(scheduleCoverageSources).includes('error') ? 'Não foi possível carregar todos os dados da cobertura. Confira sua conexão e atualize a página.' : '')}
@@ -11715,6 +11788,8 @@ const handleDownload = async (fileUrl, fileName) => {
           )}
           {activeTab === 'management' && managementView === 'hr-absences' && canUsePersonnel && dbUser?.uid === currentUser.id && authScope.companyId === activeCompany?.id && (
             <EmployeeAbsenceReport key={`${activeCompany.id}|${dbUser.uid}`} records={absences} departments={departmentsList} today={todayStr}
+              medicalKinds={confidentialPersonnel ? medicalKinds : null} medicalLoading={privateAttendance.loading} medicalError={privateAttendance.error}
+              onRegister={canRegisterMedicalAttendance ? openMedicalAttendance : undefined}
               status={scheduleCoverageSources.companyId === activeCompany.id ? scheduleCoverageSources.absences : 'loading'}
               onRetry={() => setLiveDataAttempt(attempt => attempt + 1)} />
           )}
@@ -13010,7 +13085,7 @@ const handleDownload = async (fileUrl, fileName) => {
             <form onSubmit={submitPresence} className="p-6 flex flex-col gap-4">
               <div>
                 <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Colaborador</label>
-                {canRegisterMissedWork || isManager || currentUser.isDeveloper || effectiveAccessProfile.canPublishAbsenceForOthers === true ? (
+                {canRegisterMedicalAttendance || canRegisterMissedWork || isManager || currentUser.isDeveloper || effectiveAccessProfile.canPublishAbsenceForOthers === true ? (
                   <PurchaseSelect searchPlaceholder="Buscar por nome" label="Colaborador" clearable={false} value={newPresence.userId} onChange={selectedId => { const selectedUser = employeesList.find(user => String(user.id) === selectedId); if (!selectedUser) return; const existingPres = presenceList.find(p => p.userId ? String(p.userId) === String(selectedUser.id) : normalizedText(p.name) === normalizedText(selectedUser.name)); const primaryDept = selectedUser && selectedUser.depts && selectedUser.depts.length > 0 ? selectedUser.depts[0] : selectedUser?.dept || 'rh'; setNewPresence(previous => ({ ...previous, userId: selectedUser.id, name: selectedUser.name, dept: primaryDept, notes: existingPres?.notes || '' })); }} options={employeesList.map(u => [u.id, u.name])} />
                 ) : (
                   <input
@@ -13048,6 +13123,7 @@ const handleDownload = async (fileUrl, fileName) => {
                     </> : null}
                     <option value="Férias">Licença / Férias</option>
                     {canRegisterMissedWork && <option value="Falta">Falta</option>}
+                    {canRegisterMedicalAttendance && Object.entries(MEDICAL_ATTENDANCE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                   </select>
                 </div>
               </div>
@@ -13083,6 +13159,38 @@ const handleDownload = async (fileUrl, fileName) => {
                 </div>
               )}
 
+              {medicalStatusSelected && (
+                <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs font-semibold text-slate-600">
+                  <label className={newPresence.status === 'declaration' ? 'col-span-2' : ''}>
+                    {newPresence.status === 'declaration' ? 'Data da declaração' : 'Primeiro dia de afastamento'}
+                    <input type="date" required max={todayStr} value={newPresence.medicalStartDate ?? newPresence.startDate}
+                      onChange={event => setNewPresence(previous => ({ ...previous, medicalStartDate: event.target.value }))}
+                      className="mt-1 block w-full rounded-lg border border-slate-200 px-2 py-2" />
+                  </label>
+                  {newPresence.status === 'certificate' ? (
+                    <label>
+                      Último dia de afastamento
+                      <input type="date" required min={newPresence.medicalStartDate ?? newPresence.startDate}
+                        value={newPresence.medicalEndDate ?? newPresence.medicalStartDate ?? newPresence.startDate}
+                        onChange={event => setNewPresence(previous => ({ ...previous, medicalEndDate: event.target.value }))}
+                        className="mt-1 block w-full rounded-lg border border-slate-200 px-2 py-2" />
+                    </label>
+                  ) : (
+                    <>
+                      <label>Horário inicial
+                        <input type="time" required value={newPresence.medicalStartTime ?? ''}
+                          onChange={event => setNewPresence(previous => ({ ...previous, medicalStartTime: event.target.value }))}
+                          className="mt-1 block w-full rounded-lg border border-slate-200 px-2 py-2" />
+                      </label>
+                      <label>Horário final
+                        <input type="time" required value={newPresence.medicalEndTime ?? ''}
+                          onChange={event => setNewPresence(previous => ({ ...previous, medicalEndTime: event.target.value }))}
+                          className="mt-1 block w-full rounded-lg border border-slate-200 px-2 py-2" />
+                      </label>
+                    </>
+                  )}
+                </div>
+              )}
               {newPresence.status === 'Falta' ? (
                 <label className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs font-semibold text-slate-600">
                   Data da falta
@@ -13090,7 +13198,7 @@ const handleDownload = async (fileUrl, fileName) => {
                     onChange={event => setNewPresence(previous => ({ ...previous, missedWorkDate: event.target.value }))}
                     className="mt-1 block w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
                 </label>
-              ) : <div>
+              ) : !medicalStatusSelected && <div>
                 <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Notas de Localização / Escala</label>
                 <input
                   type="text"
