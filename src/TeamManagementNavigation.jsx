@@ -3,7 +3,7 @@ import { Users } from 'lucide-react';
 const sections = [
   { id: 'dpi', label: 'PDI e desempenho', views: ['dpi', 'development'] },
   { id: 'roles', label: 'Cargos e salários', views: ['roles', 'salary'] },
-  { id: 'hr-pending', label: 'Rotinas do RH', views: ['hr-pending', 'hr-action', 'hr-file'] },
+  { id: 'hr-pending', label: 'Rotinas do RH', views: ['hr-pending', 'hr-action', 'hr-file', 'hr-absences'] },
 ];
 
 const menu = [
@@ -24,12 +24,14 @@ export default function TeamManagementNavigation({ view, salaryView, admin, conf
   ];
   const subitems = ['dpi', 'development'].includes(view)
     ? [['dpi', 'Indicadores'], ['development', 'Metas e feedback']]
-    : confidential && ['roles', 'salary'].includes(view)
+    : personnel && sections[2].views.includes(view)
+      ? [['hr-pending', 'Rotinas'], ['hr-absences', 'Faltas']]
+      : confidential && ['roles', 'salary'].includes(view)
       ? [
         ...(admin ? [['roles', 'Cadastro de cargos']] : []),
         ['matrix', 'Matriz salarial'], ['hierarchy', 'Hierarquia'], ['compensation', 'Reajustes individuais'],
       ] : [];
-  const selectedView = view === 'salary' ? salaryView : view;
+  const selectedView = view === 'salary' ? salaryView : ['hr-action', 'hr-file'].includes(view) ? 'hr-pending' : view;
   return (
     <header data-tour="management" className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
       <h2 className="flex items-center gap-2 text-lg font-extrabold text-slate-900"><Users aria-hidden="true" className="h-5 w-5 text-blue-700" /> Gestão de Equipes</h2>

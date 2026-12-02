@@ -480,6 +480,23 @@ service cloud.firestore {
       return member(company)
         && get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data.get('permissions', {}).get('canPublishAbsenceForOthers', false) == true;
     }
+    function isMissedWork(data) { return data.get('type', '') == 'missed-work'; }
+    function canRegisterMissedWork(app, company, data) {
+      let target = /databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(data.userId);
+      let dept = data.dept;
+      return exists(target) && (manages(app, company) || (canEdit(app, company) && canManageCalendar(app, company)
+        && (scheduleManager(app, company) || canPublishAbsenceForOthers(app, company)
+          || (delegatedSchedulePublisher(app, company) && dept in schedulePublicationDepartments(app, company)
+            && (dept == get(target).data.get('dept', '') || dept == get(target).data.get('department', '')
+              || dept in get(target).data.get('depts', []) || dept in get(target).data.get('departments', []))))));
+    }
+    function validMissedWork(id, data) {
+      return data.keys().hasOnly(['id', 'type', 'reason', 'userId', 'userName', 'dept', 'startDate', 'endDate', 'createdBy', 'createdByName'])
+        && data.id == id && id.matches('abs-falta-.+') && data.reason == 'Falta'
+        && data.userId is string && data.userName is string && data.dept is string
+        && data.startDate is string && data.startDate.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') && data.startDate == data.endDate
+        && data.createdBy == request.auth.uid && data.createdByName is string;
+    }
     function ownsAuditEntry() {
       return request.resource.data.get('actorId', '') == request.auth.uid
         && request.resource.data.get('timestamp', 0) is int
@@ -971,8 +988,14 @@ service cloud.firestore {
           (manages(app, company) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['likes','likedBy','comments','openedBy','readBy']))
           || (scheduleDepartmentInScope(app, company, resource.data) && (validPostReceipt() || validPostLike() || validPostComment())));
         allow delete: if kind == 'posts' && access(company) && canEdit(app, company) && (manages(app, company) || resource.data.get('authorId', '') == request.auth.uid || absencePostOwner(app, company, id));
-        allow create: if kind == 'absences' && access(company) && (manages(app, company) || (request.resource.data.get('userId', '') == request.auth.uid && canManageCalendar(app, company)) || (request.resource.data.get('createdBy', '') == request.auth.uid && ((scheduleManager(app, company) && canManageCalendar(app, company)) || canPublishAbsenceForOthers(app, company))));
-        allow update, delete: if kind == 'absences' && access(company) && canManageCalendar(app, company) && (manages(app, company) || resource.data.get('userId', '') == request.auth.uid);
+        allow create: if kind == 'absences' && access(company) && (isMissedWork(request.resource.data)
+          ? validMissedWork(id, request.resource.data) && canRegisterMissedWork(app, company, request.resource.data)
+          : !id.matches('abs-falta-.+') && (manages(app, company) || (request.resource.data.get('userId', '') == request.auth.uid && canManageCalendar(app, company)) || (request.resource.data.get('createdBy', '') == request.auth.uid && ((scheduleManager(app, company) && canManageCalendar(app, company)) || canPublishAbsenceForOthers(app, company)))));
+        allow update: if kind == 'absences' && access(company) && canManageCalendar(app, company)
+          && !isMissedWork(resource.data) && !isMissedWork(request.resource.data)
+          && (manages(app, company) || resource.data.get('userId', '') == request.auth.uid);
+        allow delete: if kind == 'absences' && access(company) && canManageCalendar(app, company)
+          && (manages(app, company) || (!isMissedWork(resource.data) && resource.data.get('userId', '') == request.auth.uid));
       }
       function fleetManager() {
         return app == 'comunica-salvador' && (support() || (integraEnabled(app, company) && admin(app, company)));

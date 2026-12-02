@@ -1,6 +1,6 @@
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
 import { readFileSync } from 'node:fs';
-import { collection, doc, getDocs, query, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDocs, query, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
 
 const env = await initializeTestEnvironment({
   projectId: 'demo-comunica',
@@ -19,6 +19,7 @@ try {
       setDoc(profile(db, 'admin'), { isAdmin: true }),
       setDoc(profile(db, 'manager'), { role: 'Gerente de loja', depts: ['vila'] }),
       setDoc(profile(db, 'employee'), { role: 'Atendente', depts: ['sales'] }),
+      setDoc(profile(db, 'hr'), { role: 'Analista de RH', permissions: { personnel: true } }),
       setDoc(schedule(db, 'sales-original'), { dept: 'sales', userId: 'employee', status: 'Presencial' }),
       setDoc(schedule(db, 'other-location'), { dept: 'other', userId: 'another' }),
     ]);
@@ -41,6 +42,20 @@ try {
   await assertFails(list(manager, ['sales', 'other']));
   await assertFails(publish(auth('manager', 'another-tenant'), 'wrong-company', 'sales'));
   await assertFails(publish(auth('employee'), 'ungranted-employee', 'sales'));
+
+  const absence = (db, id) => doc(db, base, 'absences', id);
+  const missed = { id: 'abs-falta-employee-2026-12-02', userId: 'employee', userName: 'Colaborador', dept: 'sales',
+    type: 'missed-work', reason: 'Falta', startDate: '2026-12-02', endDate: '2026-12-02', createdBy: 'manager', createdByName: 'Gerente' };
+  await assertFails(setDoc(absence(auth('employee'), missed.id), { ...missed, createdBy: 'employee' }));
+  await assertFails(setDoc(absence(manager, missed.id), { ...missed, dept: 'vila' }));
+  await assertFails(setDoc(absence(manager, missed.id), { ...missed, notes: 'informação de RH' }));
+  await assertFails(setDoc(absence(auth('manager', 'another-tenant'), missed.id), missed));
+  await assertSucceeds(setDoc(absence(manager, missed.id), missed));
+  await assertSucceeds(getDocs(collection(auth('hr'), base, 'absences')));
+  await assertFails(deleteDoc(absence(auth('employee'), missed.id)));
+  await assertFails(updateDoc(absence(auth('employee'), missed.id), { reason: 'Férias' }));
+  await assertSucceeds(deleteDoc(absence(auth('admin'), missed.id)));
+  await assertSucceeds(setDoc(absence(auth('employee'), 'normal'), { userId: 'employee', reason: 'Consulta' }));
 
   await assertSucceeds(updateDoc(profile(auth('admin'), 'manager'), { 'permissions.canManageCalendar': false }));
   await assertFails(publish(manager, 'calendar-disabled', 'sales'));
