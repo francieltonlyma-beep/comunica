@@ -6,16 +6,18 @@ import { CAREER_INTERVIEW_FORMATS, careerInterviewDraft, prepareCareerInterview 
 const inputClass = 'w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900';
 const labelClass = 'grid gap-1 text-sm font-semibold text-slate-700';
 const locationFields = {
-  Online: { label: 'Link da videochamada', placeholder: 'https://…', type: 'url' },
+  Online: { label: 'Link da videochamada', placeholder: 'https://meet.google.com/…', type: 'url' },
   Presencial: { label: 'Endereço da entrevista', placeholder: 'Rua, número e referência', type: 'text' },
   Telefone: { label: 'Número de telefone da entrevista', placeholder: '(00) 00000-0000', type: 'tel' },
 };
 
-export default function CareerInterviewEditor({ application, onSave, onClose }) {
+export default function CareerInterviewEditor({ application, interviewsByDate, onSave, onClose }) {
   const [draft, setDraft] = useState(() => careerInterviewDraft(application));
   const [locations, setLocations] = useState(() => ({ [draft.format]: draft.location }));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [confirmCancellation, setConfirmCancellation] = useState(false);
+  const canCancel = application.status === 'interview' && Boolean(application.interview);
   const savingRef = useRef(false);
   const field = name => event => {
     const value = event.target.value;
@@ -23,18 +25,19 @@ export default function CareerInterviewEditor({ application, onSave, onClose }) 
     setError('');
   };
   const location = locationFields[draft.format];
+  const sameTime = (interviewsByDate.get(draft.date) || []).some(item =>
+    item.id !== application.id && item.interview.time === draft.time);
   const close = () => { if (!savingRef.current) onClose(); };
   const dialogRef = useDialogFocus(true, close);
 
-  async function submit(event) {
-    event.preventDefault();
+  async function save(cancel = false) {
     if (savingRef.current) return;
     try {
-      const details = prepareCareerInterview(draft);
+      const interview = cancel ? null : prepareCareerInterview(draft).interview;
       savingRef.current = true;
       setSaving(true);
       setError('');
-      await onSave(draft, details);
+      await onSave(draft, interview);
     } catch (failure) {
       setError(failure.message || 'Não foi possível salvar a pré-entrevista.');
     } finally {
@@ -53,7 +56,7 @@ export default function CareerInterviewEditor({ application, onSave, onClose }) 
           </div>
           <button type="button" disabled={saving} onClick={onClose} aria-label="Fechar" className="p-1 text-slate-600 disabled:opacity-50"><X className="h-5 w-5" /></button>
         </header>
-        <form onSubmit={submit} className="p-5">
+        <form onSubmit={event => { event.preventDefault(); if (!confirmCancellation) void save(); }} className="p-5">
           <fieldset disabled={saving} className="space-y-4">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <label className={labelClass}>Data<input required type="date" value={draft.date} onChange={field('date')} className={inputClass} /></label>
@@ -67,6 +70,7 @@ export default function CareerInterviewEditor({ application, onSave, onClose }) 
                 {CAREER_INTERVIEW_FORMATS.map(format => <option key={format}>{format}</option>)}
               </select></label>
             </div>
+            {sameTime && <p role="status" className="text-xs font-semibold text-amber-800">Já existe outra pré-entrevista nesse horário. Confira a disponibilidade da equipe.</p>}
             <label className={labelClass}>{location.label} (opcional)
               <input type={location.type} maxLength={300} value={draft.location} onChange={field('location')} className={inputClass} placeholder={location.placeholder} />
             </label>
@@ -83,13 +87,21 @@ export default function CareerInterviewEditor({ application, onSave, onClose }) 
               <input type="checkbox" checked={draft.openEmail} onChange={event => {
                 const openEmail = event.target.checked;
                 setDraft(previous => ({ ...previous, openEmail }));
-              }} /> Abrir e-mail preenchido depois de salvar
+              }} /> Preparar e-mail para revisar e enviar
             </label>
           </fieldset>
+          <p className="mt-3 text-xs text-slate-600">O candidato verá o aviso no portal. Se preparar um e-mail, revise e envie pelo seu aplicativo de e-mail.</p>
+          {confirmCancellation && <p className="mt-3 text-sm text-rose-700">Ao confirmar, a pré-entrevista sai da agenda, o candidato vê o aviso e a candidatura volta para Pré-selecionado.</p>}
           {error && <p role="alert" className="mt-3 text-sm text-rose-700">{error}</p>}
           <div className="mt-5 flex flex-wrap justify-end gap-2">
-            <button type="button" disabled={saving} onClick={onClose} className="px-3 py-2 text-sm font-bold text-slate-600 disabled:opacity-50">Cancelar</button>
-            <button type="submit" disabled={saving} className="rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">{saving ? 'Salvando…' : 'Salvar pré-entrevista'}</button>
+            {confirmCancellation ? <>
+              <button type="button" disabled={saving} onClick={() => { setConfirmCancellation(false); setError(''); }} className="px-3 py-2 text-sm font-bold text-slate-600">Voltar</button>
+              <button type="button" disabled={saving} onClick={() => void save(true)} className="rounded-xl bg-rose-700 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">{saving ? 'Salvando…' : 'Confirmar cancelamento'}</button>
+            </> : <>
+              {canCancel && <button type="button" disabled={saving} onClick={() => setConfirmCancellation(true)} className="mr-auto px-3 py-2 text-sm font-bold text-rose-700">Cancelar pré-entrevista</button>}
+              <button type="button" disabled={saving} onClick={onClose} className="px-3 py-2 text-sm font-bold text-slate-600 disabled:opacity-50">Fechar</button>
+              <button type="submit" disabled={saving} className="rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">{saving ? 'Salvando…' : 'Salvar pré-entrevista'}</button>
+            </>}
           </div>
         </form>
       </div>

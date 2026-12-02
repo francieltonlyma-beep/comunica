@@ -9,7 +9,7 @@ export default function CareerInterviewDetails({ interview }) {
       {link
         ? <a href={link} target="_blank" rel="noreferrer" className="inline-flex rounded-lg bg-blue-700 px-3 py-2 font-bold text-white">Entrar na videochamada</a>
         : interview.location && <p>{interview.location}</p>}
-      {interview.contact && <p>Contato para confirmação: {interview.contact}</p>}
+      {interview.contact && <p>Para confirmar ou pedir outro horário, fale com {interview.contact}</p>}
     </div>
   );
 }

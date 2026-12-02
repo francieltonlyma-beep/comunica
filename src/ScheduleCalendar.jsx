@@ -11,6 +11,7 @@ import ScheduleEmployeeManagement from './ScheduleEmployeeManagement.jsx';
 import ScheduleSwapRequestsPanel from './ScheduleSwapRequestsPanel.jsx';
 import './ScheduleCalendar.css';
 import ScheduleExplanation from './ScheduleExplanation.jsx';
+import CareerInterviewAgenda from './CareerInterviewAgenda.jsx';
 
 const weekdays = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const shortDate = date => new Date(`${date}T12:00:00`).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
@@ -20,9 +21,12 @@ const toneNames = { work: 'Presencial', remote: 'Home office', off: 'Folga', vac
 export default function ScheduleCalendar({
   companyName, today, selectedDate, onSelectDate, schedules, absences, events, employees, departments, getDepartments,
   currentUser, canManage, canManageSwapRequests = canManage, canWrite, deletingScheduleId, onDeleteSchedule, onEditSchedule, onSwapSchedule, onRequestSwap, swapRequests = [], swapRequestBusy = false, onSwapRequestAction, onReviewSwapRequest, onDeleteAbsence, onDeleteEvent,
-  onPlan, onAbsence, onEvent, onPresence, presence = [], modalOpen, formatDuration, onReviewRule,
+  careerAgenda, onPlan, onAbsence, onEvent, onPresence, presence = [], modalOpen, formatDuration, onReviewRule,
   coverageHistory = null, coverageRequirements = [], coverageReady = true, coverageError = '', canConfigureCoverage = false, onSaveCoverage,
 }) {
+  const [agendaOpen, setAgendaOpen] = useState(false);
+  const [agendaDate, setAgendaDate] = useState(selectedDate || today);
+  const showAgenda = Boolean(careerAgenda && agendaOpen);
   const [anchor, setAnchor] = useState(selectedDate || today);
   const [view, setView] = useState('team');
   const [fullscreen, setFullscreen] = useState(false);
@@ -136,10 +140,10 @@ export default function ScheduleCalendar({
           <div><span className="sc-eyebrow">PLANEJAMENTO DA EQUIPE</span><h2>Calendário de escalas</h2><p>Selecione um dia para consultar e organizar a equipe.</p></div>
         </div>
         <div className="sc-header-actions">
-          {canWrite && <button type="button" className="sc-button" onClick={() => onPresence(selectedDate)}><Plus size={16} /> Registrar status</button>}
+          {!showAgenda && <>{canWrite && <button type="button" className="sc-button" onClick={() => onPresence(selectedDate)}><Plus size={16} /> Registrar status</button>}
           {canManage && canWrite && <button type="button" className="sc-primary" onClick={() => onPlan('month')}><Plus size={16} /> Gerar escala do mês</button>}
           <button type="button" className="sc-button" aria-expanded={swapRequestsOpen} onClick={() => setSwapRequestsOpen(value => !value)}><ArrowLeftRight size={16}/> Trocas{pendingSwapRequests > 0 ? ` (${pendingSwapRequests})` : ''}</button>
-          <button type="button" className="sc-button" aria-expanded={needsOpen} onClick={() => setNeedsOpen(value => !value)}><Users size={16} /> Necessidade</button>
+          <button type="button" className="sc-button" aria-expanded={needsOpen} onClick={() => setNeedsOpen(value => !value)}><Users size={16} /> Necessidade</button></>}
           <button type="button" ref={expandRef} className="sc-button" onClick={() => {
             previousFocus.current = expandRef.current;
             setFullscreen(value => !value);
@@ -149,6 +153,13 @@ export default function ScheduleCalendar({
         </div>
       </header>
 
+      {careerAgenda && <div className="sc-toolbar">
+        <div className="sc-segment" aria-label="Área de calendários e escalas">
+          <button type="button" aria-pressed={!showAgenda} onClick={() => setAgendaOpen(false)}>Escalas e eventos</button>
+          <button type="button" aria-pressed={showAgenda} onClick={() => setAgendaOpen(true)}>Agenda do RH</button>
+        </div>
+      </div>}
+      {showAgenda ? <CareerInterviewAgenda agenda={careerAgenda} date={agendaDate} today={today} onSelectDate={setAgendaDate} /> : <>
       {needsOpen && <CoverageRequirementEditor requirements={coverageRequirements} departments={departments} canConfigure={canConfigureCoverage && canWrite} onSave={onSaveCoverage} defaultDepartment={department} ready={coverageReady} error={coverageError} />}
       {coverageHistory}
       {swapRequestsOpen && <ScheduleSwapRequestsPanel requests={swapRequests} currentUser={currentUser} canManage={canManageSwapRequests} busy={swapRequestBusy} onClose={() => setSwapRequestsOpen(false)} onAction={onSwapRequestAction} onReview={onReviewSwapRequest}/>}
@@ -275,6 +286,7 @@ export default function ScheduleCalendar({
           </details>}
         </aside>}
       </div>
+      </>}
     </section>
   );
   return fullscreen ? createPortal(calendar, document.body) : calendar;
