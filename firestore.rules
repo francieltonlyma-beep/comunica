@@ -480,6 +480,29 @@ service cloud.firestore {
       return member(company)
         && get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data.get('permissions', {}).get('canPublishAbsenceForOthers', false) == true;
     }
+    function isMissedWork(data) { return data.get('type', '') == 'missed-work'; }
+    function canRegisterMissedWork(app, company, data) {
+      let target = /databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(data.userId);
+      return exists(target) && (support() || memberCanRegisterMissedWork(app, company, data.dept, get(target).data));
+    }
+    // The caller has already verified the tenant session with access(company).
+    function memberCanRegisterMissedWork(app, company, dept, employee) {
+      let actor = get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data;
+      let permissions = actor.get('permissions', {});
+      return actor.get('isAdmin', false) == true || (permissions.get('canEdit', true) == true
+        && permissions.get('canManageCalendar', true) == true
+        && (scheduleManagerRole(actor.get('role', '')) || permissions.get('canPublishAbsenceForOthers', false) == true
+          || (dept in actor.get('scheduleDepartmentIds', [])
+            && (dept == employee.get('dept', '') || dept == employee.get('department', '')
+              || dept in employee.get('depts', []) || dept in employee.get('departments', [])))));
+    }
+    function validMissedWork(id, data) {
+      return data.keys().hasOnly(['id', 'type', 'reason', 'userId', 'userName', 'dept', 'startDate', 'endDate', 'createdBy', 'createdByName'])
+        && data.id == id && id.matches('abs-falta-.+') && data.reason == 'Falta'
+        && data.userId is string && data.userName is string && data.dept is string
+        && data.startDate is string && data.startDate.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') && data.startDate == data.endDate
+        && data.createdBy == request.auth.uid && data.createdByName is string;
+    }
     function ownsAuditEntry() {
       return request.resource.data.get('actorId', '') == request.auth.uid
         && request.resource.data.get('timestamp', 0) is int
@@ -556,10 +579,10 @@ service cloud.firestore {
       return manages(app, company) || (member(company)
         && get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data.get('role', '').lower().matches('.*(encarregado.*produ|produ.*encarregado).*'));
     }
+    function scheduleManagerRole(role) { return role.lower().matches('.*(coordenador|encarregado|supervis|diretor|gestor|gest[aã]o|rh).*'); }
     function scheduleManager(app, company) {
-      let role = get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data.get('role', '').lower();
-      return manages(app, company) || (member(company)
-        && role.matches('.*(coordenador|encarregado|supervis|diretor|gestor|gest[aã]o|rh).*'));
+      let role = get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data.get('role', '');
+      return manages(app, company) || (member(company) && scheduleManagerRole(role));
     }
     function scheduleDepartmentInScope(app, company, data) {
       let profile = get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data;
@@ -971,8 +994,14 @@ service cloud.firestore {
           (manages(app, company) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['likes','likedBy','comments','openedBy','readBy']))
           || (scheduleDepartmentInScope(app, company, resource.data) && (validPostReceipt() || validPostLike() || validPostComment())));
         allow delete: if kind == 'posts' && access(company) && canEdit(app, company) && (manages(app, company) || resource.data.get('authorId', '') == request.auth.uid || absencePostOwner(app, company, id));
-        allow create: if kind == 'absences' && access(company) && (manages(app, company) || (request.resource.data.get('userId', '') == request.auth.uid && canManageCalendar(app, company)) || (request.resource.data.get('createdBy', '') == request.auth.uid && ((scheduleManager(app, company) && canManageCalendar(app, company)) || canPublishAbsenceForOthers(app, company))));
-        allow update, delete: if kind == 'absences' && access(company) && canManageCalendar(app, company) && (manages(app, company) || resource.data.get('userId', '') == request.auth.uid);
+        allow create: if kind == 'absences' && access(company) && (isMissedWork(request.resource.data)
+          ? app == 'comunica-salvador' && validMissedWork(id, request.resource.data) && canRegisterMissedWork(app, company, request.resource.data)
+          : !id.matches('abs-falta-.+') && (manages(app, company) || (request.resource.data.get('userId', '') == request.auth.uid && canManageCalendar(app, company)) || (request.resource.data.get('createdBy', '') == request.auth.uid && ((scheduleManager(app, company) && canManageCalendar(app, company)) || canPublishAbsenceForOthers(app, company)))));
+        allow update: if kind == 'absences' && access(company) && canManageCalendar(app, company)
+          && !isMissedWork(resource.data) && !isMissedWork(request.resource.data)
+          && (manages(app, company) || resource.data.get('userId', '') == request.auth.uid);
+        allow delete: if kind == 'absences' && access(company) && canManageCalendar(app, company)
+          && (manages(app, company) || (!isMissedWork(resource.data) && resource.data.get('userId', '') == request.auth.uid));
       }
       function fleetManager() {
         return app == 'comunica-salvador' && (support() || (integraEnabled(app, company) && admin(app, company)));

@@ -1,4 +1,5 @@
 import { scheduleTone } from './scheduleCalendarModel.js';
+import { isMissedWork } from './employeeAttendance.js';
 
 const normalized = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const personKey = record => record.userId != null ? String(record.userId) : `legacy:${normalized(record.userName) || record.id}`;
@@ -65,10 +66,11 @@ export function teamMonthRows(days, employees, { filters = {}, getDepartments = 
 }
 
 export function teamDaySummary(cell) {
-  const absence = cell.absences.find(item => !item.startTime || !item.endTime || item.startTime === item.endTime);
+  const missedWork = cell.absences.find(isMissedWork);
+  const absence = missedWork || cell.absences.find(item => !item.startTime || !item.endTime || item.startTime === item.endTime);
   const primary = absence || cell.schedules[0] || cell.absences[0];
   const tone = absence ? (/f[eé]rias/i.test(absence.reason || '') ? 'vacation' : 'absence') : cell.schedules[0]?.status === 'Feriado' ? 'holiday' : !cell.schedules.length && cell.absences.length ? (/f[eé]rias/i.test(primary.reason || '') ? 'vacation' : 'absence') : primary ? scheduleTone(primary.status || 'Ausência') : 'empty';
-  const code = absence ? (tone === 'vacation' ? 'V' : 'A') : cell.schedules.length > 1 ? `${cell.schedules.length} reg.` : cell.schedules.length ? teamScheduleCode(primary.status) : primary ? 'A' : '—';
+  const code = missedWork ? 'FA' : absence ? (tone === 'vacation' ? 'V' : 'A') : cell.schedules.length > 1 ? `${cell.schedules.length} reg.` : cell.schedules.length ? teamScheduleCode(primary.status) : primary ? 'A' : '—';
   const description = [...cell.schedules.map(item => `${item.status}${item.shiftStart && item.shiftEnd ? ` ${item.shiftStart}–${item.shiftEnd}` : ''}`), ...cell.absences.map(item => `${item.reason || 'Ausência'}${item.startTime && item.endTime && item.startTime !== item.endTime ? ` ${item.startTime}–${item.endTime}` : ' (dia inteiro)'}`)].join('; ') || 'Sem registro publicado';
   return { code, tone, description, partial: Boolean(!absence && cell.absences.length && cell.schedules.length),
     hours: !absence && cell.schedules.length === 1 && ['Presencial', 'Home Office'].includes(cell.schedules[0].status) && cell.schedules[0].shiftStart && cell.schedules[0].shiftEnd ? `${cell.schedules[0].shiftStart}–${cell.schedules[0].shiftEnd}` : '',
