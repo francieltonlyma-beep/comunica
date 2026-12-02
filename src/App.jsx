@@ -1480,7 +1480,9 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
 
 
   const [authReady, setAuthReady] = useState(!isFirebaseAvailable);
-  const [sessionStartupError, setSessionStartupError] = useState(false);
+  const [sessionStartupError, setSessionStartupError] = useState('');
+  const [sessionStartupAttempt, setSessionStartupAttempt] = useState(0);
+  const [sessionSigningOut, setSessionSigningOut] = useState(false);
   const dbLoading = isFirebaseAvailable && !authReady && !sessionStartupError;
   const [liveDataStatus, setLiveDataStatus] = useState({ companyId: '', users: 'loading', messages: 'loading', activities: 'loading' });
 
@@ -2143,22 +2145,28 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
         if (!scope?.isDeveloper && scope?.companyId) setActiveCompany(company || null);
         setAuthScope(scope || { companyId: '', isDeveloper: false });
         setDbUser(usr);
-        setSessionStartupError(false);
+        setSessionStartupError('');
         setAuthReady(true);
         if (anonymous) signOut(auth).catch(error => console.error('Falha ao encerrar sessão anônima', error));
+      },
+      onTimeout: () => {
+        setDbUser(null);
+        setAuthScope({ companyId: '', isDeveloper: false });
+        setSessionStartupError('A validação da sua sessão está demorando. O Comunica continuará aguardando a confirmação.');
+        setAuthReady(false);
       },
       onError: error => {
         console.error('Não foi possível validar a sessão do Firebase', error);
         setCurrentUser(null);
         setDbUser(null);
         setAuthScope({ companyId: '', isDeveloper: false });
-        setSessionStartupError(true);
+        setSessionStartupError('Não foi possível validar sua sessão. Tente novamente ou faça login.');
         setAuthReady(false);
       },
     });
 
     return () => unsubscribe();
-  }, [restartWorkspace, workspace.version]);
+  }, [restartWorkspace, sessionStartupAttempt, workspace.version]);
 
   useEffect(() => {
     if (!isFirebaseAvailable || !dbUser || !currentUser?.isDeveloper) return;
@@ -8940,14 +8948,38 @@ const notificationsToShow = [...notificationItems]
     return <div className="grid min-h-screen place-items-center bg-slate-950 p-6 text-white"><EnvironmentBadge /><div className="max-w-md rounded-3xl border border-rose-300/30 bg-white/10 p-7 text-center shadow-2xl"><Lock className="mx-auto h-8 w-8 text-rose-300" /><h1 className="mt-4 text-lg font-black">Configuração de ambiente bloqueada</h1><p className="mt-2 text-sm leading-6 text-slate-300">{firebaseEnvironmentError}</p></div></div>;
   }
 
-  if (sessionStartupError) {
-    return <div className="grid min-h-screen place-items-center bg-slate-900 p-6 text-white"><EnvironmentBadge /><div role="alert" className="max-w-sm rounded-2xl border border-slate-700 bg-slate-800 p-8 text-center shadow-2xl"><h1 className="text-lg font-black">Não foi possível conectar</h1><p className="mt-4 text-sm leading-6 text-slate-300">A recuperação da sua sessão demorou mais que o esperado. Confira sua conexão e tente novamente.</p><button type="button" onClick={() => window.location.reload()} className="mt-6 w-full rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold">Tentar novamente</button><button type="button" onClick={() => {
-      localStorage.removeItem('comunica_current_user');
-      localStorage.removeItem('comunica_active_company');
-      setCurrentUser(null);
-      setActiveCompany(null);
-      signOut(auth).then(() => window.location.reload()).catch(() => setLoginError('Não foi possível encerrar a sessão. Confira a conexão e tente novamente.'));
-    }} className="mt-3 w-full rounded-xl border border-slate-500 px-4 py-3 text-sm font-bold">Entrar novamente</button>{loginError && <p className="mt-3 text-xs text-rose-300">{loginError}</p>}<a href="/recuperar.html" className="mt-5 block text-xs font-bold text-blue-300 underline">Recuperar versão do aplicativo</a></div></div>;
+  if (sessionStartupError || sessionSigningOut) {
+    const retrySession = () => {
+      setLoginError('');
+      setSessionStartupError('');
+      setSessionStartupAttempt(attempt => attempt + 1);
+    };
+    const signInAgain = async () => {
+      setLoginError('');
+      setSessionSigningOut(true);
+      try {
+        await signOut(auth);
+        localStorage.removeItem('comunica_current_user');
+        localStorage.removeItem('comunica_active_company');
+        window.location.reload();
+      } catch {
+        setSessionStartupError('Não foi possível encerrar a sessão. Tente novamente.');
+        setAuthReady(false);
+        setSessionSigningOut(false);
+      }
+    };
+    return (
+      <div className="grid min-h-screen place-items-center bg-slate-900 p-6 text-white">
+        <EnvironmentBadge />
+        <div role="alert" className="max-w-sm rounded-2xl border border-slate-700 bg-slate-800 p-8 text-center shadow-2xl">
+          <h1 className="text-lg font-black">Recuperação da sessão</h1>
+          <p className="mt-4 text-sm leading-6 text-slate-300">{sessionSigningOut ? 'Encerrando a sessão para voltar ao login…' : sessionStartupError}</p>
+          <button type="button" disabled={sessionSigningOut} onClick={retrySession} className="mt-6 w-full rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold disabled:opacity-60">Tentar novamente</button>
+          <button type="button" disabled={sessionSigningOut} onClick={signInAgain} className="mt-3 w-full rounded-xl border border-slate-500 px-4 py-3 text-sm font-bold disabled:opacity-60">Entrar novamente</button>
+          <a href="/recuperar.html" className="mt-5 block text-xs font-bold text-blue-300 underline">Recuperar versão do aplicativo</a>
+        </div>
+      </div>
+    );
   }
 
   if (dbLoading) {

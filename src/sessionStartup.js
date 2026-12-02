@@ -1,6 +1,6 @@
-// Limita toda a restauração, inclusive quando o observador de autenticação não responde.
+// Exibe a recuperação após o prazo, mantendo a validação atual em andamento.
 // Resultados de uma sessão anterior nunca podem substituir a sessão mais recente.
-export function observeSessionStartup({ subscribe, validate, onReady, onError, timeoutMs = 15000 }) {
+export function observeSessionStartup({ subscribe, validate, onReady, onError, onTimeout, timeoutMs = 15000 }) {
   let disposed = false;
   let generation = 0;
   let timer;
@@ -9,8 +9,7 @@ export function observeSessionStartup({ subscribe, validate, onReady, onError, t
     const attempt = ++generation;
     timer = setTimeout(() => {
       if (disposed || attempt !== generation) return;
-      generation += 1;
-      onError(new Error('Tempo limite ao recuperar a sessão.'));
+      onTimeout();
     }, timeoutMs);
     return attempt;
   };
