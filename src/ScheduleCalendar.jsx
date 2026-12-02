@@ -12,7 +12,7 @@ import ScheduleSwapRequestsPanel from './ScheduleSwapRequestsPanel.jsx';
 import './ScheduleCalendar.css';
 import ScheduleExplanation from './ScheduleExplanation.jsx';
 import CareerInterviewAgenda from './CareerInterviewAgenda.jsx';
-import { isMissedWork } from './employeeAttendance.js';
+import { isMissedWork, isRecordedUnavailability } from './employeeAttendance.js';
 
 const weekdays = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const shortDate = date => new Date(`${date}T12:00:00`).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
@@ -21,7 +21,7 @@ const toneNames = { work: 'Presencial', remote: 'Home office', off: 'Folga', vac
 
 export default function ScheduleCalendar({
   companyName, today, selectedDate, onSelectDate, schedules, absences, events, employees, departments, getDepartments,
-  currentUser, canManage, canManageSwapRequests = canManage, canWrite, deletingScheduleId, onDeleteSchedule, onEditSchedule, onSwapSchedule, onRequestSwap, swapRequests = [], swapRequestBusy = false, onSwapRequestAction, onReviewSwapRequest, onDeleteAbsence, onDeleteEvent,
+  currentUser, canManage, canManageSwapRequests = canManage, canWrite, deletingScheduleId, onDeleteSchedule, onEditSchedule, onSwapSchedule, onRequestSwap, swapRequests = [], swapRequestBusy = false, onSwapRequestAction, onReviewSwapRequest, onDeleteAbsence, canDeleteRecordedUnavailability, onDeleteEvent,
   careerAgenda, onPlan, onAbsence, onEvent, onPresence, presence = [], modalOpen, formatDuration, onReviewRule,
   coverageHistory = null, coverageRequirements = [], coverageReady = true, coverageError = '', canConfigureCoverage = false, onSaveCoverage,
 }) {
@@ -274,8 +274,8 @@ export default function ScheduleCalendar({
               {item.manuallyAdjusted && item.updatedBy && <p>Alterado por {item.updatedBy}{Number(item.updatedAt) > 0 ? ` · ${new Date(item.updatedAt).toLocaleString('pt-BR')}` : ''}</p>}
             </article>) : <div className="sc-empty"><Users size={27} /><strong>{hasFilters ? 'Nenhum resultado' : 'Dia sem escala planejada'}</strong><p>{hasFilters ? 'Ajuste os filtros para ver outros registros.' : 'Use “Planejar este dia” para organizar a equipe.'}</p></div>)}
             {dayTab === 'absences' && (activeDay.absences.length ? activeDay.absences.map(item => <article className="sc-record sc-absence" key={item.id}>
-              <div className="sc-record-title"><strong>{item.userName}</strong>{canWrite && (currentUser.isAdmin || (!isMissedWork(item) && String(item.userId) === String(currentUser.id))) && <button type="button" className="sc-icon-button" onClick={() => onDeleteAbsence(item.id, item.userId)} aria-label={`Remover ausência de ${item.userName}`}><Trash2 size={15} /></button>}</div>
-              <p>{isMissedWork(item) ? 'Dia inteiro' : `${item.startTime} – ${item.endTime}`}</p><p>{item.reason}</p>
+              <div className="sc-record-title"><strong>{item.userName}</strong>{canWrite && (isRecordedUnavailability(item) ? canDeleteRecordedUnavailability : currentUser.isAdmin || (!isMissedWork(item) && String(item.userId) === String(currentUser.id))) && <button type="button" className="sc-icon-button" onClick={() => onDeleteAbsence(item.id, item.userId)} aria-label={`Remover ausência de ${item.userName}`}><Trash2 size={15} /></button>}</div>
+              <p>{(isMissedWork(item) || (isRecordedUnavailability(item) && !item.startTime)) ? 'Dia inteiro' : `${item.startTime} – ${item.endTime}`}</p><p>{item.reason}</p>
             </article>) : <p className="sc-muted">Nenhuma ausência neste dia{hasFilters ? ' para os filtros selecionados' : ''}.</p>)}
             {dayTab === 'events' && (activeDay.events.length ? activeDay.events.map(item => <article className="sc-record sc-event" key={item.id}>
               <div className="sc-record-title"><strong>{item.title}</strong>{canWrite && currentUser.isAdmin && <button type="button" className="sc-icon-button" onClick={() => onDeleteEvent(item.id)} aria-label={`Cancelar evento ${item.title}`}><Trash2 size={15} /></button>}</div>

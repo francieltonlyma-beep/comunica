@@ -25,7 +25,7 @@ export default function TeamManagementNavigation({ view, salaryView, admin, conf
   const subitems = ['dpi', 'development'].includes(view)
     ? [['dpi', 'Indicadores'], ['development', 'Metas e feedback']]
     : personnel && sections[2].views.includes(view)
-      ? [['hr-pending', 'Rotinas'], ['hr-absences', 'Faltas']]
+      ? [['hr-pending', 'Rotinas'], ['hr-absences', confidential ? 'Faltas e documentos' : 'Faltas']]
       : confidential && ['roles', 'salary'].includes(view)
       ? [
         ...(admin ? [['roles', 'Cadastro de cargos']] : []),

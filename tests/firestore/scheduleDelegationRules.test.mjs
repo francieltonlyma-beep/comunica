@@ -1,6 +1,6 @@
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
 import { readFileSync } from 'node:fs';
-import { collection, deleteDoc, doc, getDocs, query, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
 
 const env = await initializeTestEnvironment({
   projectId: 'demo-comunica',
@@ -20,6 +20,7 @@ try {
       setDoc(profile(db, 'manager'), { role: 'Gerente de loja', depts: ['vila'] }),
       setDoc(profile(db, 'employee'), { role: 'Atendente', depts: ['sales'] }),
       setDoc(profile(db, 'hr'), { role: 'Analista de RH', permissions: { personnel: true } }),
+      setDoc(profile(db, 'hr-private'), { role: 'Analista de RH', permissions: { personnel: true, personnelPrivate: true } }),
       setDoc(schedule(db, 'sales-original'), { dept: 'sales', userId: 'employee', status: 'Presencial' }),
       setDoc(schedule(db, 'other-location'), { dept: 'other', userId: 'another' }),
     ]);
@@ -56,6 +57,41 @@ try {
   await assertFails(updateDoc(absence(auth('employee'), missed.id), { reason: 'Férias' }));
   await assertSucceeds(deleteDoc(absence(auth('admin'), missed.id)));
   await assertSucceeds(setDoc(absence(auth('employee'), 'normal'), { userId: 'employee', reason: 'Consulta' }));
+
+  const privateAttendance = (db, id) => doc(db, base, 'attendancePrivate', id);
+  const medical = { ...missed, id: 'abs-status-employee-2026-12-02-2026-12-04', type: 'unavailable',
+    reason: 'Indisponível', endDate: '2026-12-04', startTime: '', endTime: '', createdBy: 'hr-private' };
+  const authorized = auth('hr-private');
+  const writeMedical = (db, record, details) => {
+    const writer = writeBatch(db);
+    writer.set(absence(db, record.id), record);
+    writer.set(privateAttendance(db, record.id), details);
+    return writer.commit();
+  };
+  await assertFails(setDoc(absence(authorized, medical.id), medical));
+  await assertFails(setDoc(privateAttendance(authorized, medical.id), { kind: 'certificate' }));
+  await assertFails(setDoc(absence(authorized, 'normal-medical'), { ...medical, id: 'normal-medical' }));
+  await assertFails(writeMedical(auth('hr'), { ...medical, createdBy: 'hr' }, { kind: 'certificate' }));
+  await assertFails(writeMedical(auth('hr-private', 'another-tenant'), medical, { kind: 'certificate' }));
+  await assertFails(writeMedical(authorized, medical, { kind: 'certificate', diagnosis: 'private' }));
+  await assertFails(writeMedical(authorized, { ...medical, reason: 'Atestado' }, { kind: 'certificate' }));
+  await assertFails(writeMedical(authorized, medical, { kind: 'declaration' }));
+  await assertSucceeds(writeMedical(authorized, medical, { kind: 'certificate' }));
+  const declaration = { ...medical, id: 'abs-status-employee-2026-12-02-09:00-11:00',
+    endDate: medical.startDate, startTime: '09:00', endTime: '11:00' };
+  await assertFails(writeMedical(authorized, { ...declaration, endTime: '08:00' }, { kind: 'declaration' }));
+  await assertSucceeds(writeMedical(authorized, declaration, { kind: 'declaration' }));
+  await assertSucceeds(getDocs(collection(authorized, base, 'attendancePrivate')));
+  await assertFails(getDocs(collection(auth('hr'), base, 'attendancePrivate')));
+  await assertFails(getDoc(privateAttendance(auth('employee'), medical.id)));
+  await assertSucceeds(getDoc(absence(auth('employee'), medical.id)));
+  await assertFails(updateDoc(absence(auth('admin'), medical.id), { reason: 'Outro' }));
+  await assertFails(deleteDoc(absence(auth('admin'), medical.id)));
+  await assertFails(deleteDoc(privateAttendance(authorized, medical.id)));
+  const removeMedical = writeBatch(authorized);
+  removeMedical.delete(absence(authorized, medical.id));
+  removeMedical.delete(privateAttendance(authorized, medical.id));
+  await assertSucceeds(removeMedical.commit());
 
   await assertSucceeds(updateDoc(profile(auth('admin'), 'manager'), { 'permissions.canManageCalendar': false }));
   await assertFails(publish(manager, 'calendar-disabled', 'sales'));

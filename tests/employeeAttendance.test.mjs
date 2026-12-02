@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createMissedWorkRecord, filterMissedWork } from '../src/employeeAttendance.js';
+import { activeRecordedUnavailability, createMedicalAttendance, createMissedWorkRecord, filterAttendanceRecords, filterMissedWork } from '../src/employeeAttendance.js';
 import { isFullDayAbsence } from '../src/scheduleAbsences.js';
 import { teamDaySummary } from '../src/scheduleTeamMonth.js';
 
@@ -26,4 +26,30 @@ test('report filters recorded absences by period, sector and name across diacrit
 test('recording refuses impossible and future dates', () => {
   assert.throws(() => createMissedWorkRecord({ ...input, date: '2026-02-30' }), /data válida/);
   assert.throws(() => createMissedWorkRecord({ ...input, date: '2026-12-03' }), /data válida/);
+});
+
+test('the medical type stays private and the calendar covers the entire certificate period', () => {
+  const { calendarRecord, privateRecord } = createMedicalAttendance({ ...input, kind: 'certificate',
+    startDate: '2026-12-01', endDate: '2026-12-04' });
+  assert.deepEqual(privateRecord, { kind: 'certificate' });
+  assert.equal(calendarRecord.reason, 'Indisponível');
+  assert.equal(calendarRecord.kind, undefined);
+  assert.equal(isFullDayAbsence(calendarRecord, '2026-12-04'), true);
+  assert.equal(activeRecordedUnavailability([calendarRecord], 'employee', '2026-12-04', '17:00'), calendarRecord);
+  assert.equal(activeRecordedUnavailability([calendarRecord], 'employee', '2026-12-05', '09:00'), undefined);
+
+  const identified = { ...calendarRecord, medicalKind: privateRecord.kind };
+  assert.deepEqual(filterAttendanceRecords([calendarRecord, identified, createMissedWorkRecord(input)],
+    { start: '2026-12-02', end: '2026-12-03', kind: 'certificate' }), [identified]);
+});
+
+test('a medical declaration affects only the registered hours and requires a valid interval', () => {
+  const fields = { ...input, kind: 'declaration', startDate: date, startTime: '09:00', endTime: '11:00' };
+  const { calendarRecord } = createMedicalAttendance(fields);
+  assert.equal(isFullDayAbsence(calendarRecord, date), false);
+  assert.equal(activeRecordedUnavailability([calendarRecord], 'employee', date, '08:59'), undefined);
+  assert.equal(activeRecordedUnavailability([calendarRecord], 'employee', date, '09:00'), calendarRecord);
+  assert.equal(activeRecordedUnavailability([calendarRecord], 'employee', date, '11:00'), undefined);
+  assert.throws(() => createMedicalAttendance({ ...fields, endTime: '08:00' }), /horário final/);
+  assert.throws(() => createMedicalAttendance({ ...fields, startDate: '2026-02-30' }), /data inicial válida/);
 });
