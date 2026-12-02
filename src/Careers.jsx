@@ -70,7 +70,6 @@ function CandidateRecruitmentUpdate({ applicationStatus }) {
 }
 
 export default function Careers() {
-  const [companyId, setCompanyId] = useState(() => new URLSearchParams(window.location.search).get('empresa') || '');
   const [careerData, setCareerData] = useState(null);
   const [tracking] = useState(() => {
     const params = new URLSearchParams(window.location.search);
@@ -79,6 +78,7 @@ export default function Careers() {
   const [trackingState, setTrackingState] = useState(null);
   const [trackingRefresh, setTrackingRefresh] = useState(0);
   const trackingActive = Boolean(tracking.company && tracking.vacancy);
+  const [companyId, setCompanyId] = useState(trackingActive ? '' : tracking.company || '');
   const [selectedJob, setSelectedJob] = useState(null);
   const [candidate, setCandidate] = useState(null);
   const [authMode, setAuthMode] = useState(tracking.vacancy ? 'login' : 'register');
@@ -127,7 +127,7 @@ export default function Careers() {
     }).catch(() => {});
     return () => { active = false; };
   }, [candidate?.uid, candidate?.emailVerified]);
-  useEffect(() => { if (!trackingActive && companyId.trim()) loadJobs(companyId); }, []);
+  useEffect(() => { if (companyId.trim()) loadJobs(companyId); }, []);
   useEffect(() => {
     const publicCompanyId = careerData?.companyId;
     if (!publicCompanyId) return;

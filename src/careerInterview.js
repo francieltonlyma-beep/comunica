@@ -86,3 +86,7 @@ export function careerInterviewNotice(application, interview, note = '') {
     : previous ? 'Os dados da sua pré-entrevista foram atualizados.' : 'Você foi convidado(a) para uma pré-entrevista.';
   return { title, message: [opening, note].filter(Boolean).join('\n\n') };
 }
+
+export function careerInterviewVersion(application) {
+  return Math.max(Date.now(), (application.interviewScheduledAt || 0) + 1);
+}

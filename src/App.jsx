@@ -69,7 +69,7 @@ import CareerStageTiming from './CareerStageTiming.jsx';
 import { employeeTransferImpact, hiredEmployeeId, roleChangeImpact } from './hrWorkflow.js';
 import CareerCandidateCard from './CareerCandidateCard.jsx';
 import CareerInterviewEditor from './CareerInterviewEditor.jsx';
-import { careerInterviewNotice, careerInterviewsByDate, careerInterviewWhen, careerPortalUrl } from './careerInterview.js';
+import { careerInterviewNotice, careerInterviewVersion, careerInterviewsByDate, careerInterviewWhen, careerPortalUrl } from './careerInterview.js';
 import CareerVacancyHistory from './CareerVacancyHistory.jsx';
 import { CAREER_DETAIL_FIELDS } from './careerVacancyDetails.js';
 import { canEditCareerVacancy, careerDateInBrazil, careerVacancyEditDeadline, isCareerDeadlineAvailable, isCareerVacancyOpen } from '../functions/src/careerVacancyAvailability.mjs';
@@ -3911,7 +3911,7 @@ const getStatusEmTempoReal = (colaborador) => {
   const saveCareerInterview = async (draft, interview) => {
     const { application, companyId, uid } = careerInterviewDraft;
     if (activeCompany?.id !== companyId || dbUser?.uid !== uid || !canEditCareerInterview) throw new Error('O acesso mudou. Abra a candidatura novamente.');
-    const now = Math.max(Date.now(), (application.interviewScheduledAt || 0) + 1);
+    const now = careerInterviewVersion(application);
     const recruiter = currentUser.name || 'Equipe de recrutamento';
     const { title, message } = careerInterviewNotice(application, interview, draft.message.trim());
     const payload = {
@@ -3946,7 +3946,7 @@ const getStatusEmTempoReal = (colaborador) => {
         interview?.contact && `Confirme sua presença ou peça outro horário por ${interview.contact}.`,
         `Portal do candidato: ${careerPortalUrl(new URL(careerRegistrationUrl).origin, companyId, application.vacancyId)}`,
       ].filter(Boolean).join('\n');
-      window.location.href = careerEmailUrl(application, `${title} — ${application.vacancyTitle}`, `Olá, ${application.name}.\n\n${message}\n\n${details}\n\nAtenciosamente,\n${activeCompany?.name || 'Equipe de recrutamento'}`);
+      window.location.assign(careerEmailUrl(application, `${title} — ${application.vacancyTitle}`, `Olá, ${application.name}.\n\n${message}\n\n${details}\n\nAtenciosamente,\n${activeCompany?.name || 'Equipe de recrutamento'}`));
     }
   };
 
