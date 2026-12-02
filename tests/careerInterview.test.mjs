@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { careerInterviewDraft, careerInterviewUrl, careerInterviewWhen, careerPortalUrl, prepareCareerInterview } from '../src/careerInterview.js';
+import { careerInterviewDraft, careerInterviewNotice, careerInterviewsByDate, careerInterviewUrl, careerInterviewWhen, careerPortalUrl, prepareCareerInterview } from '../src/careerInterview.js';
 
 test('company registration link opens the public careers route for the current company', () => {
   const url = new URL(careerPortalUrl('https://comunica-info.web.app/painel', 'empresa&outra'));
@@ -46,4 +46,36 @@ test('only HTTPS meeting links can be saved or opened and existing offline forma
   }
   assert.equal(prepareCareerInterview(draft).interview.location, '');
   assert.equal(prepareCareerInterview({...draft, format: 'Telefone', location: '(45) 99999-0000'}).interview.location, '(45) 99999-0000');
+});
+
+test('the candidate invitation links directly to the tracked application', () => {
+  const url = new URL(careerPortalUrl('https://comunica-info.web.app', 'empresa', 'vaga_1'));
+  assert.deepEqual([...url.searchParams], [['empresa', 'empresa'], ['candidatura', 'vaga_1']]);
+});
+
+test('the agenda uses current interview dates and preserves chronological order', () => {
+  const interview = { date: '2026-12-03', time: '09:30' };
+  const application = { id: 'a', status: 'interview', interview };
+  const earlier = { id: 'b', status: 'interview', interview: { ...interview, time: '08:30' } };
+  const notAttending = { id: 'c', status: 'no_show', interview };
+  const canceled = { id: 'd', status: 'preselected', interview: null };
+  assert.deepEqual(careerInterviewsByDate([application, earlier, notAttending, canceled]).get(interview.date), [earlier, application]);
+  const rescheduled = { ...application, interview: { ...interview, date: '2026-12-04' } };
+  const agenda = careerInterviewsByDate([rescheduled]);
+  assert.equal(agenda.has(interview.date), false);
+  assert.deepEqual(agenda.get(rescheduled.interview.date), [rescheduled]);
+});
+
+test('candidate notices distinguish invitations, updates, rescheduling, and cancellations', () => {
+  const interview = { date: '2026-12-03', time: '09:30', location: 'https://meet.google.com/old-room' };
+  const application = { status: 'interview', interview };
+  assert.equal(careerInterviewNotice({}, interview).title, 'Convite para pré-entrevista');
+  assert.equal(careerInterviewNotice(application, { ...interview, location: 'https://meet.google.com/new-room' }).title, 'Pré-entrevista atualizada');
+  const rescheduled = careerInterviewNotice(application, { ...interview, time: '11:00' }, 'Traga seu currículo.');
+  assert.equal(rescheduled.title, 'Pré-entrevista remarcada');
+  assert.match(rescheduled.message, /Traga seu currículo/);
+  const cancellation = careerInterviewNotice(application, null);
+  assert.equal(cancellation.title, 'Pré-entrevista cancelada');
+  assert.match(cancellation.message, /03\/12\/2026 às 09:30/);
+  assert.doesNotMatch(cancellation.message, /meet\.google\.com/);
 });

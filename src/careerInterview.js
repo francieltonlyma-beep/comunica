@@ -9,9 +9,10 @@ export function careerInterviewUrl(value) {
   }
 }
 
-export function careerPortalUrl(origin, companyId) {
+export function careerPortalUrl(origin, companyId, vacancyId) {
   const url = new URL('/carreiras', origin);
   url.searchParams.set('empresa', companyId);
+  if (vacancyId) url.searchParams.set('candidatura', vacancyId);
   return url.href;
 }
 
@@ -51,4 +52,37 @@ export function prepareCareerInterview(draft) {
     interview: {date, time, format, location, contact, invitationMessage},
     message: invitationMessage || 'Você foi convidado(a) para uma pré-entrevista. Confira os dados do agendamento.',
   };
+}
+
+export function careerInterviewsByDate(applications) {
+  const byDate = new Map();
+  for (const application of applications) {
+    const interview = application.interview;
+    if (application.status !== 'interview' || !interview || !careerInterviewWhen(interview)) continue;
+    const entries = byDate.get(interview.date) || [];
+    entries.push(application);
+    byDate.set(interview.date, entries);
+  }
+  for (const entries of byDate.values()) {
+    entries.sort((a, b) => a.interview.time.localeCompare(b.interview.time) || String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR'));
+  }
+  return byDate;
+}
+
+export function careerInterviewNotice(application, interview, note = '') {
+  const previous = application.status === 'interview' ? application.interview : null;
+  if (!interview) {
+    const previousWhen = previous && careerInterviewWhen(previous);
+    return {
+      title: 'Pré-entrevista cancelada',
+      message: previousWhen
+        ? `A pré-entrevista de ${previousWhen} (horário de Brasília) foi cancelada. Se houver um novo agendamento, você poderá consultá-lo no portal.`
+        : 'Sua pré-entrevista foi cancelada. Se houver um novo agendamento, você poderá consultá-lo no portal.',
+    };
+  }
+  const rescheduled = previous && (previous.date !== interview.date || previous.time !== interview.time);
+  const title = rescheduled ? 'Pré-entrevista remarcada' : previous ? 'Pré-entrevista atualizada' : 'Convite para pré-entrevista';
+  const opening = rescheduled ? 'Sua pré-entrevista foi remarcada. Confira o novo horário.'
+    : previous ? 'Os dados da sua pré-entrevista foram atualizados.' : 'Você foi convidado(a) para uma pré-entrevista.';
+  return { title, message: [opening, note].filter(Boolean).join('\n\n') };
 }

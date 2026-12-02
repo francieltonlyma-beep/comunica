@@ -69,7 +69,7 @@ import CareerStageTiming from './CareerStageTiming.jsx';
 import { employeeTransferImpact, hiredEmployeeId, roleChangeImpact } from './hrWorkflow.js';
 import CareerCandidateCard from './CareerCandidateCard.jsx';
 import CareerInterviewEditor from './CareerInterviewEditor.jsx';
-import { careerInterviewWhen, careerPortalUrl } from './careerInterview.js';
+import { careerInterviewNotice, careerInterviewsByDate, careerInterviewWhen, careerPortalUrl } from './careerInterview.js';
 import CareerVacancyHistory from './CareerVacancyHistory.jsx';
 import { CAREER_DETAIL_FIELDS } from './careerVacancyDetails.js';
 import { canEditCareerVacancy, careerDateInBrazil, careerVacancyEditDeadline, isCareerDeadlineAvailable, isCareerVacancyOpen } from '../functions/src/careerVacancyAvailability.mjs';
@@ -863,6 +863,7 @@ const handleDownload = async (fileOrUrl, fallbackName = "anexo") => {
   const [pollsList, setPollsList] = useState([]);
   const [vacanciesList, setVacanciesList] = useState([]);
   const [careerApplications, setCareerApplications] = useState([]);
+  const [careerAgendaLoad, setCareerAgendaLoad] = useState(null);
   const [careerWorkspace, setCareerWorkspace] = useState('vacancies');
   const [careerVacancyDetailId, setCareerVacancyDetailId] = useState('');
   const [careerSectorFilter, setCareerSectorFilter] = useState('');
@@ -2523,9 +2524,16 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
     const stopVacancies = onSnapshot(getTenantCollection('vacancies'), snapshot =>
       setVacanciesList(snapshot.docs.map(item => ({ id: item.id, ...item.data() }))),
     () => triggerNotification('Não foi possível carregar as vagas.', 'error'));
-    const stopApplications = onSnapshot(getTenantCollection('applications'), snapshot =>
-      setCareerApplications(snapshot.docs.map(item => ({ id: item.id, ...item.data() }))),
-    () => triggerNotification('Não foi possível carregar as candidaturas.', 'error'));
+    const agendaScope = { companyId: activeCompany.id, uid: dbUser.uid };
+    setCareerAgendaLoad({ ...agendaScope, state: 'loading' });
+    const stopApplications = onSnapshot(getTenantCollection('applications'), snapshot => {
+      setCareerApplications(snapshot.docs.map(item => ({ id: item.id, ...item.data() })));
+      setCareerAgendaLoad({ ...agendaScope, state: 'ready' });
+    }, () => {
+      setCareerApplications([]);
+      setCareerAgendaLoad({ ...agendaScope, state: 'error' });
+      triggerNotification('Não foi possível carregar as candidaturas.', 'error');
+    });
     return () => { stopVacancies(); stopApplications(); };
   }, [authReady, authScope.companyId, authScope.isDeveloper, dbUser, activeCompany, currentUser?.id, currentUser?.isAdmin, currentUser?.isDeveloper, currentUser?.role, currentUser?.dept, currentUser?.department]);
 
@@ -3900,19 +3908,19 @@ const getStatusEmTempoReal = (colaborador) => {
     if (draft.openEmail) window.location.href = careerEmailUrl(application, `${title} — ${application.vacancyTitle}`, `Olá, ${application.name}.\n\n${draft.message.trim()}\n\nAtenciosamente,\n${activeCompany?.name || 'Equipe de recrutamento'}`);
   };
 
-  const saveCareerInterview = async (draft, { interview, message }) => {
-    const { application, companyId } = careerInterviewDraft;
-    if (activeCompany?.id !== companyId) throw new Error('A empresa mudou. Abra a candidatura novamente.');
-    const now = Date.now();
+  const saveCareerInterview = async (draft, interview) => {
+    const { application, companyId, uid } = careerInterviewDraft;
+    if (activeCompany?.id !== companyId || dbUser?.uid !== uid || !canEditCareerInterview) throw new Error('O acesso mudou. Abra a candidatura novamente.');
+    const now = Math.max(Date.now(), (application.interviewScheduledAt || 0) + 1);
     const recruiter = currentUser.name || 'Equipe de recrutamento';
-    const title = 'Convite para pré-entrevista';
+    const { title, message } = careerInterviewNotice(application, interview, draft.message.trim());
     const payload = {
-      status: 'interview',
-      reviewNotes: draft.internalNote.trim(),
+      status: interview ? 'interview' : 'preselected',
+      ...(interview ? { reviewNotes: draft.internalNote.trim() } : {}),
       interview,
       recruitmentUpdate: { type: 'interview', title, message, createdAt: now, createdBy: recruiter },
       interviewScheduledAt: now,
-      interviewScheduledBy: recruiter,
+      interviewScheduledBy: application.interview && application.interviewScheduledBy ? application.interviewScheduledBy : recruiter,
     };
 
     try {
@@ -3930,13 +3938,13 @@ const getStatusEmTempoReal = (colaborador) => {
     }
 
     setCareerInterviewDraft(null);
-    triggerNotification('Pré-entrevista salva e disponível no portal do candidato.');
+    triggerNotification(interview ? 'Pré-entrevista salva no portal do candidato.' : 'Cancelamento registrado no portal do candidato.');
     if (draft.openEmail && application.email) {
       const details = [
-        `${careerInterviewWhen(interview)} · ${interview.format}`,
-        interview.location,
-        `Contato para confirmação: ${interview.contact}`,
-        `Portal do candidato: ${careerRegistrationUrl}`,
+        interview && `${careerInterviewWhen(interview)} (horário de Brasília) · ${interview.format}`,
+        interview?.location,
+        interview?.contact && `Confirme sua presença ou peça outro horário por ${interview.contact}.`,
+        `Portal do candidato: ${careerPortalUrl(new URL(careerRegistrationUrl).origin, companyId, application.vacancyId)}`,
       ].filter(Boolean).join('\n');
       window.location.href = careerEmailUrl(application, `${title} — ${application.vacancyTitle}`, `Olá, ${application.name}.\n\n${message}\n\n${details}\n\nAtenciosamente,\n${activeCompany?.name || 'Equipe de recrutamento'}`);
     }
@@ -8009,6 +8017,10 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
     ? isCareerManagerUser(currentUser) && (currentUser?.isAdmin || currentUser?.isDeveloper || effectiveAccessProfile.tabs[moduleId] !== false)
     : currentUser?.isAdmin || currentUser?.isDeveloper || effectiveAccessProfile.tabs[moduleId] !== false);
   const canOpenCareers = canOpenModule('careers');
+  const canEditCareerInterview = canOpenCareers && (currentUser.isAdmin || currentUser.isDeveloper || effectiveAccessProfile.canEdit !== false);
+  const openCareerInterview = application => setCareerInterviewDraft({ application, companyId: activeCompany.id, uid: dbUser?.uid });
+  const careerAgendaState = careerAgendaLoad?.companyId === activeCompany?.id && careerAgendaLoad?.uid === dbUser?.uid
+    ? careerAgendaLoad?.state : 'loading';
   const [pointNavigation, setPointNavigation] = useState(null);
   const pointContext = pointNavigation?.company === timePilotCompany && pointNavigation?.uid === dbUser?.uid ? pointNavigation : null;
   const openPoint = employee => {
@@ -8904,8 +8916,7 @@ const notificationsToShow = [...notificationItems]
       stageAge={careerStageAge(application, careerNow)} onStageChange={status => saveCareerStage(application, {status})}
       onAdmission={canPrepareAdmission ? () => prepareHiredAdmission(application) : undefined}
       onAdvance={() => setCareerDecisionDraft({ application, outcome: 'approved', message: `Parabéns! Você foi pré-selecionado(a) para continuar no processo da vaga ${careerOpportunityTitle(application)}.`, internalNote: '', openEmail: true })}
-      onInterview={currentUser.isAdmin || currentUser.isDeveloper || effectiveAccessProfile.canEdit !== false
-        ? () => setCareerInterviewDraft({ application, companyId: activeCompany.id }) : undefined}
+      onInterview={canEditCareerInterview ? () => openCareerInterview(application) : undefined}
       onReject={() => setCareerDecisionDraft({ application, outcome: 'rejected', message: `Agradecemos seu interesse em ${careerOpportunityTitle(application)}. Após a análise, seu perfil não seguirá para a próxima etapa deste processo.`, internalNote: '', openEmail: true })}
     />
   );
@@ -11565,6 +11576,11 @@ const handleDownload = async (fileUrl, fileName) => {
             <Suspense fallback={<ModuleLoading label="as escalas" />}><ScheduleCalendar
               key={activeCompany?.id || 'local'} companyName={activeCompany?.name || 'Comunica'}
               today={todayStr} selectedDate={selectedCalendarDay} onSelectDate={setSelectedCalendarDay}
+              careerAgenda={canOpenCareers && canOpenModule('scale') ? {
+                state: careerAgendaState,
+                applications: careerAgendaState === 'ready' ? careerApplications : [],
+                onEdit: canEditCareerInterview ? openCareerInterview : undefined,
+              } : undefined}
               schedules={scheduleScopedSchedules} absences={scheduleScopedAbsences} events={calendarEvents}
               employees={scheduleScope.employees} departments={scheduleScope.departments} getDepartments={getUserDepts}
               currentUser={currentUser} canManage={isScheduleManager} canManageSwapRequests={Boolean(isManager || currentUser.isDeveloper)}
@@ -11579,7 +11595,7 @@ const handleDownload = async (fileUrl, fileName) => {
               coverageReady={scheduleCoverageReady && scheduleCoverageSources.companyId === activeCompany?.id && ['users', 'departments', 'schedules', 'absences'].every(source => scheduleCoverageSources[source] === 'ready')} coverageError={scheduleCoverageError || (Object.values(scheduleCoverageSources).includes('error') ? 'Não foi possível carregar todos os dados da cobertura. Confira sua conexão e atualize a página.' : '')}
               canConfigureCoverage={Boolean(canConfigureScheduleRules)} onSaveCoverage={saveScheduleCoverageRequirements}
               onPlan={openBulkSchedule} formatDuration={scheduleDurationToText} presence={teamPresenceList}
-              modalOpen={showBulkScheduleModal || showAbsenceModal || showEventModal || showPresenceModal || Boolean(publishedScheduleEdit) || Boolean(publishedScheduleSwap) || Boolean(publishedScheduleSwapRequest)}
+              modalOpen={showBulkScheduleModal || showAbsenceModal || showEventModal || showPresenceModal || Boolean(publishedScheduleEdit) || Boolean(publishedScheduleSwap) || Boolean(publishedScheduleSwapRequest) || Boolean(careerInterviewDraft)}
               onAbsence={() => {
                 setNewAbsence(previous => ({ ...previous, targetUserId: currentUser.id, startDate: selectedCalendarDay, endDate: selectedCalendarDay }));
                 setShowAbsenceModal(true);
@@ -13147,8 +13163,8 @@ const handleDownload = async (fileUrl, fileName) => {
         <div className="fixed inset-0 z-[1002] flex items-center justify-center bg-slate-950/60 p-4"><div className="w-full max-w-lg rounded-2xl bg-white shadow-2xl"><div className="flex items-center justify-between bg-slate-900 px-5 py-4 text-white"><div><h3 className="text-sm font-extrabold">{careerDecisionDraft.outcome === 'approved' ? 'Pré-selecionar candidato' : 'Descartar candidatura'}</h3><p className="mt-0.5 text-[10px] text-slate-300">{careerDecisionDraft.application.name} · {careerDecisionDraft.application.vacancyTitle}</p></div><button type="button" onClick={() => setCareerDecisionDraft(null)} aria-label="Fechar"><X className="h-5 w-5" /></button></div><form onSubmit={saveCareerDecision} className="space-y-3 p-5"><label className="block text-[10px] font-bold uppercase text-slate-500">Mensagem para o candidato<textarea required maxLength="1600" value={careerDecisionDraft.message} onChange={event => setCareerDecisionDraft(previous => ({ ...previous, message: event.target.value }))} className="mt-1 min-h-28 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-700" /></label><label className="block text-[10px] font-bold uppercase text-slate-500">Anotação interna (opcional)<input maxLength="400" value={careerDecisionDraft.internalNote} onChange={event => setCareerDecisionDraft(previous => ({ ...previous, internalNote: event.target.value }))} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-700" placeholder="Motivo ou observação para a equipe" /></label><label className="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={careerDecisionDraft.openEmail} onChange={event => setCareerDecisionDraft(previous => ({ ...previous, openEmail: event.target.checked }))} /> Abrir e-mail já preenchido após registrar</label><p className="text-[10px] leading-relaxed text-slate-500">A atualização aparece imediatamente no portal do candidato. O e-mail será preparado no aplicativo de e-mail do recrutador para revisão e envio.</p><div className="flex justify-end gap-2"><button type="button" onClick={() => setCareerDecisionDraft(null)} className="px-3 py-2 text-xs font-bold text-slate-500">Cancelar</button><button type="submit" className={`rounded-xl px-4 py-2.5 text-xs font-bold text-white ${careerDecisionDraft.outcome === 'approved' ? 'bg-blue-700' : 'bg-rose-700'}`}>{careerDecisionDraft.outcome === 'approved' ? 'Confirmar pré-seleção' : 'Confirmar descarte'}</button></div></form></div></div>
       )}
 
-      {careerInterviewDraft && careerInterviewDraft.companyId === activeCompany?.id && (
-        <CareerInterviewEditor application={careerInterviewDraft.application} onSave={saveCareerInterview} onClose={() => setCareerInterviewDraft(null)} />
+      {careerInterviewDraft && canEditCareerInterview && careerInterviewDraft.companyId === activeCompany?.id && careerInterviewDraft.uid === dbUser?.uid && (
+        <CareerInterviewEditor application={careerInterviewDraft.application} interviewsByDate={careerInterviewsByDate(careerApplications)} onSave={saveCareerInterview} onClose={() => setCareerInterviewDraft(null)} />
       )}
 
       {/* REGISTRO DE AUSÊNCIA DETALHADO */}
