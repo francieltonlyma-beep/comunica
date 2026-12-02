@@ -936,8 +936,14 @@ const handleDownload = async (fileOrUrl, fallbackName = "anexo") => {
   const [companies, setCompanies] = useState([]);
   const [activeCompany, setActiveCompany] = useState(() => workspace.version ? null : getLocalStorageItem('comunica_active_company', null));
   const [dbUser, setDbUser] = useState(null);
-  const companyTabAccess = useCompanyTabAccess(db, appId, activeCompany?.id, dbUser?.uid);
   const supportSession = currentUser?.isDeveloper && dbUser?.uid === PLATFORM_SUPPORT.id;
+  const [startupTabScope, setStartupTabScope] = useState(null);
+  const [tabAccessAttempt, setTabAccessAttempt] = useState(0);
+  const tabCompany = startupTabScope?.companyId || activeCompany?.id;
+  const tabUid = startupTabScope?.uid || dbUser?.uid;
+  const observedTabAccess = useCompanyTabAccess(db, appId, supportSession ? null : tabCompany, tabUid, tabAccessAttempt);
+  const companyTabAccess = tabCompany === activeCompany?.id && tabUid === dbUser?.uid && tabUid === currentUser?.id
+    ? observedTabAccess : null;
   const tabReleased = id => supportSession || !isFirebaseAvailable || (
     id === 'time-pilot' || (id === 'platform-support' ? allowsCompanyTab(companyTabAccess?.policy, 'inbox') : allowsCompanyTab(companyTabAccess?.policy, id === 'my-development' ? 'management' : id))
   );
@@ -1485,6 +1491,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
   const [sessionSigningOut, setSessionSigningOut] = useState(false);
   const dbLoading = isFirebaseAvailable && !authReady && !sessionStartupError;
   const [liveDataStatus, setLiveDataStatus] = useState({ companyId: '', users: 'loading', messages: 'loading', activities: 'loading' });
+  const [liveDataAttempt, setLiveDataAttempt] = useState(0);
 
   const integraEnabled = useIntegraAccess(db, appId, activeCompany?.id, Boolean(dbUser));
 
@@ -2104,9 +2111,11 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
     initAuth();
     const unsubscribe = observeSessionStartup({
       subscribe: (next, error) => onAuthStateChanged(auth, next, error),
-      validate: async usr => {
+      validate: async (usr, isCurrent) => {
+        setStartupTabScope(null);
         if (!usr || usr.isAnonymous) return { usr: null, clearIdentity: true, anonymous: Boolean(usr?.isAnonymous) };
         const token = await usr.getIdTokenResult();
+        if (!isCurrent()) return;
         const scope = { companyId: String(token.claims.companyId || ''), isDeveloper: token.claims.isDeveloper === true };
         const savedUser = getLocalStorageItem('comunica_current_user', null);
         const savedCompany = getLocalStorageItem('comunica_active_company', null);
@@ -2114,13 +2123,14 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
         let profile;
         let company;
         if (!scope.isDeveloper && scope.companyId) {
-          const snapshot = await getDoc(doc(db, 'artifacts', appId, 'public', 'data', 'companies', scope.companyId, 'users', usr.uid));
+          setStartupTabScope({ companyId: scope.companyId, uid: usr.uid });
+          const companyRef = doc(db, 'artifacts', appId, 'public', 'data', 'companies', scope.companyId);
+          const [snapshot, companySnapshot] = await Promise.all([
+            getDoc(doc(companyRef, 'users', usr.uid)),
+            savedCompany?.id === scope.companyId ? null : getDoc(companyRef),
+          ]);
           profile = snapshot.exists() ? { ...snapshot.data(), id: usr.uid } : null;
-          if (savedCompany?.id === scope.companyId) company = savedCompany;
-          else {
-            const companySnapshot = await getDoc(doc(db, 'artifacts', appId, 'public', 'data', 'companies', scope.companyId));
-            company = companySnapshot.exists() ? { id: companySnapshot.id, ...companySnapshot.data() } : null;
-          }
+          company = companySnapshot ? (companySnapshot.exists() ? { id: companySnapshot.id, ...companySnapshot.data() } : null) : savedCompany;
         }
         return { usr, scope, profile, company, clearIdentity };
       },
@@ -2131,6 +2141,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
           return;
         }
         validatedAccountUid.current = usr?.uid || null;
+        setStartupTabScope(null);
         if (clearIdentity) {
           localStorage.removeItem('comunica_current_user');
           localStorage.removeItem('comunica_active_company');
@@ -2157,6 +2168,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
       },
       onError: error => {
         console.error('Não foi possível validar a sessão do Firebase', error);
+        setStartupTabScope(null);
         setCurrentUser(null);
         setDbUser(null);
         setAuthScope({ companyId: '', isDeveloper: false });
@@ -2361,7 +2373,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
       unsubDocuments();
       unsubPolls();
     };
-  }, [authReady, authScope.companyId, authScope.isDeveloper, dbUser, activeCompany, currentUser?.id, currentUser?.isAdmin, currentUser?.prodGroup, currentUser?.role]);
+  }, [authReady, authScope.companyId, authScope.isDeveloper, dbUser, activeCompany, currentUser?.id, currentUser?.isAdmin, currentUser?.prodGroup, currentUser?.role, liveDataAttempt]);
 
   const liveSectorProfile = sectorProfile?.companyId === activeCompany?.id && sectorProfile?.uid === currentUser?.id ? sectorProfile?.profile : undefined;
   const scheduleUser = currentUser?.isDeveloper ? currentUser : liveSectorProfile === undefined ? currentUser : liveSectorProfile;
@@ -9944,7 +9956,7 @@ const notificationsToShow = [...notificationItems]
         <span>Laboratório · Empresa fictícia · Use os botões Gestão e Integra para testar</span>
         {!currentUser.isDeveloper && <button type="button" className="rounded-lg border border-white/50 px-3 py-1.5" onClick={handleUserLogout}>Sair da sessão de testes</button>}
       </div>}
-      {authReady && currentUser && activeCompany && (!dbUser || liveDataStatus.companyId !== activeCompany.id || ['users', 'messages', 'activities'].some(name => liveDataStatus[name] !== 'ready')) && <div role="status" className="sticky top-0 z-[10079] flex flex-wrap items-center justify-center gap-3 bg-amber-100 px-4 py-3 text-xs font-semibold text-amber-950"><span>{Object.values(liveDataStatus).includes('error') ? 'Não foi possível sincronizar os dados da empresa. Os números exibidos podem estar desatualizados.' : 'Aguardando dados atualizados da empresa. Os números exibidos podem estar desatualizados.'}</span><button type="button" onClick={async () => { try { if (!auth.currentUser) { await signOut(auth); return; } await auth.currentUser.getIdToken(true); window.location.reload(); } catch { await signOut(auth); } }} className="rounded-lg bg-amber-900 px-3 py-1.5 font-bold text-white">Tentar reconectar</button><button type="button" onClick={handleUserLogout} className="rounded-lg border border-amber-800 px-3 py-1.5 font-bold text-amber-950">Entrar novamente</button></div>}
+      {activeTab !== 'tab-unavailable' && authReady && currentUser && activeCompany && (!dbUser || liveDataStatus.companyId !== activeCompany.id || ['users', 'messages', 'activities'].some(name => liveDataStatus[name] !== 'ready')) && <div role="status" className="sticky top-0 z-[10079] flex flex-wrap items-center justify-center gap-3 bg-amber-100 px-4 py-3 text-xs font-semibold text-amber-950"><span>{Object.values(liveDataStatus).includes('error') ? 'Não foi possível sincronizar os dados da empresa. Os números exibidos podem estar desatualizados.' : 'Aguardando dados atualizados da empresa. Os números exibidos podem estar desatualizados.'}</span><button type="button" onClick={() => setLiveDataAttempt(attempt => attempt + 1)} className="rounded-lg bg-amber-900 px-3 py-1.5 font-bold text-white">Tentar reconectar</button><button type="button" onClick={handleUserLogout} className="rounded-lg border border-amber-800 px-3 py-1.5 font-bold text-amber-950">Entrar novamente</button></div>}
 
 
 <header className="relative z-40 border-b border-blue-100 bg-gradient-to-r from-white via-white to-cyan-50/80 pt-[env(safe-area-inset-top)] text-slate-800 shadow-[0_8px_30px_rgba(15,23,42,0.06)] backdrop-blur">
@@ -10191,7 +10203,13 @@ const notificationsToShow = [...notificationItems]
 
         {/* CONTAINER DE CONTEÚDO PRINCIPAL */}
         <main id="main-content" tabIndex="-1" className="flex-1 flex flex-col gap-6 overflow-hidden pb-20 outline-none sm:pb-0">
-          {(activeTab === 'tab-unavailable' || (activeTab === 'time-pilot' && !timePilotEnabled)) && <p className="rounded-xl border bg-white p-4" role="status">{companyTabAccess?.error ? 'Não foi possível consultar as abas desta empresa.' : !companyTabAccess?.policy ? 'Consultando liberações da empresa…' : 'Esta aba está indisponível para a empresa. Selecione uma aba liberada no menu.'}</p>}
+          {activeTab === 'tab-unavailable' && (
+            <div className="rounded-xl border bg-white p-4">
+              <p role="status">{companyTabAccess?.error ? 'Não foi possível consultar as abas desta empresa.' : companyTabAccess?.slow ? 'A confirmação das liberações está demorando.' : companyTabAccess?.policy ? 'Esta aba está indisponível para a empresa. Selecione uma aba liberada no menu.' : 'Consultando liberações da empresa…'}</p>
+              {(companyTabAccess?.slow || companyTabAccess?.error) && <button type="button" onClick={() => setTabAccessAttempt(attempt => attempt + 1)} className="mt-3 rounded-lg bg-blue-700 px-4 py-2 text-sm font-bold text-white">Tentar novamente</button>}
+            </div>
+          )}
+          {activeTab === 'time-pilot' && !timePilotEnabled && <p className="rounded-xl border bg-white p-4" role="status">Esta aba está indisponível para a empresa. Selecione uma aba liberada no menu.</p>}
           {activeTab === 'inbox' && inboxSurface}
           {keepIntegra && <Suspense fallback={<div className="rounded-2xl bg-white p-8 text-sm text-slate-600">Carregando Comunica Integra...</div>}><IntegraWorkspace active={integraOpen} activeTab={activeTab} onNavigate={setActiveTab} key={integraScope} db={dbUser ? db : null} appId={appId} companyId={activeCompany?.id} companyCode={activeCompany?.code} companyName={activeCompany?.name} user={currentUser} departments={departmentsList} users={employeesList} online={navigator.onLine && Boolean(dbUser)} initialPurchaseId={focusedPurchaseId} uploadAttachment={(file,purchaseId) => uploadFileToStorage(file,'attachments',{purchaseId})} downloadAttachment={downloadPurchaseAttachment} approveQuote={async quote => (await httpsCallable(functionsClient, 'approvePurchaseQuote')({ companyId: activeCompany?.id, ...quote })).data} /></Suspense>}
           {!isIntegraWorkspace && !['dashboard', 'inbox', 'my-development', 'tab-unavailable'].includes(activeTab) && canOpenModule(activeTab) && workspaceToolbar}
