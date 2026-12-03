@@ -65,7 +65,7 @@ import { normalizeCoverageRequirements, validateCoverageRequirements } from './s
 import { newDayRule, normalizeRuleGroups, validateRuleGroups, buildRuleSchedule, rebalanceConsecutiveRest, scheduleRuleIssues, validateHolidayAssignments, holidayWorkTemplate, previousScheduleForDate } from './scheduleDayRules';
 const WhistleblowingAdmin = lazy(() => import('./WhistleblowingAdmin.jsx'));
 const PlatformUpdates = lazy(() => import('./PlatformUpdates.jsx'));
-import { CAREER_STAGES, careerDateMs, careerFitScore, careerInterviewNeedsReview, careerIsStalled, careerStageAge, countCareerCandidates, countCareerVacancyApplications, groupCareerApplications, matchesCareerOpportunity } from './careerTriage.js';
+import { CAREER_STAGES, careerDateMs, careerFitScore, careerInterviewNeedsReview, careerIsStalled, careerStageAge, careerStageNote, countCareerCandidates, countCareerVacancyApplications, groupCareerApplications, matchesCareerOpportunity } from './careerTriage.js';
 import { CareerVacancyDetailEditor, CareerVacancyLibrary, CareerVacancyPublishedDetails } from './CareerVacancyDetails.jsx';
 import CareerStageTiming from './CareerStageTiming.jsx';
 import { employeeTransferImpact, hiredEmployeeId, roleChangeImpact } from './hrWorkflow.js';
@@ -3867,7 +3867,7 @@ const getStatusEmTempoReal = (colaborador) => {
 
   const careerEmailUrl = (application, subject, message) => `mailto:${encodeURIComponent(application.email || '')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
 
-  const saveCareerStage = async (application, payload, { editingInterview = false } = {}) => {
+  const saveCareerStage = async (application, payload, { editingInterview = false, stageNote } = {}) => {
     if (!dbUser || !isCareerManagerUser(currentUser) ||
       (!currentUser.isAdmin && !currentUser.isDeveloper && effectiveAccessProfile.canEdit === false)) return false;
     try {
@@ -3879,8 +3879,13 @@ const getStatusEmTempoReal = (colaborador) => {
         if (editingInterview && (record.interviewScheduledAt ?? null) !== (application.interviewScheduledAt ?? null)) {
           throw new Error('interview-changed');
         }
+        if (stageNote !== undefined && (
+          careerDateMs(record.stageStart?.at) !== careerDateMs(application.stageStart?.at)
+          || (record.stageNotes?.[payload.status] || '') !== (application.stageNotes?.[payload.status] || '')
+        )) throw new Error('stage-changed');
         transaction.update(target, {
           ...payload,
+          ...(stageNote === undefined ? {} : {[`stageNotes.${payload.status}`]: stageNote.trim()}),
           ...(payload.status === previous ? {} : {stageStart: {status: payload.status, at: serverTimestamp(), actorName: (currentUser.name || 'Equipe de recrutamento').slice(0, 200)}}),
         });
       });
@@ -3916,7 +3921,7 @@ const getStatusEmTempoReal = (colaborador) => {
   const saveCareerDecision = async (event) => {
     event.preventDefault();
     const draft = careerDecisionDraft;
-    if (!draft?.application || !draft.message.trim()) return;
+    if (!draft?.application || draft.companyId !== activeCompany?.id || !draft.message.trim()) return;
     const application = draft.application;
     const status = draft.outcome === 'approved' ? 'preselected' : 'rejected';
     const title = draft.outcome === 'approved' ? 'Você avançou na seleção' : 'Atualização sobre sua candidatura';
@@ -3927,7 +3932,7 @@ const getStatusEmTempoReal = (colaborador) => {
       decisionAt: Date.now(), decisionBy: currentUser.name,
       discardReason: draft.outcome === 'rejected' ? draft.internalNote.trim() : '',
     };
-    if (!await saveCareerStage(application, payload)) return;
+    if (!await saveCareerStage(application, payload, {stageNote: draft.internalNote})) return;
     setCareerDecisionDraft(null);
     triggerNotification(draft.outcome === 'approved' ? 'Candidato pré-selecionado e avisado no portal.' : 'Candidatura descartada e retorno registrado no portal.');
     if (draft.openEmail) window.location.href = careerEmailUrl(application, `${title} — ${application.vacancyTitle}`, `Olá, ${application.name}.\n\n${draft.message.trim()}\n\nAtenciosamente,\n${activeCompany?.name || 'Equipe de recrutamento'}`);
@@ -3949,7 +3954,7 @@ const getStatusEmTempoReal = (colaborador) => {
     };
 
     try {
-      if (!await saveCareerStage(application, payload, {editingInterview: true})) {
+      if (!await saveCareerStage(application, payload, {editingInterview: true, stageNote: interview ? draft.internalNote : undefined})) {
         throw new Error('permission-denied');
       }
     } catch (error) {
@@ -9045,11 +9050,12 @@ const notificationsToShow = [...notificationItems]
       onAssessment={() => handleGenerateCareerAssessment(application)} onAcknowledge={() => acknowledgeCareerUpdate(application)}
       onExtend={() => handleExtendCareerRetention(application)}
       onInterviewReview={currentUser.isAdmin || currentUser.isDeveloper || effectiveAccessProfile.canEdit !== false ? assessment => saveInterviewReview(application, assessment) : undefined}
-      stageAge={careerStageAge(application, careerNow)} onStageChange={status => saveCareerStage(application, {status})}
+      stageAge={careerStageAge(application, careerNow)}
+      onStageChange={canEditCareerInterview ? (original, status, stageNote) => saveCareerStage(original, {status}, {stageNote}) : undefined}
       onAdmission={canPrepareAdmission ? () => prepareHiredAdmission(application) : undefined}
-      onAdvance={() => setCareerDecisionDraft({ application, outcome: 'approved', message: `Parabéns! Você foi pré-selecionado(a) para continuar no processo da vaga ${careerOpportunityTitle(application)}.`, internalNote: '', openEmail: true })}
+      onAdvance={() => setCareerDecisionDraft({ application, companyId: activeCompany.id, outcome: 'approved', message: `Parabéns! Você foi pré-selecionado(a) para continuar no processo da vaga ${careerOpportunityTitle(application)}.`, internalNote: careerStageNote(application, 'preselected'), openEmail: true })}
       onInterview={canEditCareerInterview ? () => openCareerInterview(application) : undefined}
-      onReject={() => setCareerDecisionDraft({ application, outcome: 'rejected', message: `Agradecemos seu interesse em ${careerOpportunityTitle(application)}. Após a análise, seu perfil não seguirá para a próxima etapa deste processo.`, internalNote: '', openEmail: true })}
+      onReject={() => setCareerDecisionDraft({ application, companyId: activeCompany.id, outcome: 'rejected', message: `Agradecemos seu interesse em ${careerOpportunityTitle(application)}. Após a análise, seu perfil não seguirá para a próxima etapa deste processo.`, internalNote: careerStageNote(application, 'rejected'), openEmail: true })}
     />
   );
   const handleSalesContact = async lead => {
@@ -13369,8 +13375,8 @@ const handleDownload = async (fileUrl, fileName) => {
         </div>
       )}
 
-      {careerDecisionDraft && (
-        <div className="fixed inset-0 z-[1002] flex items-center justify-center bg-slate-950/60 p-4"><div className="w-full max-w-lg rounded-2xl bg-white shadow-2xl"><div className="flex items-center justify-between bg-slate-900 px-5 py-4 text-white"><div><h3 className="text-sm font-extrabold">{careerDecisionDraft.outcome === 'approved' ? 'Pré-selecionar candidato' : 'Descartar candidatura'}</h3><p className="mt-0.5 text-[10px] text-slate-300">{careerDecisionDraft.application.name} · {careerDecisionDraft.application.vacancyTitle}</p></div><button type="button" onClick={() => setCareerDecisionDraft(null)} aria-label="Fechar"><X className="h-5 w-5" /></button></div><form onSubmit={saveCareerDecision} className="space-y-3 p-5"><label className="block text-[10px] font-bold uppercase text-slate-500">Mensagem para o candidato<textarea required maxLength="1600" value={careerDecisionDraft.message} onChange={event => setCareerDecisionDraft(previous => ({ ...previous, message: event.target.value }))} className="mt-1 min-h-28 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-700" /></label><label className="block text-[10px] font-bold uppercase text-slate-500">Anotação interna (opcional)<input maxLength="400" value={careerDecisionDraft.internalNote} onChange={event => setCareerDecisionDraft(previous => ({ ...previous, internalNote: event.target.value }))} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-700" placeholder="Motivo ou observação para a equipe" /></label><label className="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={careerDecisionDraft.openEmail} onChange={event => setCareerDecisionDraft(previous => ({ ...previous, openEmail: event.target.checked }))} /> Abrir e-mail já preenchido após registrar</label><p className="text-[10px] leading-relaxed text-slate-500">A atualização aparece imediatamente no portal do candidato. O e-mail será preparado no aplicativo de e-mail do recrutador para revisão e envio.</p><div className="flex justify-end gap-2"><button type="button" onClick={() => setCareerDecisionDraft(null)} className="px-3 py-2 text-xs font-bold text-slate-500">Cancelar</button><button type="submit" className={`rounded-xl px-4 py-2.5 text-xs font-bold text-white ${careerDecisionDraft.outcome === 'approved' ? 'bg-blue-700' : 'bg-rose-700'}`}>{careerDecisionDraft.outcome === 'approved' ? 'Confirmar pré-seleção' : 'Confirmar descarte'}</button></div></form></div></div>
+      {careerDecisionDraft && careerDecisionDraft.companyId === activeCompany?.id && (
+        <div className="fixed inset-0 z-[1002] flex items-center justify-center bg-slate-950/60 p-4"><div className="w-full max-w-lg rounded-2xl bg-white shadow-2xl"><div className="flex items-center justify-between bg-slate-900 px-5 py-4 text-white"><div><h3 className="text-sm font-extrabold">{careerDecisionDraft.outcome === 'approved' ? 'Pré-selecionar candidato' : 'Descartar candidatura'}</h3><p className="mt-0.5 text-[10px] text-slate-300">{careerDecisionDraft.application.name} · {careerDecisionDraft.application.vacancyTitle}</p></div><button type="button" onClick={() => setCareerDecisionDraft(null)} aria-label="Fechar"><X className="h-5 w-5" /></button></div><form onSubmit={saveCareerDecision} className="space-y-3 p-5"><label className="block text-[10px] font-bold uppercase text-slate-500">Mensagem para o candidato<textarea required maxLength="1600" value={careerDecisionDraft.message} onChange={event => setCareerDecisionDraft(previous => ({ ...previous, message: event.target.value }))} className="mt-1 min-h-28 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-700" /></label><label className="block text-[10px] font-bold uppercase text-slate-500">Informação adicional da etapa (opcional, uso interno)<textarea rows={3} maxLength="400" value={careerDecisionDraft.internalNote} onChange={event => setCareerDecisionDraft(previous => ({ ...previous, internalNote: event.target.value }))} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-700" placeholder="Motivo ou observação para a equipe" /></label><label className="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={careerDecisionDraft.openEmail} onChange={event => setCareerDecisionDraft(previous => ({ ...previous, openEmail: event.target.checked }))} /> Abrir e-mail já preenchido após registrar</label><p className="text-[10px] leading-relaxed text-slate-500">A atualização aparece imediatamente no portal do candidato. O e-mail será preparado no aplicativo de e-mail do recrutador para revisão e envio.</p><div className="flex justify-end gap-2"><button type="button" onClick={() => setCareerDecisionDraft(null)} className="px-3 py-2 text-xs font-bold text-slate-500">Cancelar</button><button type="submit" className={`rounded-xl px-4 py-2.5 text-xs font-bold text-white ${careerDecisionDraft.outcome === 'approved' ? 'bg-blue-700' : 'bg-rose-700'}`}>{careerDecisionDraft.outcome === 'approved' ? 'Confirmar pré-seleção' : 'Confirmar descarte'}</button></div></form></div></div>
       )}
 
       {careerInterviewDraft && canEditCareerInterview && careerInterviewDraft.companyId === activeCompany?.id && careerInterviewDraft.uid === dbUser?.uid && (

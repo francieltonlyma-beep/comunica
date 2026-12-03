@@ -72,11 +72,25 @@ try {
   await assertFails(updateDoc(ref(rh, 'applications/app-1'), {...stageChange, stageStart:{status:'interview', at:serverTimestamp()}}));
   await assertSucceeds(updateDoc(ref(rh, 'applications/app-1'), stageChange));
   await assertFails(updateDoc(ref(rh, 'applications/app-1'), {stageStart:{status:'reviewing', at:serverTimestamp()}}));
+  const application = ref(rh, 'applications/app-1');
+  const reviewNote = {'stageNotes.reviewing': 'Experiência compatível com a vaga.'};
+  await assertFails(updateDoc(ref(employee, 'applications/app-1'), reviewNote));
+  await assertFails(updateDoc(ref(client('read-only'), 'applications/app-1'), reviewNote));
+  await assertFails(updateDoc(application, {'stageNotes.reviewing': 'a'.repeat(401)}));
+  await assertFails(updateDoc(application, {'stageNotes.reviewing': true}));
+  await assertFails(updateDoc(application, {'stageNotes.preselected': 'Etapa diferente'}));
+  await assertSucceeds(updateDoc(application, reviewNote));
+
   const interview = ref(rh, 'applications/app-1');
   const review = {experience: 2, technical: 5, communication: 3, notes: 'Exemplo apresentado durante a entrevista.',
     reviewerId: 'recruiter', reviewerName: 'Recrutador', updatedAt: serverTimestamp()};
   await assertFails(updateDoc(interview, {interviewReview: review}));
-  await assertSucceeds(updateDoc(interview, {status: 'interview'}));
+  await assertSucceeds(updateDoc(interview, {status: 'interview', 'stageNotes.interview': 'Validar disponibilidade.'}));
+  await assertFails(updateDoc(interview, {stageNotes: {interview: 'Não pode apagar o motivo da etapa anterior'}}));
+  assert.deepEqual((await getDoc(interview)).data().stageNotes, {
+    reviewing: reviewNote['stageNotes.reviewing'],
+    interview: 'Validar disponibilidade.',
+  });
   await assertFails(updateDoc(interview, {interviewReview: {...review, experience: 0}}));
   await assertFails(updateDoc(interview, {interviewReview: {...review, reviewerId: 'employee'}}));
   await assertFails(updateDoc(ref(client('read-only'), 'applications/app-1'), {interviewReview: {...review, reviewerId: 'read-only'}}));
