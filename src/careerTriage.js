@@ -22,6 +22,18 @@ export const CAREER_STAGES = [
   { id: 'closed', label: 'Concluídas', color: 'bg-slate-500' },
 ];
 
+export function careerStageNote(application, stage) {
+  const saved = application.stageNotes?.[stage];
+  if (typeof saved === 'string') return saved;
+  if (stage === 'rejected') return application.discardReason || '';
+  const updateType = application.recruitmentUpdate?.type;
+  if ((stage === 'preselected' && updateType === 'approved')
+    || (stage === 'interview' && updateType === 'interview' && application.interview)) {
+    return application.reviewNotes || '';
+  }
+  return '';
+}
+
 export function matchesCareerOpportunity(application, vacancy, source, vacancyId) {
   const origin = application.source === 'talent_pool' ? 'talent_pool' : 'vacancy';
   if (source !== 'all' && source !== origin) return false;

@@ -1,3 +1,5 @@
+import { careerStageNote } from './careerTriage.js';
+
 export const CAREER_INTERVIEW_FORMATS = ['Online', 'Presencial', 'Telefone'];
 
 export function careerInterviewUrl(value) {
@@ -31,7 +33,7 @@ export function careerInterviewDraft(application) {
     format: CAREER_INTERVIEW_FORMATS.includes(saved.format) ? saved.format : 'Online',
     location: saved.location || '',
     contact: saved.contact || '',
-    internalNote: application.reviewNotes || '',
+    internalNote: careerStageNote(application, 'interview'),
     message: saved.invitationMessage ?? (message === legacyDefault ? '' : message || ''),
     openEmail: true,
   };

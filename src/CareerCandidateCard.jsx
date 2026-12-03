@@ -1,6 +1,7 @@
+import { useState } from 'react';
 import CareerInterviewDetails from './CareerInterviewDetails.jsx';
 import CareerInterviewReview from './CareerInterviewReview.jsx';
-import { CAREER_STAGES, careerDateMs, careerFitScore } from './careerTriage.js';
+import { CAREER_STAGES, careerDateMs, careerFitScore, careerStageNote } from './careerTriage.js';
 
 const actionClass = 'rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-blue-800 hover:bg-slate-50 disabled:opacity-50';
 
@@ -9,7 +10,26 @@ export default function CareerCandidateCard({
   refreshingFit, analyzing, vacancy, onRefreshFit, onDownload, onAssessment, onAcknowledge,
   onExtend, onStageChange, onAdvance, onInterview, onInterviewReview, onReject, onAdmission, stageAge,
 }) {
+  const [stageDraft, setStageDraft] = useState(null);
+  const [savingStage, setSavingStage] = useState(false);
   const stage = CAREER_STAGES.find(item => item.id === application.status) || CAREER_STAGES[0];
+  const currentNote = careerStageNote(application, stage.id);
+  const pastNotes = CAREER_STAGES.filter(item => item.id !== stage.id)
+    .map(item => ({ ...item, note: careerStageNote(application, item.id) }))
+    .filter(item => item.note);
+
+  const openStageDraft = status => setStageDraft({
+    application, status, note: careerStageNote(application, status),
+  });
+  const submitStage = async event => {
+    event.preventDefault();
+    setSavingStage(true);
+    try {
+      if (await onStageChange(stageDraft.application, stageDraft.status, stageDraft.note)) setStageDraft(null);
+    } finally {
+      setSavingStage(false);
+    }
+  };
   const fit = careerFitScore(application.fit?.percentage);
   const isRejected = stage.id === 'rejected';
   const endedEarly = isRejected || ['withdrawn', 'no_show'].includes(stage.id);
@@ -92,16 +112,49 @@ export default function CareerCandidateCard({
       {(application.interviewReview || (stage.id === 'interview' && onInterviewReview)) &&
         <CareerInterviewReview key={application.interviewReview?.updatedAt?.toMillis?.() || 'new'} review={application.interviewReview}
           onSave={stage.id === 'interview' ? onInterviewReview : undefined} />}
-      {!isRejected && <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
-        <select aria-label={`Etapa de ${application.name}`} value={stage.id} onChange={event => onStageChange(event.target.value)} className="max-w-full rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs">
-          {CAREER_STAGES.map(item => <option key={item.id} value={item.id}>{item.labelSingular || item.label}</option>)}
-        </select>
-        {!endedEarly && <>
+      <section aria-label="Classificação da candidatura" className="mt-3 space-y-3 border-t border-slate-100 pt-3">
+        {currentNote && <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-700">
+          <h6 className="font-bold">Informação adicional da etapa atual</h6>
+          <p className="mt-1 whitespace-pre-wrap break-words">{currentNote}</p>
+        </div>}
+        {pastNotes.length > 0 && <details className="text-xs text-slate-700">
+          <summary className="cursor-pointer font-bold text-blue-800">Informações de outras etapas</summary>
+          <dl className="mt-2 space-y-2">
+            {pastNotes.map(item => <div key={item.id} className="rounded-lg bg-slate-50 p-3">
+              <dt className="font-bold">{item.labelSingular || item.label}</dt>
+              <dd className="mt-1 whitespace-pre-wrap break-words">{item.note}</dd>
+            </div>)}
+          </dl>
+        </details>}
+        {onStageChange && <div className="flex flex-wrap items-center gap-2">
+          {!isRejected && <select aria-label={`Etapa de ${application.name}`} disabled={savingStage} value={stageDraft?.status || stage.id}
+            onChange={event => openStageDraft(event.target.value)} className="max-w-full rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs">
+            {CAREER_STAGES.map(item => <option key={item.id} value={item.id}>{item.labelSingular || item.label}</option>)}
+          </select>}
+          {!stageDraft && <button type="button" onClick={() => openStageDraft(stage.id)} className={actionClass}>
+            {currentNote ? 'Editar informação da etapa' : 'Adicionar informação da etapa'}
+          </button>}
+        </div>}
+        {onStageChange && stageDraft && <form onSubmit={submitStage} className="space-y-2 rounded-xl bg-slate-50 p-3">
+          <label className="block text-xs font-bold text-slate-700">Informação adicional da etapa (opcional, uso interno)
+            <textarea rows={3} maxLength={400} value={stageDraft.note} disabled={savingStage}
+              onChange={event => setStageDraft({ ...stageDraft, note: event.target.value })}
+              placeholder="Por que o candidato foi classificado nesta etapa?"
+              className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-normal" />
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <button type="submit" disabled={savingStage} className="rounded-lg bg-blue-700 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">
+              {savingStage ? 'Salvando…' : stageDraft.status === stage.id ? 'Salvar informação' : 'Confirmar classificação'}
+            </button>
+            <button type="button" disabled={savingStage} onClick={() => setStageDraft(null)} className={actionClass}>Cancelar</button>
+          </div>
+        </form>}
+        {onStageChange && !endedEarly && <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={onAdvance} className={actionClass}>Pré-selecionar e avisar</button>
           {onInterview && <button type="button" onClick={onInterview} className={actionClass}>{application.interview ? 'Editar pré-entrevista' : 'Agendar pré-entrevista'}</button>}
           <button type="button" onClick={onReject} className="px-2 py-2 text-xs font-bold text-rose-800">Descartar e avisar</button>
-        </>}
-      </div>}
+        </div>}
+      </section>
     </article>
   );
 }

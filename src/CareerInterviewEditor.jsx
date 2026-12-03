@@ -80,8 +80,8 @@ export default function CareerInterviewEditor({ application, interviewsByDate, o
             <label className={labelClass}>Mensagem ao candidato (opcional)
               <textarea rows={3} maxLength={1600} value={draft.message} onChange={field('message')} className={inputClass} placeholder="Inclua orientações para o candidato." />
             </label>
-            <label className={labelClass}>Anotação interna (opcional)
-              <input maxLength={400} value={draft.internalNote} onChange={field('internalNote')} className={inputClass} />
+            <label className={labelClass}>Informação adicional da etapa (opcional, uso interno)
+              <textarea rows={3} maxLength={400} value={draft.internalNote} onChange={field('internalNote')} className={inputClass} placeholder="Motivo ou observação para a equipe" />
             </label>
             <label className="flex items-center gap-2 text-sm text-slate-700">
               <input type="checkbox" checked={draft.openEmail} onChange={event => {

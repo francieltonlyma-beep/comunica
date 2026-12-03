@@ -1002,8 +1002,16 @@ service cloud.firestore {
             && review.reviewerId == request.auth.uid && review.reviewerName is string && review.reviewerName.size() <= 200
             && review.updatedAt == request.time;
         }
+        function validCareerStageNote() {
+          let status = request.resource.data.status;
+          let notes = request.resource.data.stageNotes;
+          return canEdit(app, company) && notes is map
+            && notes.diff(resource.data.get('stageNotes', {})).affectedKeys().hasOnly([status])
+            && notes[status] is string && notes[status].size() <= 400;
+        }
         allow update: if kind == 'applications' && (support() || careerManager(app, company))
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewNotes', 'recruitmentUpdate', 'decisionAt', 'decisionBy', 'discardReason', 'interview', 'interviewScheduledAt', 'interviewScheduledBy', 'candidateUpdatePending', 'candidateUpdateAcknowledgedAt', 'aiAssessment', 'aiAssessmentAt', 'aiAssessmentBy', 'aiAssessmentVacancyUpdatedAt', 'stageStart', 'interviewReview'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewNotes', 'recruitmentUpdate', 'decisionAt', 'decisionBy', 'discardReason', 'interview', 'interviewScheduledAt', 'interviewScheduledBy', 'candidateUpdatePending', 'candidateUpdateAcknowledgedAt', 'aiAssessment', 'aiAssessmentAt', 'aiAssessmentBy', 'aiAssessmentVacancyUpdatedAt', 'stageStart', 'interviewReview', 'stageNotes'])
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['stageNotes']) || validCareerStageNote())
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['interviewReview'])
             || (canEdit(app, company) && resource.data.status == 'interview' && request.resource.data.status == 'interview'
               && validInterviewReview(request.resource.data.interviewReview)))
