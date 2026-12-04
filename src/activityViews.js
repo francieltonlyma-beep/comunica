@@ -1,3 +1,5 @@
+import { nextActivityDueDate } from './messageFeatures.js';
+
 export const ACTIVITY_KANBAN_COLUMNS = [
   { id: 'pending', label: 'Pendentes' },
   { id: 'in_progress', label: 'Em andamento' },
@@ -42,3 +44,23 @@ export const shiftActivityCalendarMonth = (month, offset) => {
 export const currentActivityCalendarMonth = (date = new Date()) => (
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
 );
+
+export function projectedActivityRows(rows, rangeStart, rangeEnd) {
+  const continued = new Set(rows.filter(row => row.activity.recurringSourceId)
+    .map(row => `${row.source}:${row.activity.recurringSourceId}`));
+  return rows.flatMap(row => {
+    const { dueDate, recurrence } = row.activity;
+    if (!dueDate || recurrence.frequency === 'none' || row.status === 'resolved' || continued.has(row.key)) return [];
+    const dates = [];
+    for (let step = 1; ; step += 1) {
+      const date = nextActivityDueDate(dueDate, recurrence, step);
+      if (!date || (rangeEnd && date > rangeEnd)) break;
+      if (date < rangeStart) continue;
+      dates.push({ ...row, id: `${row.id}:${date}`, key: `${row.key}:${date}`, projectedFrom: row.key,
+        activity: { ...row.activity, dueDate: date }, status: 'pending',
+        schedule: date === rangeStart && !rangeEnd ? 'today' : 'upcoming' });
+      if (!rangeEnd) break;
+    }
+    return dates;
+  }).sort((a, b) => a.activity.dueDate.localeCompare(b.activity.dueDate));
+}

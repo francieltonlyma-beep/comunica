@@ -47,9 +47,9 @@ test('silenced conversations do not emit message or activity alerts for that use
   assert.match(functionsSource, /recipientIds = recipientIds\.filter\(\(id\) => !mutedBy\.includes\(id\)\)/);
 });
 
-test('atividade aberta avisa a equipe e atividade atribuída avisa os responsáveis', async () => {
+test('atividade avulsa avisa somente os responsáveis atribuídos', async () => {
   const { isNewActivityRecipient } = await import('../functions/src/notificationPreferences.mjs');
-  assert.equal(isNewActivityRecipient({ createdBy: 'author', assigneeIds: [] }, 'peer'), true);
+  assert.equal(isNewActivityRecipient({ createdBy: 'author', assigneeIds: [] }, 'peer'), false);
   assert.equal(isNewActivityRecipient({ createdBy: 'author', assigneeIds: [] }, 'author'), false);
   assert.equal(isNewActivityRecipient({ createdBy: 'author', assigneeIds: ['owner'] }, 'peer'), false);
   assert.equal(isNewActivityRecipient({ createdBy: 'author', assigneeIds: ['owner'] }, 'owner'), true);

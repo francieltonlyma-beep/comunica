@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { activityCalendarMonth, currentActivityCalendarMonth, groupActivityRowsByStatus, shiftActivityCalendarMonth } from '../src/activityViews.js';
+import { activityCalendarMonth, currentActivityCalendarMonth, groupActivityRowsByStatus, projectedActivityRows, shiftActivityCalendarMonth } from '../src/activityViews.js';
 
 const row = (id, status, dueDate) => ({ id, status, activity: { dueDate } });
 
@@ -42,4 +42,21 @@ test('service center exposes list, Kanban and calendar activity views', () => {
   assert.match(app, /label:'Calendário'/);
   assert.match(app, /Quadro Kanban de atividades/);
   assert.match(app, /Calendário de atividades/);
+});
+
+
+test('monthly activities appear in future views and keep the original day after a shorter month', () => {
+  const original = { ...row('original', 'pending', '2027-01-31'), key: 'standalone:original', source: 'standalone',
+    activity: { dueDate: '2027-01-31', recurrence: { frequency: 'monthly', interval: 1 }, assigneeIds: ['finance'] } };
+  const february = projectedActivityRows([original], '2027-02-01', '2027-02-28');
+  assert.equal(february[0].activity.dueDate, '2027-02-28');
+  assert.deepEqual(february[0].activity.assigneeIds, ['finance']);
+  assert.equal(february[0].projectedFrom, original.key);
+  assert.equal(projectedActivityRows([original], '2027-03-01')[0].activity.dueDate, '2027-03-31');
+
+  const savedFebruary = { ...original, id: 'february', key: 'standalone:february',
+    activity: { ...original.activity, dueDate: '2027-02-28', recurringSourceId: original.id,
+      recurrence: { frequency: 'monthly', interval: 1, anchorDay: 31 } } };
+  assert.deepEqual(projectedActivityRows([original, savedFebruary], '2027-02-01', '2027-02-28'), []);
+  assert.equal(projectedActivityRows([savedFebruary], '2027-03-01')[0].activity.dueDate, '2027-03-31');
 });

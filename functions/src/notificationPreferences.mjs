@@ -51,7 +51,7 @@ export function isServiceOpeningMessage(message) {
 export function isNewActivityRecipient(activity, uid) {
   if (!uid || activity?.createdBy === uid) return false;
   const assignees = Array.isArray(activity?.assigneeIds) ? activity.assigneeIds : [];
-  return assignees.length === 0 || assignees.includes(uid);
+  return assignees.includes(uid);
 }
 
 export function isServiceRequestRecipient(message, uid) {

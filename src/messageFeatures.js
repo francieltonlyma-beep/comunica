@@ -60,13 +60,16 @@ export const createMessageActivity = (actor = {}) => {
 
 export const normalizeActivityRecurrence = value => ({
   frequency: ['none', 'daily', 'weekly', 'monthly'].includes(value?.frequency) ? value.frequency : 'none',
-  interval: Math.max(1, Math.min(12, Number(value?.interval) || 1)),
+  interval: Math.max(1, Math.min(12, Math.trunc(Number(value?.interval)) || 1)),
+  ...(value?.anchorDay ? { anchorDay: Math.max(1, Math.min(31, Math.trunc(Number(value.anchorDay)) || 1)) } : {}),
 });
 
 export const normalizeMessageActivity = activity => activity && typeof activity === 'object' ? ({
   status: ['pending', 'in_progress', 'resolved'].includes(activity.status) ? activity.status : 'pending',
   priority: ['low', 'normal', 'high', 'urgent'].includes(activity.priority) ? activity.priority : 'normal',
   assigneeIds: normalizeMessageFeatureList(activity.assigneeIds),
+  departmentId: String(activity.departmentId || ''),
+  recurringSourceId: String(activity.recurringSourceId || ''),
   dependencyIds: normalizeMessageFeatureList(activity.dependencyIds).map(String).slice(0, 20),
   dueDate: /^\d{4}-\d{2}-\d{2}$/.test(String(activity.dueDate || '')) ? String(activity.dueDate) : '',
   checklist: Array.isArray(activity.checklist) ? activity.checklist.map(item => ({
@@ -152,20 +155,21 @@ export const activityRecurrenceLabel = recurrence => {
   return 'Não se repete';
 };
 
-export const nextActivityDueDate = (dueDate, recurrence) => {
+export const nextActivityDueDate = (dueDate, recurrence, steps = 1) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dueDate || ''))) return '';
   const normalized = normalizeActivityRecurrence(recurrence);
   if (normalized.frequency === 'none') return '';
   const [year, month, day] = dueDate.split('-').map(Number);
   const date = new Date(Date.UTC(year, month - 1, day));
-  if (normalized.frequency === 'daily') date.setUTCDate(date.getUTCDate() + normalized.interval);
-  if (normalized.frequency === 'weekly') date.setUTCDate(date.getUTCDate() + (7 * normalized.interval));
+  const advance = normalized.interval * steps;
+  if (normalized.frequency === 'daily') date.setUTCDate(date.getUTCDate() + advance);
+  if (normalized.frequency === 'weekly') date.setUTCDate(date.getUTCDate() + (7 * advance));
   if (normalized.frequency === 'monthly') {
-    const targetMonth = date.getUTCMonth() + normalized.interval;
+    const targetMonth = date.getUTCMonth() + advance;
     const targetYear = date.getUTCFullYear() + Math.floor(targetMonth / 12);
     const normalizedMonth = ((targetMonth % 12) + 12) % 12;
     const lastDay = new Date(Date.UTC(targetYear, normalizedMonth + 1, 0)).getUTCDate();
-    date.setUTCFullYear(targetYear, normalizedMonth, Math.min(day, lastDay));
+    date.setUTCFullYear(targetYear, normalizedMonth, Math.min(normalized.anchorDay || day, lastDay));
   }
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
 };
