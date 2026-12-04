@@ -26,3 +26,75 @@ test('conferência identifica dia escalado sem batida somente com dados sincroni
   assert.equal(days.some(day => day.date === '2026-11-09'), false);
   assert.equal(buildPointDays({...settings, confirmedMonth:false}).some(day => day.missing), false);
 });
+
+const employee = 'elton';
+const dayShift = (date, extra) => ({ userId: employee, date, status: 'Presencial', shiftStart: '08:00', shiftEnd: '17:00', ...extra });
+const mark = (when, punchType, extra) => ({
+  id: when + punchType, kind: 'punch', punchType, occurredAt: { toDate: () => new Date(when + ':00-03:00') }, ...extra,
+});
+const monthSettings = { employee, month: '2026-11', today: '2026-12-02', confirmedMonth: true, absences: [] };
+
+test('identifica saída e intervalo faltantes sem descartar batidas existentes', () => {
+  const [day] = buildPointDays({
+    ...monthSettings,
+    schedules: [dayShift('2026-11-10', { breakStart: '12:00', breakEnd: '13:00' })],
+    rows: [mark('2026-11-10T08:15', 'entry'), mark('2026-11-10T12:00', 'breakStart')],
+  });
+  assert.deepEqual(day.issues, ['exit', 'break', 'late']);
+  assert.deepEqual(day.missingMarks.map(item => item.type), ['breakEnd', 'exit']);
+  assert.equal(day.worked, 225);
+  assert.equal(day.plannedMinutes, 480);
+});
+
+test('uma declaração abate só o tempo em jornada e uma falta permanece como débito', () => {
+  const [absence, partial] = buildPointDays({
+    ...monthSettings,
+    schedules: [dayShift('2026-11-10', { breakStart: '12:00', breakEnd: '13:00' }), dayShift('2026-11-11')],
+    rows: [
+      mark('2026-11-10T10:00', 'entry'), mark('2026-11-10T12:00', 'breakStart'),
+      mark('2026-11-10T13:00', 'breakEnd'), mark('2026-11-10T17:00', 'exit'),
+    ],
+    absences: [
+      { userId: employee, type: 'unavailable', startDate: '2026-11-10', endDate: '2026-11-10', startTime: '07:00', endTime: '10:00' },
+      { userId: employee, type: 'missed-work', startDate: '2026-11-11', endDate: '2026-11-11' },
+    ],
+  });
+  assert.deepEqual(partial.issues, []);
+  assert.equal(partial.justified, 120);
+  assert.equal(partial.worked, 360);
+  assert.equal(partial.balance, 0);
+  assert.equal(absence.justified, 0);
+  assert.equal(absence.balance, -540);
+  assert.deepEqual(absence.issues, []);
+});
+
+test('saída aprovada depois da meia-noite pertence à jornada do mês anterior', () => {
+  const rows = [
+    mark('2026-11-30T22:00', 'entry'),
+    mark('2026-12-01T06:00', 'exit', {
+      kind: 'adjustment', status: 'approved',
+      workStart: { toDate: () => new Date('2026-11-30T00:00:00-03:00') },
+    }),
+    mark('2026-12-01T08:00', 'entry'), mark('2026-12-01T17:00', 'exit'),
+  ];
+  const schedules = [dayShift('2026-11-30', { shiftStart: '22:00', shiftEnd: '06:00' }), dayShift('2026-12-01')];
+  const [november] = buildPointDays({ ...monthSettings, schedules, rows });
+  assert.deepEqual(november.issues, []);
+  assert.equal(november.worked, 480);
+  assert.equal(november.records.length, 2);
+  const [december] = buildPointDays({ ...monthSettings, month: '2026-12', schedules, rows });
+  assert.equal(december.worked, 540);
+  assert.equal(december.records.length, 2);
+  const [nightInProgress] = buildPointDays({ ...monthSettings, today: '2026-12-01', schedules, rows: rows.slice(0, 1) });
+  assert.equal(nightInProgress.past, false);
+  assert.deepEqual(nightInProgress.issues, []);
+});
+
+test('marca atraso, saída antecipada e batida em folga somente após sincronização', () => {
+  const rows = ['10', '11'].flatMap(date => [
+    mark('2026-11-' + date + 'T08:05', 'entry'), mark('2026-11-' + date + 'T16:30', 'exit'),
+  ]);
+  const settings = { ...monthSettings, schedules: [dayShift('2026-11-10'), dayShift('2026-11-11', { status: 'Folga' })], rows };
+  assert.deepEqual(buildPointDays(settings).map(day => day.issues), [['off'], ['late', 'early']]);
+  assert.deepEqual(buildPointDays({ ...settings, scheduleReady: false }).map(day => day.issues), [[], []]);
+});
