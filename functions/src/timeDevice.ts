@@ -51,7 +51,7 @@ export async function timeDevice(db: Firestore, request: CallableRequest) {
       const history = await tx.get(records.where('occurredAt', '>=', previousStart).orderBy('occurredAt'));
       const marks = history.docs.flatMap(item => {
         if (item.get('kind') === 'punch') return [{at: item.get('occurredAt').toDate(), type: item.get('punchType') || 'entry'}];
-        if (item.get('kind') === 'adjustment' && item.get('status') === 'approved') return [{at: item.get('occurredAt').toDate()}];
+        if (item.get('kind') === 'adjustment' && item.get('status') === 'approved') return [{at: item.get('occurredAt').toDate(), type: item.get('punchType')}];
         return [];
       });
       const schedules = marks.length ? (await tx.get(tenant.collection('schedules').where('userId', '==', uid)

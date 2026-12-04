@@ -1,16 +1,16 @@
 import PurchaseSelect from './PurchaseSelect.jsx';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CalendarDays, Clock, Download } from 'lucide-react';
-import { collection, doc, onSnapshot, orderBy, query, runTransaction, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
+import { collection, doc, getDocsFromServer, onSnapshot, orderBy, query, runTransaction, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 
 import TimeDeviceButton from './TimeDeviceButton.jsx';
 import TimeRecordParameters from './TimeRecordParameters.jsx';
-import { calendarRecordsForDay } from './scheduleCalendarModel.js';
-import { buildPointDays } from './timePilotReview.js';
+import { isMissedWork, MEDICAL_ATTENDANCE_LABELS } from './employeeAttendance.js';
+import { calendarRecordsForDay, shiftCalendarDate } from './scheduleCalendarModel.js';
+import { buildPointDays, pointIssues, pointLabels as punchTypes, summarizePointDays } from './timePilotReview.js';
 
 const defaultPolicy = { adjustmentDays: 0, reasonLength: 4 };
-const punchTypes = { entry: 'Entrada', breakStart: 'Saída para intervalo', breakEnd: 'Retorno do intervalo', exit: 'Saída' };
 const zone = 'America/Sao_Paulo';
 const calendar = new Intl.DateTimeFormat('sv-SE', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' });
 const datetime = new Intl.DateTimeFormat('pt-BR', { timeZone: zone, dateStyle: 'short', timeStyle: 'medium' });
@@ -28,6 +28,27 @@ function monthBounds(month) {
   return [new Date(`${month}-01T00:00:00-03:00`), new Date(`${next}T00:00:00-03:00`)];
 }
 
+const clock = new Intl.DateTimeFormat('pt-BR', { timeZone: zone, hourCycle: 'h23', hour: '2-digit', minute: '2-digit' });
+const summaryLabels = { planned: 'Previstas', worked: 'Trabalhadas', justified: 'Justificadas', balance: 'Saldo do mês' };
+const blockingIssues = new Set(['missing', 'entry', 'exit', 'break', 'sequence', 'absence', 'leave']);
+
+function hours(minutes) {
+  const total = Math.abs(minutes);
+  return `${minutes < 0 ? '−' : ''}${Math.floor(total / 60)}h ${String(total % 60).padStart(2, '0')}min`;
+}
+
+function csvCell(value) {
+  if (typeof value === 'number') return String(value);
+  const content = String(value ?? '');
+  return '"' + (/^[=+@-]/.test(content) ? "'" : '') + content.replaceAll('"', '""') + '"';
+}
+
+function attendanceLabel(record, medicalKinds) {
+  if (isMissedWork(record)) return 'Falta registrada';
+  const status = MEDICAL_ATTENDANCE_LABELS[medicalKinds?.get(record.id)] || (record.startTime ? 'Indisponibilidade parcial registrada' : 'Ausência registrada');
+  return record.startTime && record.endTime ? `${status} · ${record.startTime}–${record.endTime}` : status;
+}
+
 function download(filename, content, type) {
   const url = URL.createObjectURL(new Blob(Array.isArray(content) ? content : [content], { type }));
   const link = document.createElement('a');
@@ -37,24 +58,46 @@ function download(filename, content, type) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function PointClock() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return <p className="mt-4 text-4xl font-bold tabular-nums">{time.format(now)}</p>;
+}
+
 function receipt(row) {
   download(`batida-piloto-${row.id}.txt`,
     `Comunica Gestão — comprovante de teste\nBatida: ${datetime.format(row.occurredAt.toDate())} (Brasília)\nIdentificador: ${row.id}\nUso exclusivo para validação do piloto.\n`,
     'text/plain;charset=utf-8');
 }
 
-export default function TimePilotWorkspace({ functionsClient, db, appId, company, uid, admin, canReview, employees, settings, schedules, absences, departments, getDepartments, onCalendar, onEmployee, initialEmployee }) {
-  const [now, setNow] = useState(() => new Date());
+export default function TimePilotWorkspace({ functionsClient, db, appId, company, uid, admin, canReview, employees, settings, absences, absencesReady, medicalKinds, departments, getDepartments, onCalendar, onEmployee, initialEmployee }) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const now = new Date(nowMs);
   const [view, setView] = useState(canReview && initialEmployee && initialEmployee !== uid ? 'team' : 'self');
   const [policy, setPolicy] = useState(null);
   const [employee, setEmployee] = useState(initialEmployee || '');
   const [filter, setFilter] = useState('all');
   const [month, setMonth] = useState(() => calendar.format(new Date()).slice(0, 7));
   const [read, setRead] = useState(null);
+  const [scheduleRead, setScheduleRead] = useState(null);
+  const [closureRead, setClosureRead] = useState(null);
+  const [department, setDepartment] = useState('');
+  const [adjustmentType, setAdjustmentType] = useState('');
+  const [linkedDay, setLinkedDay] = useState('');
+  const [decision, setDecision] = useState(null);
+  const [history, setHistory] = useState(null);
+  const [teamQueue, setTeamQueue] = useState(null);
+  const queueRequest = useRef(0);
+  const adjustmentForm = useRef(null);
+  const decisionDialog = useRef(null);
   const [message, setMessage] = useState('');
   const [saving, setSaving] = useState(false);
   const locked = useRef(false);
   const pendingPunch = useRef(null);
+  const [adjustmentDate, setAdjustmentDate] = useState('');
   const [adjustmentHour, setAdjustmentHour] = useState('');
   const [reason, setReason] = useState('');
   const target = view === 'team' && canReview ? employee : uid;
@@ -66,20 +109,70 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
   const enabled = settings?.enabled === true;
   const person = employees.find(item => item.id === target);
   const today = calendar.format(now);
-  const daily = calendarRecordsForDay(today, { schedules, absences }, { employee: target });
-  const roster = employees.filter(person => person.id !== uid && !person.isDeveloper);
+  const schedules = scheduleRead?.target === target ? scheduleRead.rows : null;
+  const scheduleReady = scheduleRead?.target === target && scheduleRead.ready && absencesReady;
+  const daily = calendarRecordsForDay(today, { schedules: schedules || [], absences }, { employee: target });
+  const roster = employees.filter(item => item.id !== uid && !item.isDeveloper
+    && (!department || getDepartments(item).includes(department)));
+  const queueScope = JSON.stringify([department, month, roster.map(item => item.id).sort()]);
+  const queue = teamQueue?.scope === queueScope ? teamQueue : null;
   const confirmedMonth = read?.scope === scope && read.confirmed;
-  const days = useMemo(() => rows && target && month <= currentMonth ? buildPointDays({ month, today, rows, schedules, absences, employee: target, confirmedMonth }) : [],
-    [rows, target, month, currentMonth, today, schedules, absences, confirmedMonth]);
-  const counters = {
-    pending: days.reduce((total, date) => total + date.pending, 0),
-    missing: days.filter(date => date.missing).length,
-  };
-  const visibleDays = days.filter(date => filter === 'all' || date[filter]);
-  const selectView = next => { setView(next); setFilter('all'); };
+  const days = rows && target && month <= currentMonth ? buildPointDays({
+    month, today, now: nowMs, rows, schedules: schedules || [], absences, employee: target, confirmedMonth, scheduleReady,
+  }) : [];
+  const totals = summarizePointDays(days);
+  const complete = confirmedMonth && scheduleReady;
+  const pending = days.reduce((total, date) => total + date.pending, 0);
+  const blockers = days.filter(date => date.issues.some(issue => blockingIssues.has(issue))).length;
+  const closures = closureRead?.target === target ? closureRead.rows : null;
+  const closure = closures?.find(item => item.id === month);
+  const closed = closure?.status === 'closed';
+  const accumulated = closures?.filter(item => item.id <= month && item.status === 'closed')
+    .reduce((sum, item) => sum + item.totals.balance, 0);
+  const visibleDays = days.filter(date => filter === 'all' || (filter === 'pending' ? date.pending
+    : filter === 'differences' ? date.issues.length : date.issues.includes(filter)));
+  const signature = complete ? JSON.stringify(days.map(date => [
+    date.date, date.planned, date.worked, date.justified, date.issues,
+    date.records.map(row => [row.id, row.at, row.status || '', row.punchType || '']),
+  ])) : '';
+  const [fingerprintRead, setFingerprintRead] = useState(null);
+  const fingerprint = fingerprintRead?.signature === signature ? fingerprintRead.value : '';
+  const changedAfterClose = closed && fingerprint && fingerprint !== closure.fingerprint;
+  const readyToClose = complete && Boolean(closureRead?.ready && fingerprint) && month < currentMonth
+    && days.length > 0 && days.every(date => date.past) && !pending && !blockers;
+  const activeDecision = decision?.scope === scope;
+  const selectView = next => { setView(next); setFilter('all'); setDecision(null); };
 
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(new Date()), 1000);
+    const dialog = decisionDialog.current;
+    if (activeDecision && dialog && !dialog.open) dialog.showModal();
+  }, [activeDecision]);
+
+  useEffect(() => {
+    if (!signature) return undefined;
+    let active = true;
+    void crypto.subtle.digest('SHA-256', new TextEncoder().encode(signature)).then(result => {
+      if (active) setFingerprintRead({ signature, value: Array.from(new Uint8Array(result), byte => byte.toString(16).padStart(2, '0')).join('') });
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [signature]);
+
+  useEffect(() => {
+    if (!enabled || !target) return undefined;
+    const tenant = ['artifacts', appId, 'public', 'data', 'companies', company];
+    const scheduleSource = query(collection(db, ...tenant, 'schedules'), where('userId', '==', target));
+    const closureSource = collection(db, ...tenant, 'timePilotUsers', target, 'closures');
+    const listen = (reference, setSnapshot) => onSnapshot(reference, { includeMetadataChanges: true }, snapshot => setSnapshot({
+      target, ready: !snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites,
+      rows: snapshot.docs.map(item => ({ ...item.data(), id: item.id })),
+    }), () => setSnapshot({ target, rows: [], error: true }));
+    const stopSchedule = listen(scheduleSource, setScheduleRead);
+    const stopClosures = listen(closureSource, setClosureRead);
+    return () => { stopSchedule(); stopClosures(); };
+  }, [db, appId, company, enabled, target]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 15000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -87,7 +180,7 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
     if (!enabled || !target || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return undefined;
     const [start, end] = monthBounds(month);
     const records = collection(db, 'artifacts', appId, 'public', 'data', 'companies', company, 'timePilotUsers', target, 'records');
-    return onSnapshot(query(records, where('occurredAt', '>=', start), where('occurredAt', '<', end), orderBy('occurredAt', 'desc')), { includeMetadataChanges: true },
+    return onSnapshot(query(records, where('occurredAt', '>=', new Date(start.getTime() - 86400000)), where('occurredAt', '<', new Date(end.getTime() + 86400000)), orderBy('occurredAt', 'desc')), { includeMetadataChanges: true },
       snapshot => setRead({ scope, confirmed: !snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites, rows: snapshot.docs.filter(item => !item.metadata.hasPendingWrites)
         .map(item => ({ id: item.id, ...item.data() })) }),
       () => setRead({ scope, rows: [], error: true }));
@@ -122,6 +215,7 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
     } catch (error) {
       if (error.name === 'NotAllowedError' || error.code === 'ERROR_CEREMONY_ABORTED') { setMessage('Verificação cancelada ou indisponível.'); return false; }
       if (error.code?.startsWith('functions/')) { setMessage(error.message); return false; }
+      if (error.message === 'closureChanged') { setMessage('O fechamento mudou enquanto você estava nesta tela. Confira o estado atual e tente novamente.'); return false; }
       if (error.message === 'stale') { setMessage('Os parâmetros mudaram. Revise os valores atuais.'); return false; }
       setMessage('Não foi possível concluir. Confira sua conexão e tente novamente.');
       return false;
@@ -151,12 +245,18 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
 
   async function requestAdjustment(event) {
     event.preventDefault();
-    const occurrence = new Date(`${adjustmentHour}:00-03:00`);
+    const occurrence = new Date(`${adjustmentDate}T${adjustmentHour}:00-03:00`);
     if (!Number.isFinite(occurrence.getTime()) || occurrence > new Date() || reason.trim().length < 4) {
       setMessage('Informe um horário já ocorrido e um motivo com pelo menos quatro caracteres.');
       return;
     }
-    if (!policy || reason.trim().length < policy.reasonLength || (policy.adjustmentDays && Date.now() - occurrence.getTime() > policy.adjustmentDays * 86400000)) {
+    const civil = calendar.format(occurrence);
+    const workDate = linkedDay || civil;
+    if (!adjustmentType || workDate > civil || civil > shiftCalendarDate(workDate, 1)) {
+      setMessage('Confira o tipo e o horário da batida. Em uma jornada noturna, use a data real da batida.');
+      return;
+    }
+    if (!policy || reason.trim().length < policy.reasonLength || (policy.adjustmentDays && new Date().getTime() - occurrence.getTime() > policy.adjustmentDays * 86400000)) {
       setMessage('Confira o prazo do ajuste e o tamanho mínimo da justificativa.');
       return;
     }
@@ -164,25 +264,112 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
     const ref = doc(recordsFor(uid));
     const sent = await save(() => setDoc(ref, {
       kind: 'adjustment', occurredAt: occurrence, createdAt: serverTimestamp(), reason: reason.trim(), status: 'pending',
+      punchType: adjustmentType, workStart: new Date(workDate + 'T00:00:00-03:00'),
     }), 'Ajuste enviado para análise.');
     if (sent) {
-      setMonth(calendar.format(occurrence).slice(0, 7));
+      setMonth(workDate.slice(0, 7));
+      setAdjustmentType('');
+      setLinkedDay('');
+      setAdjustmentDate('');
       setAdjustmentHour('');
       setReason('');
     }
   }
 
-  function review(row, status) {
-    if (!window.confirm((status === 'approved' ? 'Aprovar' : 'Recusar') + ' o ajuste de ' + (person?.name || 'colaborador') + ' para ' + datetime.format(row.occurredAt.toDate()) + '?')) return;
-    void save(() => updateDoc(doc(recordsFor(target), row.id), { status, reviewedAt: serverTimestamp(), reviewedBy: uid }),
-      status === 'approved' ? 'Ajuste aprovado.' : 'Ajuste recusado.');
+  function startAdjustment(date, mark) {
+    setLinkedDay(date);
+    setAdjustmentType(mark?.type || '');
+    setAdjustmentDate(mark ? calendar.format(mark.at) : date);
+    setAdjustmentHour('');
+    setReason('');
+    adjustmentForm.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    adjustmentForm.current?.querySelector('input[type=time]')?.focus({ preventScroll: true });
+  }
+
+  async function submitDecision(event) {
+    event.preventDefault();
+    if (decision.scope !== scope || decision.reason.trim().length < 4) return;
+    const reason = decision.reason.trim();
+    let success;
+    if (decision.row) {
+      success = await save(() => updateDoc(doc(recordsFor(target), decision.row.id), {
+        status: decision.status, reviewedAt: serverTimestamp(), reviewedBy: uid, reviewReason: reason,
+      }), decision.status === 'approved' ? 'Ajuste aprovado.' : 'Ajuste recusado.');
+      if (success) setTeamQueue(previous => previous?.rows ? {
+        ...previous, rows: previous.rows.filter(item => item.employee.id !== target || item.row.id !== decision.row.id),
+      } : previous);
+    } else {
+      const closing = decision.status === 'closed';
+      if (closing && !readyToClose) return;
+      const reference = doc(db, ...base, 'timePilotUsers', target, 'closures', month);
+      success = await save(() => runTransaction(db, async transaction => {
+        const latest = (await transaction.get(reference)).data();
+        if ((latest?.revision || 0) !== (closure?.revision || 0) || (latest?.status === 'closed') === closing) throw new Error('closureChanged');
+        const record = {
+          status: decision.status, revision: (latest?.revision || 0) + 1, updatedAt: serverTimestamp(), updatedBy: uid,
+          reason, totals: closing ? totals : latest.totals, fingerprint: closing ? fingerprint : latest.fingerprint,
+        };
+        transaction.set(reference, record);
+        transaction.set(doc(reference, 'history', String(record.revision)), record);
+      }), closing ? 'Mês fechado. O resumo está disponível para exportação.' : 'Mês reaberto para conferência.');
+      if (success) setHistory(null);
+    }
+    if (success) setDecision(null);
+  }
+
+  function openDecision(status, row = null) {
+    setDecision({ scope, status, row, reason: '' });
+  }
+
+  async function loadTeamQueue() {
+    const request = ++queueRequest.current;
+    setTeamQueue({ scope: queueScope, loading: true });
+    const items = [];
+    let failures = 0;
+    for (let index = 0; index < roster.length && request === queueRequest.current; index += 10) {
+      const results = await Promise.allSettled(roster.slice(index, index + 10).map(async item => {
+        const source = query(recordsFor(item.id), where('status', '==', 'pending'));
+        const snapshot = await getDocsFromServer(source);
+        return snapshot.docs.map(entry => ({ ...entry.data(), id: entry.id })).filter(row =>
+          calendar.format((row.workStart || row.occurredAt).toDate()).slice(0, 7) === month,
+        ).map(row => ({ employee: item, row }));
+      }));
+      for (const result of results) {
+        if (result.status === 'fulfilled') items.push(...result.value);
+        else failures++;
+      }
+    }
+    if (request === queueRequest.current) setTeamQueue({
+      scope: queueScope, failures, rows: items.sort((a, b) => a.row.occurredAt.toMillis() - b.row.occurredAt.toMillis()),
+    });
+  }
+
+  async function loadClosureHistory() {
+    setHistory({ scope, loading: true });
+    try {
+      const reference = collection(db, ...base, 'timePilotUsers', target, 'closures', month, 'history');
+      const snapshot = await getDocsFromServer(query(reference, orderBy('revision', 'desc')));
+      setHistory({ scope, rows: snapshot.docs.map(item => item.data()) });
+    } catch {
+      setHistory({ scope, error: true });
+    }
   }
 
   function exportMonth() {
-    const marks = rows.filter(row => row.kind === 'punch' || row.status === 'approved');
-    const csv = ['Data e hora (Brasília);Origem;Verificação;Identificador', ...marks.map(row =>
-      `${datetime.format(row.occurredAt.toDate())};${row.kind === 'punch' ? (punchTypes[row.punchType] || 'Batida original') : 'Ajuste aprovado'};${row.verification === 'webauthn' ? 'Aparelho' : '—'};${row.id}`)];
-    download(`espelho-piloto-${month}.csv`, ['\uFEFF', csv.join('\r\n')], 'text/csv;charset=utf-8');
+    const marks = days.flatMap(date => date.records.filter(row => row.kind === 'punch' || row.status === 'approved')
+      .map(row => [date.date, datetime.format(row.occurredAt.toDate()), punchTypes[row.punchType || row.inferredType] || 'A classificar',
+        row.kind === 'punch' ? 'Batida original' : 'Ajuste aprovado', row.verification === 'webauthn' ? 'Aparelho' : '—', row.id]));
+    const csv = [['Jornada', 'Data e hora (Brasília)', 'Tipo', 'Origem', 'Verificação', 'Identificador'], ...marks];
+    download(`espelho-piloto-${month}.csv`, ['\uFEFF', csv.map(row => row.map(csvCell).join(';')).join('\r\n')], 'text/csv;charset=utf-8');
+  }
+
+  function exportPayroll() {
+    if (!closed || changedAfterClose || !fingerprint || !closureRead?.ready) return;
+    const csv = [
+      ['Competência', 'ID do colaborador', 'Colaborador', 'Revisão', 'Minutos previstos', 'Minutos trabalhados', 'Minutos justificados', 'Saldo em minutos'],
+      [month, target, person?.name, closure.revision, closure.totals.planned, closure.totals.worked, closure.totals.justified, closure.totals.balance],
+    ];
+    download(`resumo-ponto-${month}.csv`, ['\uFEFF', csv.map(row => row.map(csvCell).join(';')).join('\r\n')], 'text/csv;charset=utf-8');
   }
 
   return (
@@ -208,8 +395,8 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
           <p>{[person.role, ...departments.filter(d => getDepartments(person).includes(d.id)).map(d => d.name)].filter(Boolean).join(' · ')}</p>
           <h3 className="mt-3 font-semibold">Jornada de hoje · {day.format(now)}</h3>
           {daily.schedules.map(row => <p key={row.id}>{[row.status, [row.shiftStart, row.shiftEnd].filter(Boolean).join(' às '), row.breakStart && row.breakEnd && ('Intervalo ' + row.breakStart + ' às ' + row.breakEnd)].filter(Boolean).join(' · ')}</p>)}
-          {daily.absences.map(row => <p key={row.id}>Ausência registrada no calendário</p>)}
-          {!daily.schedules.length && !daily.absences.length && <p>Sem jornada publicada disponível para hoje.</p>}
+          {daily.absences.map(row => <p key={row.id}>{attendanceLabel(row, medicalKinds)}</p>)}
+          {!daily.schedules.length && !daily.absences.length && <p>{scheduleReady ? 'Sem jornada publicada disponível para hoje.' : 'Sincronizando a jornada de hoje…'}</p>}
           <div className="mt-3 flex flex-wrap gap-2">
             {onCalendar && <button className={button} onClick={() => onCalendar(today)}>Abrir escalas e calendário</button>}
             {onEmployee && <button className={button} onClick={() => onEmployee(person)}>Abrir ficha na Gestão de Equipes</button>}
@@ -219,18 +406,36 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
           <div className="grid gap-4 lg:grid-cols-2">
             <div className={panel}>
               <h2 className="flex items-center gap-2 font-bold"><Clock size={19} aria-hidden="true" /> Registrar batida</h2>
-              <p className="mt-4 text-4xl font-bold tabular-nums">{time.format(now)}</p>
+              <PointClock />
               <p className="mt-1 text-sm text-slate-600">{day.format(now)} · Horário de Brasília</p>
               <p className="mt-3 text-sm text-slate-600">O tipo de batida é definido automaticamente ao registrar.</p>
               <button className={`${primary} mt-5 w-full sm:w-auto`} disabled={saving} onClick={registerPunch} type="button">Bater ponto de teste</button>
               {policy?.deviceVerification && <TimeDeviceButton functionsClient={functionsClient} company={company} busy={saving} save={save} onPunch={showPunch} />}
               <p className="mt-2 text-xs text-slate-600">A batida salva usa o horário confirmado pelo servidor.</p>
             </div>
-            <form className={`${panel} grid content-start gap-3`} onSubmit={requestAdjustment}>
+            <form ref={adjustmentForm} className={`${panel} grid scroll-mt-4 content-start gap-3`} onSubmit={requestAdjustment}>
               <h2 className="font-bold">Pedir ajuste de batida faltante</h2>
-              <label className="grid gap-1 text-sm font-medium">Data e hora em Brasília
-                <input className={field} required type="datetime-local" value={adjustmentHour} onChange={event => setAdjustmentHour(event.target.value)} />
+              {linkedDay && <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <span>Jornada de {day.format(new Date(linkedDay + 'T12:00:00-03:00'))}</span>
+                <button type="button" className={button} onClick={() => { setLinkedDay(''); setAdjustmentDate(''); setAdjustmentHour(''); setAdjustmentType(''); }}>Desvincular dia</button>
+              </div>}
+              <label className="grid gap-1 text-sm font-medium">Tipo da batida
+                <select className={field} required value={adjustmentType} onChange={event => setAdjustmentType(event.target.value)}>
+                  <option value="">Selecione</option>
+                  {Object.entries(punchTypes).map(([type, label]) => <option key={type} value={type}>{label}</option>)}
+                </select>
               </label>
+              {linkedDay && <p className="text-sm text-slate-600">Informe a hora em que você realmente iniciou, saiu ou voltou.</p>}
+              <div className="grid grid-cols-2 gap-2">
+                <label className="grid min-w-0 gap-1 text-sm font-medium">Data da batida
+                  <input className={field} required type="date" value={adjustmentDate} min={linkedDay || undefined}
+                    max={linkedDay ? [today, shiftCalendarDate(linkedDay, 1)].sort()[0] : today}
+                    onChange={event => setAdjustmentDate(event.target.value)} />
+                </label>
+                <label className="grid min-w-0 gap-1 text-sm font-medium">Hora de Brasília
+                  <input className={field} required type="time" value={adjustmentHour} onChange={event => setAdjustmentHour(event.target.value)} />
+                </label>
+              </div>
               <p className="text-sm">{policy ? `Prazo: ${policy.adjustmentDays ? policy.adjustmentDays + ' dias' : 'sem limite'}. Justificativa de ${policy.reasonLength} a 500 caracteres.` : 'Aguardando parâmetros.'}</p>
               <label className="grid gap-1 text-sm font-medium">Motivo
                 <textarea className={field} required minLength={policy?.reasonLength || 4} maxLength="500" rows="2" value={reason} onChange={event => setReason(event.target.value)} />
@@ -245,56 +450,142 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
               <h2 className="flex items-center gap-2 font-bold"><CalendarDays size={19} aria-hidden="true" /> Conferência mensal</h2>
               <p className="mt-1 text-sm text-slate-600">Compare a escala publicada com as batidas e os pedidos de ajuste.</p>
             </div>
-            <button className={`${button} inline-flex items-center gap-2`} disabled={!rows?.some(row => row.kind === 'punch' || row.status === 'approved')} onClick={exportMonth} type="button">
+            <button className={`${button} inline-flex items-center gap-2`} disabled={!days.some(date => date.confirmed)} onClick={exportMonth} type="button">
               <Download size={16} aria-hidden="true" /> Baixar CSV
             </button>
           </div>
           <div className="mb-4 flex flex-wrap gap-3">
-            {isTeam && (
-              <label className="grid flex-1 gap-1 text-sm font-medium">Colaborador
-                <PurchaseSelect searchPlaceholder="Buscar por nome" label="Colaborador" value={employee} onChange={setEmployee} placeholder="Selecione uma pessoa" options={roster.map(person => [person.id, person.name])} />
+            {isTeam && <>
+              <label className="grid min-w-40 gap-1 text-sm font-medium">Loja ou setor
+                <select className={field} value={department} onChange={event => { setDepartment(event.target.value); setEmployee(''); setDecision(null); }}>
+                  <option value="">Todos</option>
+                  {departments.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                </select>
               </label>
-            )}
+              <label className="grid min-w-40 flex-1 gap-1 text-sm font-medium">Colaborador
+                <PurchaseSelect searchPlaceholder="Buscar por nome" label="Colaborador" value={employee} onChange={next => { setEmployee(next); setDecision(null); }} placeholder="Selecione uma pessoa" options={roster.map(person => [person.id, person.name])} />
+              </label>
+            </>}
             <label className="grid gap-1 text-sm font-medium">Mês de referência
-              <input className={field} type="month" value={month} max={currentMonth} onChange={event => setMonth(event.target.value || currentMonth)} />
+              <input className={field} type="month" value={month} max={currentMonth} onChange={event => { setMonth(event.target.value || currentMonth); setDecision(null); }} />
             </label>
           </div>
+          {isTeam && <details className="mb-4 rounded-xl border border-slate-200 p-3">
+            <summary className="cursor-pointer font-semibold">Fila de ajustes do RH{queue?.rows ? ` (${queue.rows.length})` : ''}</summary>
+            <button className={`${button} mt-3`} type="button" onClick={loadTeamQueue} disabled={queue?.loading || !roster.length}>
+              {queue?.loading ? 'Consultando colaboradores…' : queue ? 'Atualizar fila' : 'Consultar ajustes do mês'}
+            </button>
+            {queue?.failures > 0 && <p className="mt-2 text-sm text-amber-800" role="status">Falha ao consultar {queue.failures} colaborador(es). Atualize para tentar novamente.</p>}
+            {queue?.rows && (queue.rows.length ? <ul className="mt-2 divide-y divide-slate-200">{queue.rows.map(({ employee: applicant, row }) => (
+              <li className="flex flex-wrap items-center justify-between gap-2 py-2" key={applicant.id + '/' + row.id}>
+                <span className="text-sm"><strong>{applicant.name}</strong> · {punchTypes[row.punchType] || 'Ajuste de batida'} · {datetime.format(row.occurredAt.toDate())}</span>
+                <button className={button} type="button" onClick={() => { setEmployee(applicant.id); setFilter('pending'); setDecision(null); }}>Ver ajustes</button>
+              </li>
+            ))}</ul> : !queue.failures && <p className="mt-2 text-sm text-slate-600">Nenhum ajuste pendente neste mês e setor.</p>)}
+          </details>}
           {!target ? <p className="text-sm text-slate-600">Escolha o colaborador para carregar o espelho.</p>
             : read?.scope === scope && read.error ? <p role="alert">Falha ao carregar o espelho mensal.</p>
             : !rows ? <p className="text-sm text-slate-600">Carregando registros…</p>
             : <>
-              {!confirmedMonth && <p role="status" className="mb-3 text-sm text-slate-600">Aguardando sincronização para conferir os dias sem batida.</p>}
-              <div className="mb-4 flex flex-wrap gap-2" role="group" aria-label="Filtrar conferência mensal">
-                {[['all', 'Todos os dias'], ['pending', `Ajustes pendentes (${counters.pending})`], ['missing', `Dias escalados sem batida (${counters.missing})`]].map(([id, label]) =>
-                  <button key={id} type="button" disabled={id === 'missing' && !confirmedMonth} className={filter === id ? primary : button} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>)}
+              {scheduleRead?.target === target && scheduleRead.error ? <p role="alert">Não foi possível carregar a escala deste colaborador.</p>
+                : !complete && <p role="status" className="mb-3 text-sm text-slate-600">Aguardando a sincronização da escala, das ausências e das batidas.</p>}
+              {closureRead?.target === target && closureRead.error && <p role="alert">O fechamento e o saldo acumulado estão indisponíveis.</p>}
+              {complete && <div className="mb-4 rounded-xl bg-slate-50 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-bold">Fechamento e banco de horas</h3>
+                  <span className="rounded-lg bg-white px-3 py-1 text-sm font-semibold">{closed ? `Mês fechado · revisão ${closure.revision}` : closure ? 'Mês reaberto' : 'Mês em aberto'}</span>
+                </div>
+                <dl className="my-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  {Object.entries(summaryLabels).map(([key, label]) => <div key={key}>
+                    <dt className="text-sm text-slate-600">{label}</dt><dd className="font-semibold tabular-nums">{hours((closed ? closure.totals : totals)[key])}</dd>
+                  </div>)}
+                </dl>
+                {accumulated !== undefined && <p className="text-sm">Saldo acumulado dos meses fechados até esta competência <strong>{hours(accumulated)}</strong></p>}
+                <p className="mt-1 text-sm text-slate-600">Saldo operacional calculado pelas horas trabalhadas e justificadas, com base na escala publicada.</p>
+                {changedAfterClose && <p className="mt-2 text-sm font-semibold text-amber-800">Há dados novos depois do fechamento. O RH precisa reabrir e conferir o mês antes de exportar.</p>}
+                {isTeam && !closed && <p className="mt-2 text-sm text-slate-600">{month >= currentMonth ? 'O fechamento fica disponível após o fim do mês.'
+                  : pending || blockers ? `${pending} ajuste(s) pendente(s) e ${blockers} dia(s) com marcações ou faltas a resolver.`
+                    : days.some(date => !date.past) ? 'Aguarde o fim da jornada do último dia.' : !days.length ? 'Sem jornadas, batidas ou ausências para fechar.' : 'Revise as divergências antes de fechar.'}</p>}
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {isTeam && (closed
+                    ? <button className={button} disabled={saving || !closureRead?.ready} onClick={() => openDecision('open')} type="button">Reabrir mês</button>
+                    : <button className={primary} disabled={saving || !readyToClose} onClick={() => openDecision('closed')} type="button">Fechar mês</button>)}
+                  {isTeam && closed && <button className={button} disabled={changedAfterClose || !fingerprint || !closureRead?.ready} onClick={exportPayroll} type="button">Exportar resumo para folha</button>}
+                  {closure && <button className={button} onClick={loadClosureHistory} type="button">Histórico do fechamento</button>}
+                </div>
+                {history?.scope === scope && (history.error ? <p role="alert">Falha ao carregar o histórico.</p> : history.loading ? <p role="status">Carregando histórico…</p> :
+                  <ul className="mt-2 space-y-1 text-sm">{history.rows.map(item => <li className="break-words" key={item.revision}>
+                    {item.status === 'closed' ? 'Fechado' : 'Reaberto'} · {datetime.format(item.updatedAt.toDate())} · {employees.find(employee => employee.id === item.updatedBy)?.name || item.updatedBy} · {item.reason}
+                  </li>)}</ul>)}
+              </div>}
+              {activeDecision && <dialog ref={decisionDialog} onCancel={event => { event.preventDefault(); if (!saving) setDecision(null); }} className="fixed inset-0 z-50 m-auto max-h-[90vh] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-2xl border border-slate-300 bg-white p-5 text-slate-900 shadow-2xl" aria-labelledby="point-decision-title">
+                <form className="grid gap-3" onSubmit={submitDecision}>
+                  <h3 id="point-decision-title" className="font-bold">{{ approved: 'Aprovar ajuste', rejected: 'Recusar ajuste', closed: 'Fechar mês', open: 'Reabrir mês' }[decision.status]}</h3>
+                  <p className="text-sm text-slate-600">{person?.name} · {decision.row ? datetime.format(decision.row.occurredAt.toDate()) : month}</p>
+                  <label className="grid gap-1 text-sm font-medium">Motivo da decisão
+                    <textarea className={field} required minLength={4} maxLength={500} rows={3} value={decision.reason}
+                      onChange={event => setDecision({ ...decision, reason: event.target.value })} />
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    <button className={primary} type="submit" disabled={saving || decision.reason.trim().length < 4 || (decision.status === 'closed' && !readyToClose)}>Confirmar</button>
+                    <button className={button} type="button" disabled={saving} onClick={() => setDecision(null)}>Cancelar</button>
+                  </div>
+                </form>
+              </dialog>}
+              <div className="mb-4 flex flex-wrap items-end gap-3">
+                <label className="grid gap-1 text-sm font-medium">Mostrar
+                  <select className={field} value={filter} onChange={event => setFilter(event.target.value)}>
+                    <option value="all">Todos os dias</option>
+                    <option value="pending">Ajustes pendentes ({pending})</option>
+                    <option value="differences" disabled={!complete}>Todas as divergências ({days.filter(date => date.issues.length).length})</option>
+                    {Object.entries(pointIssues).map(([issue, label]) => <option key={issue} value={issue} disabled={!complete}>{label} ({days.filter(date => date.issues.includes(issue)).length})</option>)}
+                  </select>
+                </label>
               </div>
               {!visibleDays.length && <p className="text-sm text-slate-600">Nenhum dia neste filtro.</p>}
               {visibleDays.map(date => <section key={date.date} className="mb-3 rounded-xl border border-slate-200 p-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <h3 className="font-bold">{day.format(new Date(date.date + 'T12:00:00-03:00'))}</h3>
-                    {date.shifts.map(shift => <p key={shift.id} className="text-sm text-slate-600">
-                      {[shift.status, [shift.shiftStart, shift.shiftEnd].filter(Boolean).join(' às ')].filter(Boolean).join(' · ')}
-                    </p>)}
-                    {date.hasAbsence && <p className="text-sm text-slate-600">Ausência registrada na escala</p>}
-                    {date.missing && <p className="text-sm font-semibold text-amber-800">Escala publicada sem batida confirmada</p>}
+                    {date.issues.length > 0 && <ul className="mt-2 flex flex-wrap gap-2">
+                      {date.issues.map(issue => <li key={issue} className="rounded-lg bg-amber-50 px-2 py-1 text-sm font-semibold text-amber-900">{pointIssues[issue]}</li>)}
+                    </ul>}
                   </div>
                   {onCalendar && <button type="button" className={button} onClick={() => onCalendar(date.date)}>Ver dia na escala</button>}
                 </div>
-                <ul className="divide-y divide-slate-200">{date.records.map(row => (
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <div className="rounded-xl bg-slate-50 p-3">
+                    <h4 className="mb-2 text-sm font-bold">Previsto</h4>
+                    {date.planned.length ? <ul className="space-y-1 text-sm">{date.planned.map(mark => <li key={mark.type}>{punchTypes[mark.type]} · {clock.format(mark.at)}{calendar.format(mark.at) !== date.date ? ' (+1 dia)' : ''}</li>)}</ul>
+                      : <p className="text-sm text-slate-600">{date.shifts[0]?.status || 'Sem jornada publicada'}</p>}
+                    {date.attendance.map((item, index) => <p key={item.id || index} className="mt-2 text-sm text-slate-600">{attendanceLabel(item, medicalKinds)}</p>)}
+                    {date.past && complete && <p className="mt-2 text-sm text-slate-600">{hours(date.worked)} trabalhadas · {hours(date.justified)} justificadas</p>}
+                    {!isTeam && date.date <= today && complete && <div className="mt-2 flex flex-wrap gap-2">
+                      {date.missingMarks.length ? date.missingMarks.map(mark => <button type="button" className={button} key={mark.type}
+                        onClick={() => startAdjustment(date.date, mark)}>Ajustar {punchTypes[mark.type].toLocaleLowerCase('pt-BR')}</button>)
+                        : <button type="button" className={button} onClick={() => startAdjustment(date.date)}>Pedir ajuste deste dia</button>}
+                    </div>}
+                  </div>
+                  <div className="rounded-xl border border-slate-100 p-3">
+                    <h4 className="mb-2 text-sm font-bold">Registrado</h4>
+                    {!date.records.length && <p className="text-sm text-slate-600">Sem registros.</p>}
+                    <ul className="divide-y divide-slate-200">{date.records.map(row => (
                   <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
                     <div className="min-w-0">
-                      <p className="font-semibold">{time.format(row.occurredAt.toDate())}</p>
+                      <p className="font-semibold">{time.format(row.occurredAt.toDate())}{calendar.format(row.at) !== date.date ? ' (+1 dia)' : ''}</p>
                       {row.verification === 'webauthn' && <small>Verificada pelo aparelho</small>}
-                      <p className="break-words text-sm text-slate-600">{row.kind === 'punch' ? (punchTypes[row.punchType] || 'Batida original') : `Ajuste · ${states[row.status]} · ${row.reason}`}</p>
+                      <p className="break-words text-sm text-slate-600">{row.kind === 'punch' ? (punchTypes[row.punchType || row.inferredType] || 'Batida original') : `Ajuste · ${punchTypes[row.punchType || row.inferredType] || 'Sem tipo informado'} · ${states[row.status]} · ${row.reason}`}</p>
+                      {row.reviewReason && <p className="break-words text-sm text-slate-600">Motivo da decisão · {row.reviewReason}</p>}
                     </div>
                     {row.kind === 'punch' && !isTeam && <button type="button" className={button} onClick={() => receipt(row)}>Comprovante de teste</button>}
-                    {isTeam && row.status === 'pending' && <div className="flex gap-2">
-                      <button className={primary} type="button" disabled={saving} onClick={() => review(row, 'approved')}>Aprovar</button>
-                      <button className={button} type="button" disabled={saving} onClick={() => review(row, 'rejected')}>Recusar</button>
+                    {isTeam && !closed && row.status === 'pending' && <div className="flex gap-2">
+                      <button className={primary} type="button" disabled={saving} onClick={() => openDecision('approved', row)}>Aprovar</button>
+                      <button className={button} type="button" disabled={saving} onClick={() => openDecision('rejected', row)}>Recusar</button>
                     </div>}
                   </li>
-                ))}</ul>
+                    ))}</ul>
+                  </div>
+                </div>
               </section>)}
             </>}
         </div>

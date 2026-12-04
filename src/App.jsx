@@ -6363,7 +6363,7 @@ try {
   const confidentialPersonnel = Boolean(canUsePersonnel && (currentUser?.isAdmin || currentUser?.permissions?.personnelPrivate === true));
   const attendanceDb = dbUser?.uid === currentUser?.id && authScope.companyId === activeCompany?.id ? db : null;
   const privateAttendance = usePersonnelRows(attendanceDb, activeCompany?.id,
-    attendanceDb && confidentialPersonnel && ['management', 'dashboard', 'scale'].includes(activeTab) ? 'attendancePrivate' : '',
+    attendanceDb && confidentialPersonnel && ['management', 'dashboard', 'scale', 'time-pilot'].includes(activeTab) ? 'attendancePrivate' : '',
     `attendance-${liveDataAttempt}`, dbUser?.uid);
   const medicalKinds = new Map(privateAttendance.rows.map(({ id, kind }) => [id, kind]));
   const attendanceTime = `${String(todayObj.getHours()).padStart(2, '0')}:${String(todayObj.getMinutes()).padStart(2, '0')}`;
@@ -11731,7 +11731,8 @@ const handleDownload = async (fileUrl, fileName) => {
               <TimePilotWorkspace functionsClient={functionsClient} key={JSON.stringify([timePilotCompany, dbUser.uid, pointContext?.employee])} db={db}
                 initialEmployee={pointContext?.employee} appId={appId}
                 company={timePilotCompany} uid={dbUser.uid} employees={employeesList}
-                schedules={scheduleScopedSchedules} absences={scheduleScopedAbsences} departments={departmentsList} getDepartments={getUserDepts}
+                absences={absences} absencesReady={scheduleCoverageSources.companyId === timePilotCompany && scheduleCoverageSources.absences === 'ready'}
+                medicalKinds={confidentialPersonnel ? medicalKinds : null} departments={departmentsList} getDepartments={getUserDepts}
                 onCalendar={canOpenModule('scale') ? date => { setSelectedCalendarDay(date); setActiveTab('scale'); } : null}
                 onEmployee={canUsePersonnel && canOpenModule('management') ? person => { setActiveTab('management'); openTeamEmployeeView('hr-file', person.id); } : null}
                 admin={currentUser.isAdmin} canReview={canUsePersonnel}

@@ -4,7 +4,7 @@ import { ArrowUpRight, BellRing, Check, CircleHelp, Megaphone, Send, Sparkles, T
 const destinations = [
   ['dashboard', 'Visão geral'], ['announcements', 'Avisos e políticas'], ['sectors', 'Canais de setores'],
   ['polls', 'Enquetes e clima'], ['documents', 'Documentos'], ['scale', 'Escalas e calendário'],
-  ['productivity', 'Produtividade'], ['careers', 'Banco de talentos'], ['whistleblowing', 'Central de Denúncias'],
+  ['time-pilot', 'Ponto e jornada'], ['productivity', 'Produtividade'], ['careers', 'Banco de talentos'], ['whistleblowing', 'Central de Denúncias'],
 ];
 
 const dateLabel = value => {

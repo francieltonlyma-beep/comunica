@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
-import { collection, deleteDoc, doc, getDoc, getDocs, orderBy, query, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDoc, getDocs, orderBy, query, runTransaction, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
 
 const env = await initializeTestEnvironment({
   projectId: 'demo-comunica',
@@ -87,6 +87,46 @@ try {
   await assertSucceeds(setDoc(record(person, 'person', 'recent'), recent));
   await assertSucceeds(setDoc(record(person, 'person', 'entry'), { ...punch(), punchType: 'entry' }));
   await assertFails(setDoc(record(person, 'person', 'invalidtype'), { ...punch(), punchType: 'invalid' }));
+  const typed = record(person, 'person', 'typed');
+  const workStart = new Date(recent.occurredAt.toISOString().slice(0, 10) + 'T00:00:00Z');
+  const entryAdjustment = { ...recent, punchType: 'entry', workStart, occurredAt: new Date(workStart.getTime() - 1000) };
+  await assertFails(setDoc(typed, entryAdjustment));
+  await assertSucceeds(setDoc(typed, { ...entryAdjustment, workStart: new Date(recent.occurredAt.getTime() - 3600000), occurredAt: recent.occurredAt }));
+  await assertFails(updateDoc(record(hr, 'person', 'typed'), review('hr')));
+  await assertSucceeds(updateDoc(record(hr, 'person', 'typed'), { ...review('hr'), reviewReason: 'Horário confirmado' }));
+
+  const schedule = db => doc(db, base, 'schedules', 'person-shift');
+  await env.withSecurityRulesDisabled(context => setDoc(schedule(context.firestore()), { userId: 'person', dept: 'store' }));
+  const userSchedules = db => query(collection(db, base, 'schedules'), where('userId', '==', 'person'));
+  await assertSucceeds(getDocs(userSchedules(person)));
+  await assertSucceeds(getDocs(userSchedules(hr)));
+  await assertFails(getDocs(userSchedules(peer)));
+
+  const closure = (db, uid = 'person') => doc(db, base, 'timePilotUsers', uid, 'closures', '2026-01');
+  const history = (db, number, uid) => doc(closure(db, uid), 'history', String(number));
+  const totals = { planned: 480, worked: 300, justified: 120, balance: -60 };
+  const change = (uid, revision, status, values = totals) => ({
+    status, revision, totals: values, fingerprint: 'a'.repeat(64), updatedAt: serverTimestamp(), updatedBy: uid,
+    reason: revision === 1 ? 'Competência conferida' : 'Conferir lançamento',
+  });
+  const saveClosure = (db, payload, uid) => runTransaction(db, async tx => {
+    tx.set(closure(db, uid), payload);
+    tx.set(history(db, payload.revision, uid), payload);
+  });
+  await assertFails(setDoc(closure(hr), change('hr', 1, 'closed')));
+  await assertFails(saveClosure(person, change('person', 1, 'closed')));
+  await assertFails(saveClosure(hr, change('hr', 1, 'closed'), 'hr'));
+  await assertFails(saveClosure(hr, change('hr', 1, 'closed', { ...totals, balance: 0 })));
+  await assertSucceeds(saveClosure(hr, change('hr', 1, 'closed')));
+  await assertSucceeds(getDoc(closure(person)));
+  await assertFails(getDoc(closure(peer)));
+  await assertFails(updateDoc(history(hr, 1), { reason: 'Alterado' }));
+  await assertFails(saveClosure(hr, change('hr', 2, 'closed')));
+  await assertFails(saveClosure(hr, change('hr', 2, 'open', { ...totals, worked: 360, balance: 0 })));
+  await assertSucceeds(saveClosure(hr, change('hr', 2, 'open')));
+  await assertSucceeds(saveClosure(hr, change('hr', 3, 'closed')));
+  await assertSucceeds(getDoc(history(person, 1)));
+  await assertFails(getDoc(history(outside, 1)));
   await assertSucceeds(setDoc(config(support), pilot(supportId, false)));
   await assertFails(setDoc(record(person, 'person', 'disabled'), punch()));
   await assertSucceeds(getDoc(record(person, 'person', 'mark')));
