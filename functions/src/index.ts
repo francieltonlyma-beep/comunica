@@ -696,6 +696,48 @@ export const authorizePurchaseAttachmentRead = onCall({invoker:'public',maxInsta
   return {token,storagePath,name:String(attachment.data()?.name || 'documento')};
 });
 
+export const authorizeActivityAttachmentRead = onCall({invoker: 'public', maxInstances: 5}, async request => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Entre novamente para acessar o anexo.');
+  const {uid, token: claims} = request.auth;
+  const companyId = String(request.data?.companyId || '');
+  const activityId = String(request.data?.activityId || '');
+  const fileId = String(request.data?.fileId || '');
+  if (![companyId, activityId, fileId].every(value => /^[a-zA-Z0-9_-]{1,512}$/.test(value))) {
+    throw new HttpsError('invalid-argument', 'Anexo de atividade inválido.');
+  }
+  const database = getFirestore();
+  const base = `artifacts/comunica-salvador/public/data/companies/${companyId}`;
+  const support = uid === SUPPORT_UID;
+  if (!support && (claims.isDeveloper === true || claims.companyId !== companyId)) {
+    throw new HttpsError('permission-denied', 'Acesso à empresa não autorizado.');
+  }
+  const [company, profile, snapshot] = await Promise.all([
+    database.doc(base).get(),
+    database.doc(support ? `_platformSupport/${uid}` : `${base}/users/${uid}`).get(),
+    database.doc(`${base}/activities/${activityId}`).get(),
+  ]);
+  const activity = snapshot.data();
+  const administrator = support
+    ? profile.data()?.enabled === true && profile.data()?.appId === 'comunica-salvador'
+    : profile.data()?.isAdmin === true;
+  const involved = activity?.createdBy === uid || (Array.isArray(activity?.assigneeIds) && activity.assigneeIds.includes(uid))
+    || ['invited', 'accepted'].includes(activity?.collaborators?.[uid]?.status);
+  if (!company.exists || company.data()?.codeBlocked === true || !profile.exists || !activity
+    || (support ? !administrator : !administrator && !involved)) {
+    throw new HttpsError('permission-denied', 'Você não tem acesso a esta atividade.');
+  }
+  const attachment = Array.isArray(activity.attachments) ? activity.attachments.find(file => file?.id === fileId) : null;
+  const storagePath = String(attachment?.storagePath || '');
+  if (!storagePath.startsWith(`companies/${companyId}/users/`) ||
+      !/^companies\/[^/]+\/users\/[^/]+\/attachments\/[^/]+$/.test(storagePath)) {
+    throw new HttpsError('not-found', 'Anexo da atividade não encontrado.');
+  }
+  const token = await getAuth().createCustomToken(uid, {
+    activityReadId: activityId, activityReadPath: storagePath, activityReadPrivileged: administrator, activityReadUntil: Date.now() + 120_000,
+  });
+  return {token, storagePath, name: String(attachment.name || 'anexo')};
+});
+
 export const getLoginDirectory = onCall({invoker: "public"}, async (request) => {
   const appId = String(request.data?.appId || "");
   const company = await getCompanyByCode(appId, String(request.data?.companyCode || ""));

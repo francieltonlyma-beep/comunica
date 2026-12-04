@@ -1,5 +1,5 @@
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
-import { doc, setDoc } from 'firebase/firestore';
+import { doc, setDoc, updateDoc } from 'firebase/firestore';
 import { ref, uploadBytes, getBytes } from 'firebase/storage';
 import { readFileSync } from 'node:fs';
 
@@ -46,6 +46,33 @@ try {
   const other = env.authenticatedContext('other', {companyId, purchaseReadId: 'different', purchaseReadPath: path});
   await assertFails(getBytes(ref(other.storage(bucket), path)));
   console.log('PASS: upload e leitura exigem autorização para o pedido e arquivo exatos');
+
+  const activityId = 'activity-private';
+  const activityFile = '456-notes.txt';
+  const activityPath = `companies/${companyId}/users/${userId}/attachments/${activityFile}`;
+  const activityDoc = `artifacts/comunica-salvador/public/data/companies/${companyId}/activities/${activityId}`;
+  await env.withSecurityRulesDisabled(async context => {
+    await setDoc(doc(context.firestore(), activityDoc), { createdBy: userId, assigneeIds: ['responsible'], departmentId: 'finance' });
+  });
+  const activityUploader = env.authenticatedContext(userId, {
+    companyId, uploadAuthorized: true, uploadCompanyId: companyId, uploadFolder: 'attachments',
+    uploadFileName: activityFile, uploadSize: 3, uploadContentType: 'text/plain',
+  });
+  await assertSucceeds(uploadBytes(ref(activityUploader.storage(bucket), activityPath), new Uint8Array([1, 2, 3]),
+    { contentType: 'text/plain', customMetadata: { ownerUid: userId, activityId } }));
+  const activityClaims = { activityReadId: activityId, activityReadPath: activityPath, activityReadUntil: Date.now() + 120_000 };
+  const activityReader = (uid, claims = activityClaims) => ref(env.authenticatedContext(uid, claims).storage(bucket), activityPath);
+  await assertSucceeds(getBytes(activityReader('responsible')));
+  await assertFails(getBytes(activityReader('unrelated')));
+  await assertFails(getBytes(activityReader(userId, { ...activityClaims, activityReadPath: path })));
+  await assertFails(getBytes(activityReader(userId, { ...activityClaims, activityReadUntil: Date.now() - 1 })));
+  await env.withSecurityRulesDisabled(async context => {
+    await updateDoc(doc(context.firestore(), activityDoc), { assigneeIds: ['replacement'] });
+  });
+  await assertFails(getBytes(activityReader('responsible')));
+  await assertSucceeds(getBytes(activityReader('replacement')));
+  console.log('PASS: anexo da atividade verifica arquivo, prazo e envolvimento atual do colaborador.');
+
 } finally {
   await env.cleanup();
 }

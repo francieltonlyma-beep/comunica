@@ -105,14 +105,23 @@ service firebase.storage {
         || activity.get('collaborators', {}).get(uid, {}).get('status', '') in ['invited', 'accepted'];
     }
 
+    function authorizedActivityAttachmentRead(companyId, userId, fileName, activityId) {
+      return request.auth != null
+        && request.auth.token.get('activityReadId', '') == activityId
+        && request.auth.token.get('activityReadPath', '') == 'companies/' + companyId + '/users/' + userId + '/attachments/' + fileName
+        && request.auth.token.get('activityReadUntil', 0) > request.time.toMillis()
+        && companyCodeActive(companyId)
+        && (request.auth.token.get('activityReadPrivileged', false) == true
+          || activityAttachmentAudience(companyId, activityId));
+    }
+
     function canReadAttachment(companyId, userId, fileName) {
       let messageId = resource.metadata.get('messageId', '');
       let activityId = resource.metadata.get('activityId', '');
       let purchaseId = resource.metadata.get('purchaseId', '');
       return purchaseId != '' ? authorizedPurchaseRead(companyId,userId,fileName)
-        : activityId != '' ? activePlatformSupport() || activeAdmin(companyId)
-          || (activeEmployee(companyId) && firestore.exists(activityPath(companyId, activityId))
-            && activityAttachmentAudience(companyId, activityId))
+        : activityId != '' ? authorizedActivityAttachmentRead(companyId, userId, fileName, activityId)
+          || activePlatformSupport() || activeAdmin(companyId)
         : activePlatformSupport()
         || (activeEmployee(companyId) && resource.metadata.get('ownerUid', '') == request.auth.uid)
         || (activeEmployee(companyId) && messageId != '' && firestore.exists(messagePath(companyId, messageId))
