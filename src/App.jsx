@@ -668,6 +668,26 @@ function Workspace({ workspace, restartWorkspace }) {
   return dateString;
 };
 
+async function downloadWithTemporarySession({ token, storagePath, name }) {
+  const temporaryApp = initializeApp(firebaseConfig, `attachment-read-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+  try {
+    const temporaryAuth = getAuth(temporaryApp);
+    await setPersistence(temporaryAuth, inMemoryPersistence);
+    await signInWithCustomToken(temporaryAuth, token);
+    const data = await getBlob(ref(getStorage(temporaryApp), storagePath));
+    const url = URL.createObjectURL(data);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  } finally {
+    await deleteApp(temporaryApp);
+  }
+}
+
 const handleDownload = async (fileOrUrl, fallbackName = "anexo") => {
   let previewWindow = null;
   const waitForFileAccess = promise => new Promise((resolve, reject) => {
@@ -2732,18 +2752,7 @@ const getStatusEmTempoReal = (colaborador) => {
     const response = await authorize({ companyId: activeCompany.id, fileId: file.id, ...params });
     const {token,storagePath,name} = response.data || {};
     if (!token || !storagePath) throw new Error('O documento não está disponível para download.');
-    const temporaryApp = initializeApp(firebaseConfig,`attachment-read-${Date.now()}-${Math.random().toString(36).slice(2,10)}`);
-    try {
-      const temporaryAuth = getAuth(temporaryApp);
-      await setPersistence(temporaryAuth,inMemoryPersistence);
-      await signInWithCustomToken(temporaryAuth,token);
-      const data = await getBlob(ref(getStorage(temporaryApp),storagePath));
-      const url = URL.createObjectURL(data);
-      const link = document.createElement('a');
-      link.href = url; link.download = name || file.name || 'documento';
-      document.body.appendChild(link); link.click(); link.remove();
-      setTimeout(() => URL.revokeObjectURL(url),60000);
-    } finally { await deleteApp(temporaryApp); }
+    return downloadWithTemporarySession({ token, storagePath, name: name || file.name || 'documento' });
   };
 
   const downloadPurchaseAttachment = (file, purchaseId) =>
