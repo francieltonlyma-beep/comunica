@@ -22,7 +22,7 @@ const toneNames = { work: 'Presencial', remote: 'Home office', off: 'Folga', vac
 export default function ScheduleCalendar({
   companyName, today, selectedDate, onSelectDate, schedules, absences, events, employees, departments, getDepartments,
   currentUser, canManage, canManageSwapRequests = canManage, canWrite, deletingScheduleId, onDeleteSchedule, onEditSchedule, onSwapSchedule, onRequestSwap, swapRequests = [], swapRequestBusy = false, onSwapRequestAction, onReviewSwapRequest, onDeleteAbsence, canDeleteRecordedUnavailability, onDeleteEvent,
-  careerAgenda, onPlan, onAbsence, onEvent, onPresence, presence = [], modalOpen, formatDuration, onReviewRule,
+  careerAgenda, activityAgenda, onPlan, onAbsence, onEvent, onPresence, presence = [], modalOpen, formatDuration, onReviewRule,
   coverageHistory = null, coverageRequirements = [], coverageReady = true, coverageError = '', canConfigureCoverage = false, onSaveCoverage,
 }) {
   const [agendaOpen, setAgendaOpen] = useState(false);
@@ -107,6 +107,17 @@ export default function ScheduleCalendar({
     counts[tone] = (counts[tone] || 0) + 1;
     return counts;
   }, {});
+  const activityDates = [...new Set(dates.concat(selectedDate).map(date => date.slice(0, 7)))];
+  const activitiesByDate = (activityAgenda ? activityDates.flatMap(activityAgenda.forMonth) : [])
+    .filter(row => (department === 'all' || row.departmentIds.includes(department))
+      && (employee === 'all' || row.activity.assigneeIds.includes(employee)))
+    .reduce((grouped, row) => {
+      const date = row.activity.dueDate;
+      (grouped[date] ||= []).push(row);
+      return grouped;
+    }, {});
+  const dayActivities = (activitiesByDate[selectedDate] || [])
+    .filter(row => !detailEmployee || row.activity.assigneeIds.includes(detailEmployee));
   const chooseDate = (date, person = '', { keyboard = false } = {}) => {
     setDetailEmployee(person);
     onSelectDate(date);
@@ -219,14 +230,16 @@ export default function ScheduleCalendar({
                 const outside = view === 'month' && day.date.slice(0, 7) !== month;
                 const groups = Object.entries(day.schedules.reduce((result, item) => { const tone = scheduleTone(item.status); result[tone] = (result[tone] || 0) + 1; return result; }, {})).sort(([a], [b]) => Object.keys(toneNames).indexOf(a) - Object.keys(toneNames).indexOf(b));
                 const shown = view === 'week' ? 7 : 2;
-                const noData = !day.schedules.length && !(showAbsences && day.absences.length) && !(showEvents && day.events.length);
+                const activityCount = activitiesByDate[day.date]?.length || 0;
+                const noData = !activityCount && !day.schedules.length && !(showAbsences && day.absences.length) && !(showEvents && day.events.length);
                 return <button type="button" key={day.date} onClick={() => chooseDate(day.date)}
                   aria-pressed={selected} aria-current={day.date === today ? 'date' : undefined}
-                  aria-label={`${longDate(day.date)}: ${day.schedules.length} registros de escala${showAbsences ? `, ${day.absences.length} ausências` : ''}${showEvents ? `, ${day.events.length} eventos` : ''}`}
+                  aria-label={`${longDate(day.date)}: ${day.schedules.length} registros de escala${showAbsences ? `, ${day.absences.length} ausências` : ''}${showEvents ? `, ${day.events.length} eventos` : ''}${activityCount ? `, ${activityCount} atividade(s)` : ''}`}
                   className={`sc-day ${outside ? 'sc-outside' : ''} ${selected ? 'sc-selected' : ''} ${day.date === today ? 'sc-is-today' : ''}`}>
                   <span className="sc-day-top"><span className="sc-day-number">{Number(day.date.slice(-2))}</span>{day.date === today && <span className="sc-today-label">Hoje</span>}</span>
                   {showCoverage && coverageReady && day.coverage.status !== 'none' && <span className={`sc-coverage-badge sc-coverage-${day.coverage.status}`} title={day.coverage.status === 'shortage' ? `Faltam até ${day.coverage.missingMax} pessoas em uma faixa do dia` : day.coverage.status === 'unknown' ? 'Horários incompletos: revise a cobertura' : day.coverage.status === 'closed' ? 'Setor fechado' : 'Mínimo atendido em todas as faixas configuradas'}><span className="sc-coverage-wide">{day.coverage.status === 'shortage' ? `Faltam até ${day.coverage.missingMax}` : day.coverage.status === 'unknown' ? 'Revisar horários' : day.coverage.status === 'closed' ? 'Fechado' : 'Suficiente'}</span><span className="sc-coverage-compact">{day.coverage.status === 'shortage' ? `−${day.coverage.missingMax}` : day.coverage.status === 'unknown' ? '?' : day.coverage.status === 'closed' ? 'Fech.' : '✓'}</span></span>}
                   <span className="sc-day-groups">{groups.map(([tone, count]) => <span key={tone} className={`sc-count sc-${tone}`} title={`${count} · ${toneNames[tone]}`}><i />{count}<span>{toneNames[tone]}</span></span>)}</span>
+                  {activityCount > 0 && <span className="sc-count sc-event">{activityCount} atividade(s)</span>}
                   <span className="sc-mobile-markers">{showAbsences && day.absences.length > 0 && <span className="sc-count sc-absence"><Clock size={9} />{day.absences.length}</span>}{showEvents && day.events.length > 0 && <span className="sc-count sc-event"><CalendarCheck size={9} />{day.events.length}</span>}</span>
                   <span className="sc-day-entries">
                     {day.schedules.slice(0, shown).map(item => <span className={`sc-entry sc-${scheduleTone(item.status)}`} key={item.id}><i /> <span>{item.userName}</span>{view === 'week' && <small>{item.shiftStart || item.status}</small>}</span>)}
@@ -255,7 +268,7 @@ export default function ScheduleCalendar({
             {currentUser.isAdmin && <><button type="button" className="sc-button" onClick={() => openEvent(false)}>Criar evento</button><button type="button" className="sc-button" onClick={() => openEvent(true)}>Marcar feriado</button></>}
           </div>}
           <div className="sc-day-tabs">
-            {[['schedules', 'Escala', activeDay.schedules.length], ['coverage', 'Cobertura', activeCoverage.rules.length], ['absences', 'Ausências', activeDay.absences.length], ['events', 'Eventos', activeDay.events.length]].map(([key, label, count]) =>
+            {[['schedules', 'Escala', activeDay.schedules.length], ['coverage', 'Cobertura', activeCoverage.rules.length], ['absences', 'Ausências', activeDay.absences.length], ['events', 'Eventos', activeDay.events.length], ...(activityAgenda ? [['activities', 'Atividades', dayActivities.length]] : [])].map(([key, label, count]) =>
               <button type="button" key={key} aria-pressed={dayTab === key} onClick={() => showDayCategory(key)}>{label}<span>{count}</span></button>)}
           </div>
           <div className="sc-records">
@@ -277,6 +290,14 @@ export default function ScheduleCalendar({
               <div className="sc-record-title"><strong>{item.userName}</strong>{canWrite && (isRecordedUnavailability(item) ? canDeleteRecordedUnavailability : currentUser.isAdmin || (!isMissedWork(item) && String(item.userId) === String(currentUser.id))) && <button type="button" className="sc-icon-button" onClick={() => onDeleteAbsence(item.id, item.userId)} aria-label={`Remover ausência de ${item.userName}`}><Trash2 size={15} /></button>}</div>
               <p>{(isMissedWork(item) || (isRecordedUnavailability(item) && !item.startTime)) ? 'Dia inteiro' : `${item.startTime} – ${item.endTime}`}</p><p>{item.reason}</p>
             </article>) : <p className="sc-muted">Nenhuma ausência neste dia{hasFilters ? ' para os filtros selecionados' : ''}.</p>)}
+            {dayTab === 'activities' && activityAgenda && (dayActivities.length ? dayActivities.map(row => (
+              <article className="sc-record sc-event" key={row.key}>
+                <div className="sc-record-title"><strong>{row.subject}</strong></div>
+                <p>{row.projectedFrom ? 'Ocorrência prevista' : row.status === 'resolved' ? 'Concluída' : 'Prazo da atividade'}</p>
+                <p>{row.assignees.map(person => person.name).join(', ') || 'Sem responsável'}</p>
+                <button type="button" className="sc-link" onClick={() => activityAgenda.onOpen(row)}>Abrir atividade</button>
+              </article>
+            )) : <p className="sc-muted">Nenhuma atividade neste dia.</p>)}
             {dayTab === 'events' && (activeDay.events.length ? activeDay.events.map(item => <article className="sc-record sc-event" key={item.id}>
               <div className="sc-record-title"><strong>{item.title}</strong>{canWrite && currentUser.isAdmin && <button type="button" className="sc-icon-button" onClick={() => onDeleteEvent(item.id)} aria-label={`Cancelar evento ${item.title}`}><Trash2 size={15} /></button>}</div>
               <p>{item.location}</p><p>{item.description}</p>

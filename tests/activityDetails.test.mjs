@@ -18,7 +18,8 @@ test('activity details expose comments, files and history for both activity sour
 
 test('standalone activity attachments are bound to an existing tenant activity', () => {
   assert.match(storageRules, /function activityPath\(companyId, activityId\)/);
-  assert.match(storageRules, /firestore\.exists\(activityPath\(companyId, activityId\)\)/);
+  assert.match(storageRules, /firestore\.get\(activityPath\(companyId, activityId\)\)/);
+  assert.match(functionsSource, /export const authorizeActivityAttachmentRead = onCall/);
   assert.match(storageRules, /get\('activityId', ''\)\.matches\('\(activity\|recurring\)-\.\+'\)/);
   assert.match(app, /\{ activityId: row\.id \}/);
 });

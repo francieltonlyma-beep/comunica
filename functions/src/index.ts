@@ -696,6 +696,48 @@ export const authorizePurchaseAttachmentRead = onCall({invoker:'public',maxInsta
   return {token,storagePath,name:String(attachment.data()?.name || 'documento')};
 });
 
+export const authorizeActivityAttachmentRead = onCall({invoker: 'public', maxInstances: 5}, async request => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Entre novamente para acessar o anexo.');
+  const {uid, token: claims} = request.auth;
+  const companyId = String(request.data?.companyId || '');
+  const activityId = String(request.data?.activityId || '');
+  const fileId = String(request.data?.fileId || '');
+  if (![companyId, activityId, fileId].every(value => /^[a-zA-Z0-9_-]{1,512}$/.test(value))) {
+    throw new HttpsError('invalid-argument', 'Anexo de atividade inválido.');
+  }
+  const database = getFirestore();
+  const base = `artifacts/comunica-salvador/public/data/companies/${companyId}`;
+  const support = uid === SUPPORT_UID;
+  if (!support && (claims.isDeveloper === true || claims.companyId !== companyId)) {
+    throw new HttpsError('permission-denied', 'Acesso à empresa não autorizado.');
+  }
+  const [company, profile, snapshot] = await Promise.all([
+    database.doc(base).get(),
+    database.doc(support ? `_platformSupport/${uid}` : `${base}/users/${uid}`).get(),
+    database.doc(`${base}/activities/${activityId}`).get(),
+  ]);
+  const activity = snapshot.data();
+  const administrator = support
+    ? profile.data()?.enabled === true && profile.data()?.appId === 'comunica-salvador'
+    : profile.data()?.isAdmin === true;
+  const involved = activity?.createdBy === uid || (Array.isArray(activity?.assigneeIds) && activity.assigneeIds.includes(uid))
+    || ['invited', 'accepted'].includes(activity?.collaborators?.[uid]?.status);
+  if (!company.exists || company.data()?.codeBlocked === true || !profile.exists || !activity
+    || (support ? !administrator : !administrator && !involved)) {
+    throw new HttpsError('permission-denied', 'Você não tem acesso a esta atividade.');
+  }
+  const attachment = Array.isArray(activity.attachments) ? activity.attachments.find(file => file?.id === fileId) : null;
+  const storagePath = String(attachment?.storagePath || '');
+  if (!storagePath.startsWith(`companies/${companyId}/users/`) ||
+      !/^companies\/[^/]+\/users\/[^/]+\/attachments\/[^/]+$/.test(storagePath)) {
+    throw new HttpsError('not-found', 'Anexo da atividade não encontrado.');
+  }
+  const token = await getAuth().createCustomToken(uid, {
+    activityReadId: activityId, activityReadPath: storagePath, activityReadPrivileged: administrator, activityReadUntil: Date.now() + 120_000,
+  });
+  return {token, storagePath, name: String(attachment.name || 'anexo')};
+});
+
 export const getLoginDirectory = onCall({invoker: "public"}, async (request) => {
   const appId = String(request.data?.appId || "");
   const company = await getCompanyByCode(appId, String(request.data?.companyCode || ""));
@@ -1043,13 +1085,14 @@ type MessageActivityData = {
   attachmentCount: number;
 };
 
-type ActivityRecurrenceData = {frequency: 'none' | 'daily' | 'weekly' | 'monthly'; interval: number};
+type ActivityRecurrenceData = {frequency: 'none' | 'daily' | 'weekly' | 'monthly'; interval: number; anchorDay: number};
 
 const activityRecurrenceData = (value: unknown): ActivityRecurrenceData => {
   const recurrence = value && typeof value === 'object' ? value as Record<string, unknown> : {};
   const frequency = ['daily', 'weekly', 'monthly'].includes(String(recurrence.frequency || ''))
     ? String(recurrence.frequency) as ActivityRecurrenceData['frequency'] : 'none';
-  return {frequency, interval: Math.max(1, Math.min(12, Number(recurrence.interval) || 1))};
+  return {frequency, interval: Math.max(1, Math.min(12, Math.trunc(Number(recurrence.interval)) || 1)),
+    anchorDay: Math.max(0, Math.min(31, Math.trunc(Number(recurrence.anchorDay)) || 0))};
 };
 
 const nextRecurringActivityDate = (dueDate: string, recurrenceValue: unknown) => {
@@ -1065,7 +1108,7 @@ const nextRecurringActivityDate = (dueDate: string, recurrenceValue: unknown) =>
     const targetYear = date.getUTCFullYear() + Math.floor(targetMonth / 12);
     const normalizedMonth = ((targetMonth % 12) + 12) % 12;
     const lastDay = new Date(Date.UTC(targetYear, normalizedMonth + 1, 0)).getUTCDate();
-    date.setUTCFullYear(targetYear, normalizedMonth, Math.min(day, lastDay));
+    date.setUTCFullYear(targetYear, normalizedMonth, Math.min(recurrence.anchorDay || day, lastDay));
   }
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
 };
@@ -1079,7 +1122,10 @@ const recurringActivityPayload = (activityValue: unknown, nextDueDate: string, s
   }).filter((item) => item.text).slice(0, 30) : [];
   return {
     ...activity,
-    status: 'pending', dueDate: nextDueDate, checklist, comments: [], attachments: [], collaborators: {},
+    status: 'pending', dueDate: nextDueDate, checklist, comments: [], attachments: [],
+    collaborators: Object.fromEntries(Object.entries(activity.collaborators || {}).filter(([, person]) => person?.status === 'accepted')),
+    recurrence: {...activityRecurrenceData(activity.recurrence),
+      anchorDay: activityRecurrenceData(activity.recurrence).anchorDay || Number(String(activity.dueDate || '').slice(-2)) || 0},
     history: [{
       id: `history-${now}-recurrence`, type: 'created',
       text: 'Próxima ocorrência criada automaticamente', actorId: '', actorName: 'Comunica', timestamp: now,
@@ -1373,7 +1419,6 @@ export const notifyStandaloneActivityCreated = onDocumentCreated(
     await sendActivityPush({
       database: getFirestore(), appId: event.params.appId, companyId: event.params.companyId,
       recipientIds: activity.assigneeIds, actorId: activity.createdBy,
-      recipientFilter: assigned ? undefined : profile => profile.isDeveloper !== true,
       title: assigned ? '📋 Nova atividade avulsa atribuída a você' : '📋 Nova atividade disponível',
       body: String(content.title || 'Atividade na Central de Serviços'),
       type: 'activity_assignment', threadId: '', messageId: event.params.activityId,

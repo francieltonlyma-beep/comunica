@@ -97,17 +97,37 @@ service firebase.storage {
           && documentAudience(companyId, firestore.get(documentPath(companyId, documentId)).data));
     }
 
+    function activityAttachmentAudience(companyId, activityId) {
+      let activity = firestore.get(activityPath(companyId, activityId)).data;
+      let uid = request.auth.uid;
+      return activity.get('createdBy', '') == uid
+        || uid in activity.get('assigneeIds', [])
+        || activity.get('collaborators', {}).get(uid, {}).get('status', '') in ['invited', 'accepted'];
+    }
+
+    function authorizedActivityAttachmentRead(companyId, userId, fileName, activityId) {
+      return request.auth != null
+        && request.auth.token.get('activityReadId', '') == activityId
+        && request.auth.token.get('activityReadPath', '') == 'companies/' + companyId + '/users/' + userId + '/attachments/' + fileName
+        && request.auth.token.get('activityReadUntil', 0) > request.time.toMillis()
+        && companyCodeActive(companyId)
+        && (request.auth.token.get('activityReadPrivileged', false) == true
+          || activityAttachmentAudience(companyId, activityId));
+    }
+
     function canReadAttachment(companyId, userId, fileName) {
       let messageId = resource.metadata.get('messageId', '');
       let activityId = resource.metadata.get('activityId', '');
       let purchaseId = resource.metadata.get('purchaseId', '');
-      return purchaseId != '' ? authorizedPurchaseRead(companyId,userId,fileName) : activePlatformSupport()
+      return purchaseId != '' ? authorizedPurchaseRead(companyId,userId,fileName)
+        : activityId != '' ? authorizedActivityAttachmentRead(companyId, userId, fileName, activityId)
+          || activePlatformSupport() || activeAdmin(companyId)
+        : activePlatformSupport()
         || (activeEmployee(companyId) && resource.metadata.get('ownerUid', '') == request.auth.uid)
         || (activeEmployee(companyId) && messageId != '' && firestore.exists(messagePath(companyId, messageId))
           && (request.auth.uid in firestore.get(messagePath(companyId, messageId)).data.get('participants', [])
             || firestore.get(messagePath(companyId, messageId)).data.get('senderId', '') == request.auth.uid
-            || firestore.get(messagePath(companyId, messageId)).data.get('receiverId', '') == request.auth.uid))
-        || (activeEmployee(companyId) && activityId != '' && firestore.exists(activityPath(companyId, activityId)));
+            || firestore.get(messagePath(companyId, messageId)).data.get('receiverId', '') == request.auth.uid));
     }
 
     function businessFileType() {
