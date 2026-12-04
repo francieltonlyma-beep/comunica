@@ -669,7 +669,7 @@ function Workspace({ workspace, restartWorkspace }) {
 };
 
 async function downloadWithTemporarySession({ token, storagePath, name }) {
-  const temporaryApp = initializeApp(firebaseConfig, `attachment-read-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+  const temporaryApp = initializeApp(firebaseConfig, `attachment-read-${globalThis.crypto.randomUUID()}`);
   try {
     const temporaryAuth = getAuth(temporaryApp);
     await setPersistence(temporaryAuth, inMemoryPersistence);
