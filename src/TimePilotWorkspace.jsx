@@ -30,7 +30,7 @@ function monthBounds(month) {
 
 const clock = new Intl.DateTimeFormat('pt-BR', { timeZone: zone, hourCycle: 'h23', hour: '2-digit', minute: '2-digit' });
 const summaryLabels = { planned: 'Previstas', worked: 'Trabalhadas', justified: 'Justificadas', balance: 'Saldo do mês' };
-const blockingIssues = new Set(['missing', 'entry', 'exit', 'break', 'sequence', 'absence']);
+const blockingIssues = new Set(['missing', 'entry', 'exit', 'break', 'sequence', 'absence', 'leave']);
 
 function hours(minutes) {
   const total = Math.abs(minutes);

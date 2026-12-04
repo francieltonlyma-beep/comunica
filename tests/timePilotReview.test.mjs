@@ -98,3 +98,16 @@ test('marca atraso, saída antecipada e batida em folga somente após sincroniza
   assert.deepEqual(buildPointDays(settings).map(day => day.issues), [['off'], ['late', 'early']]);
   assert.deepEqual(buildPointDays({ ...settings, scheduleReady: false }).map(day => day.issues), [[], []]);
 });
+
+test('declaração no meio do turno divide a duração sem duplicar horas', () => {
+  const [day] = buildPointDays({
+    ...monthSettings,
+    schedules: [dayShift('2026-11-10')],
+    rows: [mark('2026-11-10T08:00', 'entry'), mark('2026-11-10T17:00', 'exit')],
+    absences: [{ userId: employee, type: 'unavailable', startDate: '2026-11-10', endDate: '2026-11-10', startTime: '09:00', endTime: '11:00' }],
+  });
+  assert.deepEqual(day.issues, []);
+  assert.equal(day.worked, 420);
+  assert.equal(day.justified, 120);
+  assert.equal(day.balance, 0);
+});

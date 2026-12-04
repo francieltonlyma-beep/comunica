@@ -16,6 +16,7 @@ export const pointIssues = {
   unscheduled: 'Batida sem jornada publicada',
   sequence: 'Sequência de batidas para conferir',
   absence: 'Batida em dia com falta registrada',
+  leave: 'Batida durante afastamento integral',
 };
 const minute = 60000;
 const at = (date, time = '00:00') => Date.parse(date + 'T' + time + ':00-03:00');
@@ -46,7 +47,7 @@ function periodsFor(date, end, absences) {
   return dates.flatMap(day => absences.filter(row => includesDate(row, day)).flatMap(row => {
     const start = at(day, row.startTime || '00:00');
     const finish = row.endTime ? at(day, row.endTime) : at(shiftCalendarDate(day, 1));
-    return start < finish ? [{ start, end: finish, missed: isMissedWork(row) }] : [];
+    return start < finish ? [{ start, end: finish, missed: isMissedWork(row), partial: Boolean(row.startTime && row.endTime) }] : [];
   }));
 }
 
@@ -149,11 +150,16 @@ export function buildPointDays({ month, today, now = at(today), rows, schedules,
     const pending = records.filter(row => row.kind === 'adjustment' && row.status === 'pending').length;
     const { intervals, inconsistent, open } = workedPeriods(marks);
     const plannedMinutes = planned.length ? (end - planned[0].at - (planned.length === 4 ? planned[2].at - planned[1].at : 0)) / minute : 0;
-    const worked = Math.floor(intervals.reduce((sum, row) => sum + row.end - row.start, 0) / minute);
-    const justified = Math.floor(justifiedDuration(planned, periods, intervals));
+    const recordedMinutes = intervals.reduce((sum, row) => sum + row.end - row.start, 0) / minute;
+    const partial = periods.filter(row => row.partial && !row.missed);
+    const coveredWork = justifiedDuration(planned, partial, []) - justifiedDuration(planned, partial, intervals);
+    const worked = Math.floor(recordedMinutes - coveredWork);
+    const justified = Math.floor(justifiedDuration(planned, periods, intervals) + coveredWork);
     const missed = justifiedDuration(planned, periods.filter(row => row.missed).map(row => ({ ...row, missed: false })), []);
     const past = end ? now > end : date < today;
-    const expected = planned.filter(mark => !periods.some(period => period.start <= mark.at && mark.at < period.end));
+    const expected = planned.filter(mark => !periods.some(period => mark.type === 'exit'
+      ? period.start < mark.at && mark.at <= period.end
+      : period.start <= mark.at && mark.at < period.end));
     const types = new Set(marks.map(row => row.punchType || row.inferredType));
     const missingMarks = expected.filter(mark => !types.has(mark.type));
     const issues = [];
@@ -165,12 +171,13 @@ export function buildPointDays({ month, today, now = at(today), rows, schedules,
       const entry = marks.find(row => (row.punchType || row.inferredType) === 'entry');
       const exit = marks.findLast(row => (row.punchType || row.inferredType) === 'exit');
       const entryLimit = Math.max(planned[0]?.at || 0, ...periods.filter(row => row.start <= planned[0]?.at && planned[0]?.at < row.end).map(row => row.end));
-      const exitLimit = Math.min(end ?? Infinity, ...periods.filter(row => row.start <= end && end < row.end).map(row => row.start));
+      const exitLimit = Math.min(end ?? Infinity, ...periods.filter(row => row.start < end && end <= row.end).map(row => row.start));
       if (planned.length && entry && entry.at - entryLimit >= minute) issues.push('late');
       if (end && exit && exitLimit - exit.at >= minute) issues.push('early');
       if (!planned.length && marks.length) issues.push(dayShifts.some(row => scheduleTone(row.status) === 'off') ? 'off' : 'unscheduled');
       if (inconsistent || (open && !missingMarks.some(mark => mark.type === 'breakStart' || mark.type === 'exit')) || (!planned.length && marks.length && (!types.has('entry') || !types.has('exit')))) issues.push('sequence');
       if (missed && marks.length) issues.push('absence');
+      if (periods.some(period => !period.missed && !period.partial && marks.some(row => period.start <= row.at && row.at < period.end))) issues.push('leave');
     }
     days.push({
       date, records: records.reverse(), shifts: dayShifts, attendance, planned, pending, confirmed: marks.length,

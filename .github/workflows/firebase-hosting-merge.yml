@@ -106,3 +106,8 @@ jobs:
           projectId: comunica-salvador
           channelId: live
 
+      - name: Publish Ponto e Jornada release note
+        working-directory: functions
+        env:
+          GCLOUD_PROJECT: comunica-salvador
+        run: node scripts/publish-point-update.cjs
