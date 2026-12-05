@@ -22,6 +22,7 @@ function publicationContext(saved = true) {
   const rows = ['2026-11-02', '2026-11-03', '2026-11-04'].map(date => ({ key: 'u-' + date, userId: 'u', userName: 'Pessoa', dept: 'op', date, weekKey: '2026-11-02', status: 'Presencial', shiftStart: '08:00', shiftEnd: '17:00', breakStart: '12:00', breakEnd: '13:00', breakMinutes: 60, extraHours: 0 }));
   const context = {
     crypto: webcrypto, dbUser: { uid: 'admin' }, absences: [], buildCoverageApproval, scheduleDraftHash, serverTimestamp: () => 'server-time', isSavingScheduleProposal: false, isScheduleManager: true, currentUser: { isAdmin: true, name: 'Admin' },
+    scheduleScope: { allDepartments: true, departmentIds: ['op'] },
     scheduleAccessProfile: {}, schedulePlanningDataReady: () => true,
     automaticScheduleRules: { name: 'Regra padrão da empresa', version: 1, restEveryDays: 7, workDaysPerWeek: 5, minRestHours: 11, maxDailyHours: 12, maxWeeklyHours: 44, maxExtraHoursPerDay: 2, limitSeverity: 'blocking' },
     automaticScheduleInput: 'same', automaticScheduleProposalInput: 'same',
@@ -231,5 +232,17 @@ test('autorização e escalas são atômicas e uma mudança de regras aborta a g
       { collection: 'scheduleCoverageApprovals', id: 'approval', data: { reason: 'Justificativa de teste' } },
     ], 'Falha', { companyId: 'company', history: state.source, replaced: state.source, ...(options.rulesVersion ? { rulesVersion: options.rulesVersion } : {}) });
     assert.equal(saved, false); assert.equal(state.committed.length, 0);
+  }
+});
+
+test('gestor publica no setor autorizado e bloqueia toda a proposta se houver outro setor', async () => {
+  for (const outside of [false, true]) {
+    const state = publicationContext();
+    state.context.currentUser = { isAdmin: false, name: 'Gerente' };
+    state.context.scheduleScope = { allDepartments: false, departmentIds: ['op'] };
+    if (outside) state.context.automaticScheduleProposal[0].dept = 'outro';
+    await extract('saveAutomaticScheduleProposal', 'saveBulkSchedule', state.context)();
+    assert.equal(state.writes.length, outside ? 0 : 1);
+    if (outside) assert.match(state.notifications[0], /fora dos setores autorizados/);
   }
 });

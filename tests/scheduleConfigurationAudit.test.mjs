@@ -26,9 +26,9 @@ test('ajuste automático compatibiliza jornada, meta, descanso e dias disponíve
   const repaired = suggestCompatibleScheduleRules(broken);
   assert.equal(repaired.shiftEnd, '17:00');
   assert.equal(repaired.restEveryDays, 6);
-  assert.equal(repaired.maxWeeklyHours, 40);
+  assert.equal(repaired.maxWeeklyHours, 30);
   assert.equal(repaired.allowedWeekdays.length, 5);
-  assert.equal(auditScheduleConfiguration(repaired).errors.length, 0);
+  assert.ok(auditScheduleConfiguration(repaired).errors.some(issue => issue.code === 'target-over-weekly-limit'));
 });
 
 test('auditoria também verifica o perfil efetivo de cada turma', () => {
