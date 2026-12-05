@@ -45,7 +45,7 @@ test('Firebase limita leitura e escrita de escalas ao setor do gestor', () => {
   const rules = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
   assert.match(rules, /function scheduleDepartmentInScope/);
   assert.match(rules, /kind == 'schedules'[\s\S]*scheduleDepartmentInScope\(app, company, resource\.data\)/);
-  assert.match(rules, /scheduleWriteDepartmentInScope\(app, company, request\.resource\.data\)/);
+  assert.ok(rules.includes("allow update: if kind == 'schedules' && canWriteSchedules(app, company, [resource.data.get('dept', ''), request.resource.data.get('dept', '')])"));
 });
 
 test('escopo individual da loja permite planejar os setores escolhidos', () => {
