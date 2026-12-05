@@ -585,7 +585,7 @@ service cloud.firestore {
       return manages(app, company) || (member(company)
         && get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data.get('role', '').lower().matches('.*(encarregado.*produ|produ.*encarregado).*'));
     }
-    function scheduleManagerRole(role) { return role.lower().matches('.*(coordenador|encarregado|supervis|diretor|gestor|gest[aã]o|rh).*'); }
+    function scheduleManagerRole(role) { return role.lower().matches('.*(coordenador|encarregado|supervis|diretor|gerente|gestor|gest[aã]o|rh).*'); }
     function scheduleManager(app, company) {
       let role = get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data.get('role', '');
       return manages(app, company) || (member(company) && scheduleManagerRole(role));

@@ -29,6 +29,7 @@ try {
   const manager = auth('manager');
   const publish = (db, name, dept) => setDoc(schedule(db, name), { dept, userId: 'employee' });
   const list = (db, sectors) => getDocs(query(collection(db, base, 'schedules'), where('dept', 'in', sectors)));
+  await assertSucceeds(publish(manager, 'own-sector', 'vila'));
   await assertFails(publish(manager, 'before-grant', 'sales'));
   await assertFails(updateDoc(profile(manager, 'manager'), { scheduleDepartmentIds: ['vila', 'sales'] }));
   await assertSucceeds(updateDoc(profile(auth('admin'), 'manager'), { scheduleDepartmentIds: ['vila', 'sales'] }));
