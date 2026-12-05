@@ -585,7 +585,14 @@ service cloud.firestore {
       return manages(app, company) || (member(company)
         && get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data.get('role', '').lower().matches('.*(encarregado.*produ|produ.*encarregado).*'));
     }
-    function scheduleManagerRole(role) { return role.lower().matches('.*(coordenador|encarregado|supervis|diretor|gerente|gestor|gest[aã]o|rh).*'); }
+    function scheduleManagerRole(role) { return role.lower().matches('.*(coordenador|encarregado|supervis|diretor|gestor|gest[aã]o|rh).*'); }
+    function schedulePlanningRole(role) {
+      return scheduleManagerRole(role) || role.lower().matches('.*gerente.*');
+    }
+    function schedulePlanningManager(app, company) {
+      let role = get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data.get('role', '');
+      return manages(app, company) || (member(company) && schedulePlanningRole(role));
+    }
     function scheduleManager(app, company) {
       let role = get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data.get('role', '');
       return manages(app, company) || (member(company) && scheduleManagerRole(role));
@@ -612,7 +619,7 @@ service cloud.firestore {
       return profile.get('isAdmin', false) == true || (
         permissions.get('canEdit', true) == true && permissions.get('canManageCalendar', true) == true
         && !('' in departments) && (delegated.size() > 0 ? departments.hasOnly(delegated)
-          : scheduleManagerRole(profile.get('role', '')) && departments.hasOnly(
+          : schedulePlanningRole(profile.get('role', '')) && departments.hasOnly(
             profile.get('depts', []).concat(profile.get('departments', []))
               .concat([profile.get('dept', ''), profile.get('department', '')]))));
     }
@@ -821,7 +828,7 @@ service cloud.firestore {
         }
       }
       match /users/{uid}/scheduleDrafts/{draftId} {
-        function ownsDraft() { return request.auth != null && request.auth.uid == uid && ((scheduleManager(app, company) && canManageCalendar(app, company)) || delegatedSchedulePublisher(app, company)); }
+        function ownsDraft() { return request.auth != null && request.auth.uid == uid && ((schedulePlanningManager(app, company) && canManageCalendar(app, company)) || delegatedSchedulePublisher(app, company)); }
         function canReadDraft() { return ownsDraft() || (request.auth != null && manages(app, company)); }
         allow read: if canReadDraft();
         allow create: if ownsDraft() && validScheduleDraft(request.resource.data) && scheduleDraftInScope(app, company, request.resource.data);
@@ -899,7 +906,7 @@ service cloud.firestore {
           || (delegatedSchedulePublisher(app, company) && resource.data.get('dept', '') in schedulePublicationDepartments(app, company))
           || (app == 'comunica-salvador' && member(company) && timePilotEnabled()
             && (resource.data.userId == request.auth.uid || personnelAccess(false))));
-        allow read: if kind == 'scheduleSwapRequests' && access(company) && ((scheduleManager(app, company) && canManageCalendar(app, company))
+        allow read: if kind == 'scheduleSwapRequests' && access(company) && ((schedulePlanningManager(app, company) && canManageCalendar(app, company))
           || resource.data.get('requesterId', '') == request.auth.uid || resource.data.get('targetUserId', '') == request.auth.uid);
         allow read: if kind == 'documents' && documentAudience(app, company, resource.data);
         allow read: if kind == 'applications' && (support() || careerManager(app, company));
@@ -916,7 +923,7 @@ service cloud.firestore {
         allow write: if kind == 'settings' && id == 'whistleblowing-poster' && member(company)
           && get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data.get('permissions', {}).get('tabs', {}).get('whistleblowing', false) == true;
         allow create, update: if kind == 'settings' && id == 'schedule-rules'
-          && scheduleManager(app, company) && canManageScheduleRules(app, company) && canEdit(app, company)
+          && schedulePlanningManager(app, company) && canManageScheduleRules(app, company) && canEdit(app, company)
           && (manages(app, company) || (exists(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/settings/$(id))
             && request.resource.data.get('coverageRequirements', []) == resource.data.get('coverageRequirements', [])));
         allow create: if kind == 'schedules' && canWriteSchedules(app, company, [request.resource.data.get('dept', '')]);
@@ -944,7 +951,7 @@ service cloud.firestore {
             && request.resource.data.get('status', '') == 'cancelled'
             && request.resource.data.get('cancelledById', '') == request.auth.uid && request.resource.data.get('updatedAt', 0) is int
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'cancelledAt', 'cancelledById']))
-          || (resource.data.get('status', '') == 'pending_manager' && scheduleManager(app, company) && canManageCalendar(app, company)
+          || (resource.data.get('status', '') == 'pending_manager' && schedulePlanningManager(app, company) && canManageCalendar(app, company)
             && request.resource.data.get('status', '') in ['approved', 'rejected']
             && request.resource.data.get('reviewedById', '') == request.auth.uid && request.resource.data.get('updatedAt', 0) is int
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'reviewedAt', 'reviewedById', 'reviewedByName', 'decisionNote']))
