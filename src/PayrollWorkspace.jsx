@@ -3,6 +3,7 @@ import { collection, doc, onSnapshot, runTransaction, serverTimestamp } from 'fi
 import PurchaseSelect from './PurchaseSelect.jsx';
 import { emptyPayroll, payrollFields, payrollTotals, validPayroll } from './payrollModel.js';
 import { payrollWorkbook } from './payrollExcel.js';
+import PayrollBatchReview from './PayrollBatchReview.jsx';
 import PayrollSpreadsheetImport from './PayrollSpreadsheetImport.jsx';
 
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -129,6 +130,7 @@ export default function PayrollWorkspace({ db, company, uid, employees, today })
     <div className="flex flex-wrap items-center gap-3"><button type="button" onClick={exportExcel} disabled={!recordsReady || !savedCount || exporting}
       className="rounded-xl border border-blue-400 px-4 py-2 font-semibold text-blue-800 disabled:opacity-50 dark:text-blue-300">{exporting ? 'Gerando Excel…' : 'Exportar Excel'}</button>
       <span className="text-sm text-slate-600 dark:text-slate-300">{savedCount} apurações salvas nesta competência · resumo e rubricas</span></div>
+    {recordsReady && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) && <PayrollBatchReview key={company + month} {...{ db, company, uid, month, employees, records }} />}
     <form onSubmit={save} className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-2">
         <label>Competência<input required type="month" value={month} onChange={e => choose(person, e.target.value)} className={fieldClass} /></label>
