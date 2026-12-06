@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { emptyPayroll } from '../../src/payrollModel.js';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import {
@@ -160,6 +161,25 @@ try {
   await assertSucceeds(saveReview('hr', 4, { nextDate: '2026-12-30', status: 'scheduled', decision: 'raise' }, 'schedule'));
   await assertFails(updateDoc(ref(client('hr'), reviewPath + '/history/1'), { note: 'Editar histórico' }));
   const salaryPath = role => 'salaryPlans/' + role;
+  const payrollPath = 'payrollCycles/person_2026-10';
+  function savePayroll(uid, revision, values = { ...emptyPayroll, base: '2000' }, writeHistory = true) {
+    const db = client(uid), batch = writeBatch(db);
+    const data = { person: 'person', month: '2026-10', values, note: 'Fechamento', revision,
+      updatedBy: uid, updatedAt: serverTimestamp() };
+    batch.set(ref(db, payrollPath), data);
+    if (writeHistory) batch.set(ref(db, payrollPath + '/history/' + revision), data);
+    return batch.commit();
+  }
+  await assertFails(savePayroll('general', 1));
+  await assertFails(savePayroll('hr', 1, { ...emptyPayroll, base: '-1' }));
+  await assertFails(savePayroll('hr', 1, { ...emptyPayroll, base: '2000' }, false));
+  await assertSucceeds(savePayroll('hr', 1));
+  await assertSucceeds(savePayroll('admin', 2));
+  await assertFails(savePayroll('hr', 2));
+  await assertFails(updateDoc(ref(client('hr'), payrollPath + '/history/1'), { note: 'Alterado' }));
+  await assertFails(getDoc(ref(client('general'), payrollPath)));
+  await assertFails(getDoc(ref(client('hr', 'other'), payrollPath)));
+  await assertSucceeds(getDoc(ref(client('admin'), payrollPath + '/history/1')));
   const rolePath = role => 'roles/' + role;
   const salaryPlan = {
     active: true, supervisor: '', effective: '2026-11-26', cct: '1800', minimum: '', base: '2000',

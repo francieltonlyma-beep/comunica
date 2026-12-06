@@ -1261,6 +1261,68 @@ service cloud.firestore {
           && changeId == request.resource.data.person + '_' + request.resource.data.effective
           && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;
       }
+      function payrollMoney(value) {
+        return value is string && (value == '' ||
+          value.matches('^(0|[1-9][0-9]{0,7})([.][0-9]{1,2})?$'));
+      }
+      function validPayrollCycle(d, employee, period) {
+        return d.keys().hasOnly(['person','month','values','note','revision','updatedBy','updatedAt'])
+          && d.person == employee && d.month == period
+          && period.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')
+          && exists(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(employee))
+          && d.note is string && d.note.size() <= 1500
+          && d.values is map && d.values.keys().hasOnly(['base','functionBonus','cashBonus','hazard','night','sunday','workedDayOff','holiday','attendance','commission','salesBonus','award','supplement','unregisteredDays','otherEarning','absence','cashDifference','transport','union','health','alimony','purchases','pharmacy','credit','advance','advanceOutside','inss','irrf','otherDeduction','fgts','employerInss','thirteenth','vacation','otherEmployer'])
+          && d.values.keys().hasAll(['base','functionBonus','cashBonus','hazard','night','sunday','workedDayOff','holiday','attendance','commission','salesBonus','award','supplement','unregisteredDays','otherEarning','absence','cashDifference','transport','union','health','alimony','purchases','pharmacy','credit','advance','advanceOutside','inss','irrf','otherDeduction','fgts','employerInss','thirteenth','vacation','otherEmployer'])
+          && payrollMoney(d.values.base)
+          && payrollMoney(d.values.functionBonus)
+          && payrollMoney(d.values.cashBonus)
+          && payrollMoney(d.values.hazard)
+          && payrollMoney(d.values.night)
+          && payrollMoney(d.values.sunday)
+          && payrollMoney(d.values.workedDayOff)
+          && payrollMoney(d.values.holiday)
+          && payrollMoney(d.values.attendance)
+          && payrollMoney(d.values.commission)
+          && payrollMoney(d.values.salesBonus)
+          && payrollMoney(d.values.award)
+          && payrollMoney(d.values.supplement)
+          && payrollMoney(d.values.unregisteredDays)
+          && payrollMoney(d.values.otherEarning)
+          && payrollMoney(d.values.absence)
+          && payrollMoney(d.values.cashDifference)
+          && payrollMoney(d.values.transport)
+          && payrollMoney(d.values.union)
+          && payrollMoney(d.values.health)
+          && payrollMoney(d.values.alimony)
+          && payrollMoney(d.values.purchases)
+          && payrollMoney(d.values.pharmacy)
+          && payrollMoney(d.values.credit)
+          && payrollMoney(d.values.advance)
+          && payrollMoney(d.values.advanceOutside)
+          && payrollMoney(d.values.inss)
+          && payrollMoney(d.values.irrf)
+          && payrollMoney(d.values.otherDeduction)
+          && payrollMoney(d.values.fgts)
+          && payrollMoney(d.values.employerInss)
+          && payrollMoney(d.values.thirteenth)
+          && payrollMoney(d.values.vacation)
+          && payrollMoney(d.values.otherEmployer)
+          && d.updatedBy == request.auth.uid && d.updatedAt == request.time
+          && d.revision is int && d.revision == (resource == null ? 1 : resource.data.revision + 1);
+      }
+      match /payrollCycles/{cycleId} {
+        allow read: if personnelAccess(true);
+        allow create, update: if personnelAccess(true)
+          && cycleId == request.resource.data.person + '_' + request.resource.data.month
+          && validPayrollCycle(request.resource.data, request.resource.data.person, request.resource.data.month)
+          && getAfter(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/payrollCycles/$(cycleId)/history/$(string(request.resource.data.revision))).data == request.resource.data;
+        match /history/{revision} {
+          allow read: if personnelAccess(true);
+          allow create: if personnelAccess(true)
+            && revision == string(request.resource.data.revision)
+            && request.resource.data == getAfter(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/payrollCycles/$(cycleId)).data;
+        }
+      }
       function salaryPlanPath(role) {
         return /databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/salaryPlans/$(role);
       }

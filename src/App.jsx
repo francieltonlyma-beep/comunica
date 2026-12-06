@@ -11895,7 +11895,7 @@ const handleDownload = async (fileUrl, fileName) => {
             <TeamManagementNavigation view={managementView} salaryView={teamSalaryView} admin={currentUser.isAdmin} personnel={canUsePersonnel} confidential={confidentialPersonnel}
               onNavigate={view => {
                 if (view === 'employees') openEmployeeList();
-                else if (['matrix', 'hierarchy', 'compensation'].includes(view)) {
+                else if (['matrix', 'hierarchy', 'compensation', 'payroll'].includes(view)) {
                   if (managementView === 'salary') setTeamSalaryView(view);
                   else openTeamSalary('', view);
                 } else if (view === 'salary' && managementView !== 'salary') openTeamSalary();

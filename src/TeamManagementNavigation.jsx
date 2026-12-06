@@ -29,7 +29,7 @@ export default function TeamManagementNavigation({ view, salaryView, admin, conf
       : confidential && ['roles', 'salary'].includes(view)
       ? [
         ...(admin ? [['roles', 'Cadastro de cargos']] : []),
-        ['matrix', 'Matriz salarial'], ['hierarchy', 'Hierarquia'], ['compensation', 'Reajustes individuais'],
+        ['matrix', 'Matriz salarial'], ['hierarchy', 'Hierarquia'], ['compensation', 'Reajustes individuais'], ['payroll', 'Apuração da folha'],
       ] : [];
   const selectedView = view === 'salary' ? salaryView : ['hr-action', 'hr-file'].includes(view) ? 'hr-pending' : view;
   return (
