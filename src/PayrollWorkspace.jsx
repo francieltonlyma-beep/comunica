@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { collection, doc, onSnapshot, runTransaction, serverTimestamp } from 'firebase/firestore';
 import PurchaseSelect from './PurchaseSelect.jsx';
 import { emptyPayroll, payrollFields, payrollTotals, validPayroll } from './payrollModel.js';
+import { payrollWorkbook } from './payrollExcel.js';
+import PayrollSpreadsheetImport from './PayrollSpreadsheetImport.jsx';
 
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const groups = [['earning', 'Proventos'], ['deduction', 'Descontos'], ['employer', 'Encargos e provisões da empresa']];
@@ -17,6 +19,8 @@ export default function PayrollWorkspace({ db, company, uid, employees, today })
   const [month, setMonth] = useState(today.slice(0, 7));
   const [person, setPerson] = useState('');
   const [records, setRecords] = useState({});
+  const [recordsCompany, setRecordsCompany] = useState('');
+  const [exporting, setExporting] = useState(false);
   const [salaryChanges, setSalaryChanges] = useState([]);
   const [values, setValues] = useState({ ...emptyPayroll });
   const [note, setNote] = useState('');
@@ -34,6 +38,7 @@ export default function PayrollWorkspace({ db, company, uid, employees, today })
     snapshot => {
       const nextRecords = Object.fromEntries(snapshot.docs.map(item => [item.id, item.data()]));
       setRecords(nextRecords);
+      setRecordsCompany(company);
       const current = selectionRef.current;
       if (current.person && !current.dirty) {
         const saved = nextRecords[`${current.person}_${current.month}`];
@@ -41,7 +46,7 @@ export default function PayrollWorkspace({ db, company, uid, employees, today })
         setNote(saved?.note || '');
       }
     },
-    () => setStatus('Não foi possível consultar as apurações. Verifique a permissão de RH confidencial.')), [db, company]);
+    () => { setRecordsCompany(''); setStatus('Não foi possível consultar as apurações. Verifique a permissão de RH confidencial.'); }), [db, company]);
   useEffect(() => onSnapshot(collection(db, 'artifacts', 'comunica-salvador', 'public', 'data', 'companies', company, 'salaryChanges'),
     snapshot => setSalaryChanges(snapshot.docs.map(item => item.data())),
     () => setStatus('Não foi possível consultar os salários vigentes.')), [db, company]);
@@ -76,6 +81,26 @@ export default function PayrollWorkspace({ db, company, uid, employees, today })
   const invalidFields = payrollFields.filter(([key]) => !validField(key, values[key])).map(([, label]) => label);
   const salary = salaryChanges.filter(item => item.person === person && item.effective < `${month}-32`)
     .sort((a, b) => b.effective.localeCompare(a.effective))[0];
+  const recordsReady = recordsCompany === company;
+  const savedCount = recordsReady ? employees.filter(employee => records[`${employee.id}_${month}`]).length : 0;
+  async function exportExcel() {
+    if (!recordsReady || !savedCount || exporting) return;
+    setExporting(true);
+    try {
+      const { default: writeExcelFile } = await import('write-excel-file/browser');
+      const blob = await writeExcelFile(payrollWorkbook(month, employees, records)).toBlob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `apuracao-folha-${month}.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+      setStatus(`Excel gerado com ${savedCount} apurações salvas de ${month.split('-').reverse().join('/')}.`);
+    } catch { setStatus('Não foi possível gerar o Excel. Tente novamente.'); }
+    finally { setExporting(false); }
+  }
   async function save(event) {
     event.preventDefault();
     if (!person || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || !validPayroll(values) || totals.net < 0 || busy) {
@@ -101,6 +126,9 @@ export default function PayrollWorkspace({ db, company, uid, employees, today })
   return <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white sm:p-5">
     <h3 className="text-lg font-bold">Apuração mensal da folha</h3>
     <p className="text-sm text-slate-600 dark:text-slate-300">Escolha a competência e o colaborador. Preencha apenas os valores aplicáveis; os totais são atualizados na hora.</p>
+    <div className="flex flex-wrap items-center gap-3"><button type="button" onClick={exportExcel} disabled={!recordsReady || !savedCount || exporting}
+      className="rounded-xl border border-blue-400 px-4 py-2 font-semibold text-blue-800 disabled:opacity-50 dark:text-blue-300">{exporting ? 'Gerando Excel…' : 'Exportar Excel'}</button>
+      <span className="text-sm text-slate-600 dark:text-slate-300">{savedCount} apurações salvas nesta competência · resumo e rubricas</span></div>
     <form onSubmit={save} className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-2">
         <label>Competência<input required type="month" value={month} onChange={e => choose(person, e.target.value)} className={fieldClass} /></label>
@@ -129,6 +157,8 @@ export default function PayrollWorkspace({ db, company, uid, employees, today })
             onClick={() => { setValues(current => ({ ...current, base: Number(salary.amount).toFixed(2) })); setDirty(true); setStep(0); }}>
             Preencher salário vigente · {money.format(salary.amount)}
           </button>}</div>
+        <PayrollSpreadsheetImport key={`${person}_${month}`} company={company} personName={employees.find(employee => employee.id === person)?.name || 'colaborador'}
+          onApply={imported => { setValues(current => ({ ...current, ...imported })); setDirty(true); setStatus('Valores importados para conferência. Salve a apuração após revisar.'); }} />
         <nav aria-label="Etapas da apuração" className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
           {groups.map(([, title], index) => <button key={title} type="button" aria-current={step === index ? 'step' : undefined} onClick={() => { setStep(index); setShowAll(false); }}
             className={`rounded-lg px-1 py-2 text-xs font-semibold sm:text-sm ${step === index ? 'bg-blue-800 text-white' : 'text-slate-700 dark:text-slate-200'}`}>{index + 1}. {title}</button>)}
