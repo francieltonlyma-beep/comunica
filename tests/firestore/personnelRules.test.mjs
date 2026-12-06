@@ -181,9 +181,10 @@ try {
   await assertFails(getDoc(ref(client('hr', 'other'), payrollPath)));
   await assertSucceeds(getDoc(ref(client('admin'), payrollPath + '/history/1')));
   const batchReview = 'payrollBatchReviews/sample';
-  const review = uid => ({ key: 'sample', month: '2026-10', person: 'person', note: 'Conferida',
+  const review = uid => ({ key: 'sample', decision: 'reviewed', evidence: '{}', month: '2026-10', person: 'person', note: 'Conferida',
     updatedBy: uid, updatedAt: serverTimestamp() });
   await assertFails(setDoc(ref(client('general'), batchReview), review('general')));
+  await assertFails(setDoc(ref(client('hr'), batchReview), { ...review('hr'), decision: 'accepted', note: '' }));
   await assertSucceeds(setDoc(ref(client('hr'), batchReview), review('hr')));
   await assertFails(getDoc(ref(client('hr', 'other'), batchReview)));
   await assertFails(updateDoc(ref(client('hr'), batchReview), { note: 'Alterada' }));

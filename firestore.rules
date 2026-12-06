@@ -1321,8 +1321,11 @@ service cloud.firestore {
       match /payrollBatchReviews/{reviewId} {
         allow read: if personnelAccess(true);
         allow create: if personnelAccess(true)
-          && request.resource.data.keys().hasOnly(['key', 'month', 'person', 'note', 'updatedBy', 'updatedAt'])
+          && request.resource.data.keys().hasOnly(['key', 'month', 'person', 'note', 'decision', 'evidence', 'updatedBy', 'updatedAt'])
           && request.resource.data.key is string && request.resource.data.key.size() <= 20000
+          && request.resource.data.decision in ['reviewed', 'accepted', 'corrected']
+          && request.resource.data.evidence is string && request.resource.data.evidence.size() <= 60000
+          && (request.resource.data.decision != 'accepted' || request.resource.data.note.size() > 0)
           && request.resource.data.month is string && request.resource.data.month.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')
           && request.resource.data.person is string
           && exists(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.resource.data.person))

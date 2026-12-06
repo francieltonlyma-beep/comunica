@@ -34,3 +34,15 @@ test('conferência em lote vincula por matrícula, sinaliza duplicatas e confere
   assert.equal(entries[0].differences.length, 0);
   assert.match(entries[0].issues.join(' '), /Líquido informado difere.*mais de uma linha/);
 });
+
+test('distingue correções, divergências novas e colunas numéricas sem vínculo', async () => {
+  const { buildBatch, compareBatchVersions, unmappedBatchColumns } = await import('../src/payrollBatch.js');
+  const employees = [{ id: 'ana', name: 'Ana' }];
+  const records = { 'ana_2026-10': { values: { base: '100', pharmacy: '10' }, revision: 2 } };
+  const mapping = ['name', 'base', 'pharmacy'];
+  const original = buildBatch([['Ana', 99, 10]], mapping, employees, records, '2026-10', {});
+  const [current] = buildBatch([['Ana', 100, 15]], mapping, employees, records, '2026-10', {});
+  assert.deepEqual(compareBatchVersions(original, current).map(row => row.status), ['Corrigida', 'Nova divergência']);
+  assert.deepEqual(unmappedBatchColumns(['Nome', 'Extra'], [['Ana', 0], ['Bia', '']], ['name', '']),
+    [{ index: 1, label: 'Extra', count: 1 }]);
+});
