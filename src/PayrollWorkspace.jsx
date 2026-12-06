@@ -157,7 +157,7 @@ export default function PayrollWorkspace({ db, company, uid, employees, today })
             onClick={() => { setValues(current => ({ ...current, base: Number(salary.amount).toFixed(2) })); setDirty(true); setStep(0); }}>
             Preencher salário vigente · {money.format(salary.amount)}
           </button>}</div>
-        <PayrollSpreadsheetImport key={`${person}_${month}`} company={company} personName={employees.find(employee => employee.id === person)?.name || 'colaborador'}
+        <PayrollSpreadsheetImport key={`${person}_${month}`} company={company} savedValues={recordsReady ? selected?.values : undefined} month={month} personName={employees.find(employee => employee.id === person)?.name || 'colaborador'}
           onApply={imported => { setValues(current => ({ ...current, ...imported })); setDirty(true); setStatus('Valores importados para conferência. Salve a apuração após revisar.'); }} />
         <nav aria-label="Etapas da apuração" className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
           {groups.map(([, title], index) => <button key={title} type="button" aria-current={step === index ? 'step' : undefined} onClick={() => { setStep(index); setShowAll(false); }}
