@@ -6,6 +6,7 @@ import PurchaseSelect from './PurchaseSelect.jsx';
 import PlrSimulator from './PlrSimulator.jsx';
 import SalaryHierarchy from './SalaryHierarchy.jsx';
 import SalaryExcelExport from './SalaryExcelExport.jsx';
+import PayrollWorkspace from './PayrollWorkspace.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { Managers, TeamCharts } from './TeamInsights.jsx';
 import { collection, doc, limit, onSnapshot, orderBy, query, runTransaction, setDoc, serverTimestamp } from 'firebase/firestore';
@@ -541,6 +542,7 @@ export default function DpiWorkspace({ db, company, uid, roles, employees, activ
         <Compensation {...{db, company, uid, roles, records, today, employeeId, selectEmployee, openEmployee}}
           employees={sortedEmployees} openPlan={openSalaryEditor} visible={salaryView === 'compensation'} suggestRaise={suggestRaise === employeeId} />
       </div>
+      {salaryView === 'payroll' && <PayrollWorkspace {...{ db, company, uid, today }} employees={sortedEmployees} />}
       </>}
     </section>}
   </section>;
