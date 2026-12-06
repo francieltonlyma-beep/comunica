@@ -10,6 +10,7 @@ export default function PayrollWorkspace({ db, company, uid, employees, today })
   const [month, setMonth] = useState(today.slice(0, 7));
   const [person, setPerson] = useState('');
   const [records, setRecords] = useState({});
+  const [salaryChanges, setSalaryChanges] = useState([]);
   const [values, setValues] = useState({ ...emptyPayroll });
   const [note, setNote] = useState('');
   const [status, setStatus] = useState('');
@@ -20,6 +21,9 @@ export default function PayrollWorkspace({ db, company, uid, employees, today })
   useEffect(() => onSnapshot(collection(db, 'artifacts', 'comunica-salvador', 'public', 'data', 'companies', company, 'payrollCycles'),
     snapshot => setRecords(Object.fromEntries(snapshot.docs.map(item => [item.id, item.data()]))),
     () => setStatus('Não foi possível consultar as apurações. Verifique a permissão de RH confidencial.')), [db, company]);
+  useEffect(() => onSnapshot(collection(db, 'artifacts', 'comunica-salvador', 'public', 'data', 'companies', company, 'salaryChanges'),
+    snapshot => setSalaryChanges(snapshot.docs.map(item => item.data())),
+    () => setStatus('Não foi possível consultar os salários vigentes.')), [db, company]);
 
   function choose(nextPerson, nextMonth) {
     const saved = records[`${nextPerson}_${nextMonth}`];
@@ -40,6 +44,8 @@ export default function PayrollWorkspace({ db, company, uid, employees, today })
   }, [db, company, month, person, selected]);
 
   const totals = payrollTotals(values);
+  const salary = salaryChanges.filter(item => item.person === person && item.effective < `${month}-32`)
+    .sort((a, b) => b.effective.localeCompare(a.effective))[0];
   async function save(event) {
     event.preventDefault();
     if (!person || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || !validPayroll(values) || totals.net < 0 || busy) {
@@ -70,6 +76,11 @@ export default function PayrollWorkspace({ db, company, uid, employees, today })
         <label>Colaborador<PurchaseSelect label="Colaborador da folha" searchPlaceholder="Buscar por nome" value={person} onChange={id => choose(id, month)} required placeholder="Selecione" options={employees.map(p => [p.id, p.name])} /></label>
       </div>
       {person && <>
+        {salary && <button type="button" className="rounded-xl border border-blue-300 px-3 py-2 font-semibold text-blue-800"
+          onClick={() => setValues(current => ({ ...current, base: Number(salary.amount).toFixed(2) }))}>
+          Usar salário vigente · {money.format(salary.amount)}
+        </button>}
+        <p className="text-xs text-slate-600">Registre complementos e dias sem registro conforme a documentação da empresa. Confirme incidências e regularização com o responsável pela folha.</p>
         {groups.map(([group, title]) => <fieldset key={group} className="rounded-xl border p-3"><legend className="px-2 font-semibold">{title}</legend>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{payrollFields.filter(([, , kind]) => kind === group).map(([key, label]) =>
             <label key={key}>{label}<input type="number" min="0" max="10000000" step="0.01" inputMode="decimal" value={values[key] ?? ''}
