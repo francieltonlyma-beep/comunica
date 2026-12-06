@@ -73,7 +73,7 @@ export function buildBatch(rows, columns, employees, records, month, overrides) 
       if (official[key] != null && official[key] !== cents(calculated[key])) issues.push(`${label} difere da soma das rubricas`);
     }
     return [{ index, name, code, employee, revision: record?.revision ?? 0, differences, issues,
-      official, calculated, saved: record && payrollTotals(record.values) }];
+      values, official, calculated, saved: record && payrollTotals(record.values) }];
   });
   const counts = new Map();
   for (const entry of entries) {
@@ -84,4 +84,28 @@ export function buildBatch(rows, columns, employees, records, month, overrides) 
     if (counts.get(entry.employee?.id) > 1) entry.issues.push('Colaborador vinculado a mais de uma linha');
   }
   return entries;
+}
+
+export function compareBatchVersions(original, current) {
+  const matches = original?.filter(entry => entry.employee?.id && entry.employee.id === current.employee?.id) ?? [];
+  if (matches.length !== 1) return [];
+  const before = matches[0];
+  return payrollFields.flatMap(([key, label]) => {
+    const originalValue = before.values[key] == null ? null : cents(before.values[key]);
+    const currentValue = current.values[key] == null ? null : cents(current.values[key]);
+    const wasPending = before.differences.some(item => item.key === key);
+    const isPending = current.differences.some(item => item.key === key);
+    if (originalValue === currentValue && !wasPending && !isPending) return [];
+    const status = wasPending ? (isPending ? 'Continua divergente' : 'Corrigida')
+      : isPending ? 'Nova divergência' : 'Valor atualizado';
+    return [{ key, label, originalValue, currentValue, status }];
+  });
+}
+
+export function unmappedBatchColumns(headings, rows, mapping) {
+  return Array.from({ length: rows.reduce((max, row) => Math.max(max, row.length), headings.length) }, (_, index) => {
+    if (mapping[index]) return null;
+    const count = rows.filter(row => parsePayrollAmount(row[index]) !== '').length;
+    return count ? { index, label: String(headings[index] ?? '').trim() || `Coluna ${index + 1}`, count } : null;
+  }).filter(Boolean);
 }

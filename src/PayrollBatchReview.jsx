@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { collection, doc, onSnapshot, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
-import { batchColumns, buildBatch, findBatchHeader, suggestBatchColumns } from './payrollBatch.js';
+import { batchColumns, buildBatch, compareBatchVersions, findBatchHeader, suggestBatchColumns, unmappedBatchColumns } from './payrollBatch.js';
 import { payrollLabelKey } from './payrollImport.js';
 
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -8,10 +8,13 @@ const amount = value => value == null ? '—' : money.format(value / 100);
 const control = 'rounded-lg border border-slate-400 bg-transparent px-3 py-2 dark:bg-slate-900';
 const action = control + ' font-semibold disabled:opacity-50';
 const totals = [['gross', 'Bruto'], ['deductions', 'Descontos'], ['net', 'Líquido']];
+const decisionLabel = decision => ({ accepted: 'Diferença aceita', corrected: 'Correção registrada' }[decision] || 'Revisada');
 const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
   byte => byte.toString(16).padStart(2, '0')).join('');
 
 export default function PayrollBatchReview({ db, company, uid, month, employees, records }) {
+  const [original, setOriginal] = useState(null);
+  const [fileName, setFileName] = useState('');
   const [book, setBook] = useState([]);
   const [fileKey, setFileKey] = useState('');
   const [sheet, setSheet] = useState(0);
@@ -29,6 +32,7 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const searchRef = useRef(null);
+  const mappingRef = useRef(null);
   const path = ['artifacts', 'comunica-salvador', 'public', 'data', 'companies', company];
 
   useEffect(() => {
@@ -43,13 +47,17 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
   }, [db, company, month]);
 
   const data = book[sheet]?.data ?? [];
-  const headings = data[header] ?? [];
+  const sourceHeadings = data[header] ?? [];
+  const width = data.slice(header).reduce((max, row) => Math.max(max, row.length), sourceHeadings.length);
+  const headings = Array.from({ length: width }, (_, index) => sourceHeadings[index]);
   const entries = buildBatch(data.slice(header + 1), mapping, employees, records, month, overrides);
   const markKey = entry => JSON.stringify([fileKey, sheet, header, entry.index, entry.employee?.id, entry.revision, mapping]);
-  const marks = new Map(reviews.map(review => [review.key, review]));
+  const chronological = [...reviews].sort((a, b) => (a.updatedAt?.toMillis() ?? Infinity) - (b.updatedAt?.toMillis() ?? Infinity));
+  const marks = new Map(chronological.map(review => [review.key, review]));
   const history = entry => marks.get(markKey(entry));
-  const pending = entry => (entry.issues.length || entry.differences.length) && !history(entry);
-  const filtered = entries.filter(entry => (filter !== 'pending' || pending(entry)) &&
+  const pending = entry => (entry.issues.length || entry.differences.length) && history(entry)?.decision !== 'accepted';
+  const unmapped = unmappedBatchColumns(headings, data.slice(header + 1), mapping);
+  const filtered = entries.filter(entry => (filter === 'all' || (filter === 'changed' ? original && compareBatchVersions(original.entries, entry).length : pending(entry))) &&
     payrollLabelKey(entry.name + ' ' + entry.code).includes(payrollLabelKey(search)));
   const closing = totals.map(([key, label]) => {
     const unique = new Map(entries.filter(entry => entry.saved).map(entry => [entry.employee.id, entry.saved]));
@@ -59,12 +67,16 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
     return { key, label, saved, received, linked: unique.size, reported: official.length };
   });
   const active = filtered.find(entry => entry.index === selected) || filtered[0];
+  const versionDiff = original && active ? compareBatchVersions(original.entries, active) : [];
+  const missingFromUpload = original && original.key !== fileKey ? original.entries.filter(entry => entry.employee &&
+    !entries.some(current => current.employee?.id === entry.employee.id)) : [];
   const signatures = mapping.map((key, index) => key ? [index, payrollLabelKey(headings[index]), key] : null).filter(Boolean);
 
   function configure(rows, nextSheet, nextHeader = findBatchHeader(rows)) {
     setSheet(nextSheet);
     setHeader(nextHeader);
-    setMapping(suggestBatchColumns(rows[nextHeader] ?? []));
+    const width = rows.slice(nextHeader).reduce((max, row) => Math.max(max, row.length), 0);
+    setMapping(suggestBatchColumns(Array.from({ length: width }, (_, index) => rows[nextHeader]?.[index])));
     setOverrides({});
     setSelected(-1);
     setNote('');
@@ -92,6 +104,7 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
       const chosen = candidates.sort((left, right) => right.score - left.score)[0].index;
       setBook(available);
       setFileKey(hash);
+      setFileName(file.name);
       configure(available[chosen].data, chosen);
       setStatus('Confira a aba, o cabeçalho e o vínculo dos colaboradores.');
     } catch {
@@ -136,16 +149,20 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
     if (next) { setSelected(next.index); setNote(''); }
   }
 
-  async function review() {
-    if (!active?.employee || !pending(active) || busy || (active.issues.length && !note.trim())) return;
+  async function review(decision) {
+    if (!active?.employee || (!pending(active) && decision !== 'corrected') || busy || (decision === 'accepted' && !note.trim())) return;
     const key = markKey(active);
     setBusy(true);
     try {
       await setDoc(doc(db, ...path, 'payrollBatchReviews', crypto.randomUUID()), {
+        decision, evidence: JSON.stringify({
+          differences: active.differences, issues: active.issues, totals: active.official,
+          previousFile: original?.name, currentFile: fileName, versions: versionDiff,
+        }),
         key, month, person: active.employee.id, note: note.trim(), updatedBy: uid, updatedAt: serverTimestamp(),
       });
       setNote('');
-      setStatus('Conferência registrada no histórico.');
+      setStatus(decision === 'reviewed' ? 'Revisão registrada. A divergência continua na fila.' : decisionLabel(decision));
     } catch { setStatus('Não foi possível registrar a conferência.'); }
     finally { setBusy(false); }
   }
@@ -184,7 +201,9 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
       <ul className="mt-2 max-h-56 space-y-2 overflow-auto">{[...reviews].sort((a, b) => (b.updatedAt?.seconds ?? 0) - (a.updatedAt?.seconds ?? 0)).map((item, index) =>
         <li key={index} className="border-b pb-2"><strong>{employees.find(person => person.id === item.person)?.name || 'Colaborador fora da lista'}</strong>
           <span> · {item.updatedAt?.toDate().toLocaleString('pt-BR') ?? 'Registrando…'}</span>
-          {item.note && <p>{item.note}</p>}</li>)}</ul>
+          <span> · {decisionLabel(item.decision)}</span>
+          {item.note && <p>{item.note}</p>}
+          {item.evidence && <details><summary>Valores registrados</summary><ReviewEvidence evidence={item.evidence} /></details>}</li>)}</ul>
     </details>}
     {book.length > 0 && <>
       <div className="flex flex-wrap items-end gap-2">
@@ -200,10 +219,30 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
           <option value="">Selecionar</option>{templates.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         <button type="button" className={action} disabled={!templateId || busy} onClick={applyTemplate}>Aplicar modelo</button>
       </div>
-      <details className="rounded-lg border p-3"><summary className="cursor-pointer font-semibold">Revisar mapeamento · {signatures.length} colunas vinculadas</summary>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className={action} disabled={busy || !entries.some(entry => entry.employee) || fileKey === original?.key} onClick={() => {
+          setOriginal({ entries, name: fileName, key: fileKey });
+          setFilter('all');
+          setStatus('Folha original guardada nesta sessão. Agora selecione o arquivo corrigido.');
+        }}>Usar esta folha como original</button>
+        {original && <button type="button" className={action} onClick={() => { setOriginal(null); setFilter('pending'); }}>Limpar comparação de versões</button>}
+      </div>
+      {original && <p>Original: {original.name} · Atual: {fileName}</p>}
+      {missingFromUpload.length > 0 && <details><summary>{missingFromUpload.length} linhas vinculadas da original sem par no arquivo atual</summary>
+        <ul className="list-disc pl-5">{missingFromUpload.map(entry => <li key={entry.index}>{entry.employee.name}</li>)}</ul></details>}
+      {unmapped.length > 0 && <details className="rounded-lg border p-3">
+        <summary className="cursor-pointer font-semibold">{unmapped.length} colunas com valores sem vínculo</summary>
+        <ul className="my-2 list-disc pl-5">{unmapped.map(col => <li key={col.index}>{col.label} · {col.count} linhas com valor</li>)}</ul>
+        <button type="button" className={action} onClick={() => {
+          if (!mappingRef.current) return;
+          mappingRef.current.open = true;
+          mappingRef.current.querySelector('select')?.focus();
+        }}>Corrigir vínculos</button>
+      </details>}
+      <details ref={mappingRef} className="rounded-lg border p-3"><summary className="cursor-pointer font-semibold">Revisar mapeamento · {signatures.length} colunas vinculadas</summary>
         <div className="my-2 grid max-h-72 gap-2 overflow-auto sm:grid-cols-2 lg:grid-cols-3">
-          {headings.map((label, index) => label == null || label === '' ? null : <label key={index} className="min-w-0">
-            <span className="block break-words">{String(label)}</span><select className={control + ' w-full'} value={mapping[index] ?? ''} onChange={event => {
+          {headings.map((label, index) => (label == null || label === '') && !unmapped.some(col => col.index === index) ? null : <label key={index} className="min-w-0">
+            <span className="block break-words">{String(label || `Coluna ${index + 1}`)}</span><select className={control + ' w-full'} value={mapping[index] ?? ''} onChange={event => {
               const value = event.target.value;
               setMapping(current => current.map((key, i) => index === i ? value : key));
               setOverrides({});
@@ -217,11 +256,11 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
       <div className="flex flex-wrap items-end gap-2">
         <label>Buscar na fila<input ref={searchRef} type="search" className={control + ' block'} value={search} onChange={event => { setSearch(event.target.value); setNote(''); }} /></label>
         <label>Exibir<select className={control + ' block'} value={filter} onChange={event => { setFilter(event.target.value); setNote(''); }}>
-          <option value="pending">Pendências</option><option value="all">Todas as linhas</option>
+          <option value="pending">Pendências</option><option value="all">Todas as linhas</option>{original && <option value="changed">Alterações entre versões</option>}
         </select></label>
         <button type="button" className={action} disabled={busy || !entries.some(pending)} onClick={exportPending}>Exportar pendências</button>
       </div>
-      <p aria-live="polite">{entries.length} linhas · {entries.filter(pending).length} pendentes · {entries.filter(history).length} conferidas</p>
+      <p aria-live="polite">{entries.length} linhas · {entries.filter(pending).length} pendentes · {entries.filter(entry => history(entry)?.decision === 'accepted').length} aceitas</p>
       {entries.length > 0 && <details className="rounded-lg border p-3"><summary className="cursor-pointer font-semibold">Totais do lote</summary>
         <div className="overflow-auto"><table className="w-full text-left text-sm">
           <thead><tr>{['Total', 'Apuração vinculada', 'Folha recebida', 'Diferença'].map(label => <th scope="col" className="p-2" key={label}>{label}</th>)}</tr></thead>
@@ -257,10 +296,40 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
           <tbody>{active.differences.map(diff => <tr key={diff.key} className="border-t"><th scope="row" className="p-2">{diff.label}<span className="block font-normal">{diff.status}</span></th>
             <td>{amount(diff.previous)}</td><td>{amount(diff.received)}</td><td>{amount(diff.difference)}</td></tr>)}</tbody>
         </table></div>}
-        {history(active) ? <p>Conferida {history(active).updatedAt?.toDate().toLocaleString('pt-BR')} {history(active).note && `· ${history(active).note}`}</p> :
-          <><label>Justificativa {active.issues.length ? '(obrigatória para avisos)' : '(opcional)'}<textarea className={control + ' block w-full'} maxLength={1000} value={note} onChange={event => setNote(event.target.value)} /></label>
-            <button type="button" className={action} disabled={busy || !active.employee || !pending(active) || (active.issues.length > 0 && !note.trim())} onClick={review}>Marcar como conferida</button></>}
+        {original && original.key !== fileKey && <section className="space-y-2">
+          <h4 className="font-semibold">Original × corrigida</h4>
+          {versionDiff.length ? <VersionRows rows={versionDiff} /> : <p>Sem alterações de rubrica identificadas ou sem vínculo único na original.</p>}
+        </section>}
+        {history(active) && <p>{decisionLabel(history(active).decision)} · {history(active).note || 'Sem observação'}</p>}
+        {pending(active) && <>
+          <label>Justificativa para aceitar a diferença<textarea className={control + ' block w-full'} maxLength={1000} value={note} onChange={event => setNote(event.target.value)} /></label>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={action} disabled={busy || !active.employee || Boolean(history(active))} onClick={() => review('reviewed')}>Marcar como revisada</button>
+            <button type="button" className={action} disabled={busy || !active.employee || !note.trim()} onClick={() => review('accepted')}>Aceitar diferença</button>
+          </div>
+        </>}
+        {!pending(active) && original && original.key !== fileKey && versionDiff.some(row => row.status === 'Corrigida') && !history(active) &&
+          <button type="button" className={action} disabled={busy || !active.employee} onClick={() => review('corrected')}>Registrar correção no histórico</button>}
       </>}
     </>}
   </details>;
+}
+
+function VersionRows({ rows }) {
+  return <div className="overflow-auto"><table className="w-full text-left text-sm">
+    <thead><tr>{['Rubrica', 'Original', 'Corrigida', 'Situação'].map(label => <th scope="col" key={label} className="p-2">{label}</th>)}</tr></thead>
+    <tbody>{rows.map(row => <tr key={row.key} className="border-t"><th scope="row" className="p-2">{row.label}</th>
+      <td>{amount(row.originalValue)}</td><td>{amount(row.currentValue)}</td><td>{row.status}</td></tr>)}</tbody>
+  </table></div>;
+}
+
+function ReviewEvidence({ evidence }) {
+  let saved;
+  try { saved = JSON.parse(evidence); } catch { return <p>Registro indisponível.</p>; }
+  if (!saved || typeof saved !== 'object') return <p>Registro indisponível.</p>;
+  return <div className="space-y-2">
+    {Array.isArray(saved.versions) && saved.versions.length > 0 && <VersionRows rows={saved.versions} />}
+    {Array.isArray(saved.differences) && saved.differences.map(row => <p key={row.key}>{row.label} · Apuração {amount(row.previous)} · Recebida {amount(row.received)}</p>)}
+    {Array.isArray(saved.issues) && saved.issues.map((issue, index) => <p key={index}>{issue}</p>)}
+  </div>;
 }
