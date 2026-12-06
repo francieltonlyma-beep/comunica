@@ -180,6 +180,18 @@ try {
   await assertFails(getDoc(ref(client('general'), payrollPath)));
   await assertFails(getDoc(ref(client('hr', 'other'), payrollPath)));
   await assertSucceeds(getDoc(ref(client('admin'), payrollPath + '/history/1')));
+  const batchReview = 'payrollBatchReviews/sample';
+  const review = uid => ({ key: 'sample', month: '2026-10', person: 'person', note: 'Conferida',
+    updatedBy: uid, updatedAt: serverTimestamp() });
+  await assertFails(setDoc(ref(client('general'), batchReview), review('general')));
+  await assertSucceeds(setDoc(ref(client('hr'), batchReview), review('hr')));
+  await assertFails(getDoc(ref(client('hr', 'other'), batchReview)));
+  await assertFails(updateDoc(ref(client('hr'), batchReview), { note: 'Alterada' }));
+  const template = 'payrollReviewTemplates/sample';
+  await assertSucceeds(setDoc(ref(client('hr'), template), {
+    name: 'Contabilidade', columns: '[]', updatedBy: 'hr', updatedAt: serverTimestamp(),
+  }));
+  await assertFails(getDoc(ref(client('general'), template)));
   const rolePath = role => 'roles/' + role;
   const salaryPlan = {
     active: true, supervisor: '', effective: '2026-11-26', cct: '1800', minimum: '', base: '2000',

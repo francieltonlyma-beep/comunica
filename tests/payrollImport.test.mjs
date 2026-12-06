@@ -20,3 +20,17 @@ test('rejeita montantes negativos e textos não monetários', () => {
   assert.equal(parsePayrollAmount('R$ 1.234,56'), '1234.56');
   assert.equal(parsePayrollAmount('setembro'), '');
 });
+
+test('conferência em lote vincula por matrícula, sinaliza duplicatas e confere totais', async () => {
+  const { buildBatch, findBatchHeader, suggestBatchColumns } = await import('../src/payrollBatch.js');
+  const rows = [['Título'], ['Nome', 'Matrícula', 'Salário base', 'Salário bruto do mês', 'Salário líq. folha'],
+    ['Ana Silva', '0001', '1000,00', '1000,00', '999,99'], ['Ana Silva', '1', 1000, 1000, 1000]];
+  const header = findBatchHeader(rows);
+  assert.equal(header, 1);
+  const columns = suggestBatchColumns(rows[header]);
+  const entries = buildBatch(rows.slice(header + 1), columns, [{ id: 'ana', name: 'Ana Silva', matricula: '1' }],
+    { 'ana_2026-10': { values: { base: '1000.00' }, revision: 1 } }, '2026-10', {});
+  assert.equal(entries[0].employee.id, 'ana');
+  assert.equal(entries[0].differences.length, 0);
+  assert.match(entries[0].issues.join(' '), /Líquido informado difere.*mais de uma linha/);
+});

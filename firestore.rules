@@ -1310,6 +1310,25 @@ service cloud.firestore {
           && d.updatedBy == request.auth.uid && d.updatedAt == request.time
           && d.revision is int && d.revision == (resource == null ? 1 : resource.data.revision + 1);
       }
+      match /payrollReviewTemplates/{templateId} {
+        allow read: if personnelAccess(true);
+        allow create, update: if personnelAccess(true)
+          && request.resource.data.keys().hasOnly(['name', 'columns', 'updatedBy', 'updatedAt'])
+          && request.resource.data.name is string && request.resource.data.name.size() <= 80
+          && request.resource.data.columns is string && request.resource.data.columns.size() <= 20000
+          && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;
+      }
+      match /payrollBatchReviews/{reviewId} {
+        allow read: if personnelAccess(true);
+        allow create: if personnelAccess(true)
+          && request.resource.data.keys().hasOnly(['key', 'month', 'person', 'note', 'updatedBy', 'updatedAt'])
+          && request.resource.data.key is string && request.resource.data.key.size() <= 20000
+          && request.resource.data.month is string && request.resource.data.month.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')
+          && request.resource.data.person is string
+          && exists(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.resource.data.person))
+          && request.resource.data.note is string && request.resource.data.note.size() <= 1000
+          && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;
+      }
       match /payrollCycles/{cycleId} {
         allow read: if personnelAccess(true);
         allow create, update: if personnelAccess(true)
