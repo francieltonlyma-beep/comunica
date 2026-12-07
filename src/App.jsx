@@ -33,6 +33,7 @@ import { loginErrorMessage } from './loginError';
 import { isLoginCompanyIdentified } from './loginCompany';
 import { loginDirectoryUsers, filterLoginEmployees, normalizeLoginName } from './loginDirectory.js';
 import { getPendingInstallPrompt, takeInstallPrompt, subscribeInstallPrompt } from './installPrompt.js';
+import { useNotificationSound } from './useNotificationSound.js';
 const ScheduleAiPanel = lazy(() => import('./ScheduleAiPanel.jsx'));
 import { commitAtomicRecords } from './atomicRecords';
 import { eventAnnouncementTitle, eventAnnouncementContent, linkedEventAnnouncementIds } from './calendarEventLinks';
@@ -1590,6 +1591,8 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
   };
 
   const isPushEnabled = useEffectEvent(data => notificationEnabled(notificationPreferences, notificationTab(data?.type, data?.threadId)));
+  const notificationSound = useNotificationSound();
+  const playForegroundNotificationSound = useEffectEvent(() => Boolean(currentUser && notificationSound.play()));
   const [pushToken, setPushToken] = useState('');
   const cloudActivityCountRef = useRef(0);
   const [cloudActivity, setCloudActivity] = useState({ count: 0, label: '' });
@@ -2007,6 +2010,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
             const eventId = payload.data?.eventId || payload.messageId;
             const isCareerNotification = payload.data?.type === 'career_application';
             if (isPushEnabled(payload.data) && shouldDisplayPush(eventId)) {
+              const playedSound = playForegroundNotificationSound();
               const alertText = payload.data?.type === 'message'
                 ? [payload.notification?.title, payload.notification?.body].filter(Boolean).join(' · ')
                 : payload.notification?.title;
@@ -2016,6 +2020,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
                   body: payload.notification?.body || 'Uma atividade exige sua atenção.',
                   icon: '/pwa/icon-192.png',
                   tag: eventId || `comunica-activity-${payload.data?.messageId || payload.data?.threadId || 'update'}`,
+                  silent: playedSound ? true : undefined,
                 });
                 desktopNotification.onclick = () => {
                   window.focus();
@@ -10302,6 +10307,23 @@ const notificationsToShow = [...notificationItems]
 
       <div className="max-h-[calc(100dvh-10rem)] overflow-y-auto overscroll-contain sm:max-h-80">
         {!Capacitor.isNativePlatform() && (!pushToken || !(currentUser.pushTokens || []).includes(pushToken)) && <button type="button" onClick={handleEnablePushNotifications} className="flex w-full items-center gap-2 border-b border-blue-100 bg-blue-50 px-3 py-2.5 text-left text-xs font-semibold text-blue-800 transition hover:bg-blue-100" title="Ativar ou tentar novamente as notificações neste dispositivo" aria-label="Ativar notificações neste dispositivo"><Bell className="h-4 w-4 shrink-0" /> Ativar notificações neste dispositivo</button>}
+        {!Capacitor.isNativePlatform() && (
+          <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-3 py-2.5">
+            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+              <input type="checkbox" role="switch" checked={notificationSound.enabled}
+                onChange={event => notificationSound.setPreference(event.target.checked)}
+                className="h-4 w-4 shrink-0 accent-blue-700" />
+              Som das notificações
+            </label>
+            <button type="button" onClick={async () => {
+              if (!await notificationSound.preview()) {
+                triggerNotification('O navegador não conseguiu tocar o som da notificação.', 'error');
+              }
+            }} className="shrink-0 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50">
+              Testar som
+            </button>
+          </div>
+        )}
         {showNotificationPreferences ? (
           <div className="space-y-2 p-3">
             {availableNotificationTabs.map(([tab, label]) => (
