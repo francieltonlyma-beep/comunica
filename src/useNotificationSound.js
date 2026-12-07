@@ -4,9 +4,9 @@ const preferenceKey = 'comunica_notification_sound';
 
 function readPreference() {
   try {
-    return window.localStorage.getItem(preferenceKey) === 'on';
+    return window.localStorage.getItem(preferenceKey) !== 'off';
   } catch {
-    return false;
+    return true;
   }
 }
 
