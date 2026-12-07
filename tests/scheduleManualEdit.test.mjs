@@ -63,3 +63,27 @@ test('a proteção contra perda de cobertura continua bloqueando folga que cria 
   const requirements = [{ id: 'loja', department: 'Loja', weekdays: [2], start: '08:00', end: '12:00', minimum: 1 }];
   assert.match(coverageChangeError(coverageChangesForDates([date], history, plan.schedules, requirements)), /aumenta a falta/);
 });
+
+test('marcação mensal grava situações diferentes e mantém dias não selecionados', () => {
+  const plan = run({
+    targets: [{ id: 'a', name: 'Ana' }, { id: 'b', name: 'Bia' }],
+    markings: [
+      { userId: 'a', date: '2026-11-17', status: 'Folga' },
+      { userId: 'a', date: '2026-11-19', status: 'Presencial' },
+      { userId: 'b', date: '2026-11-17', status: 'Home Office' },
+    ],
+    history: [{ id: 'old', userId: 'a', startDate: '2026-11-17', endDate: '2026-11-19', status: 'Folga' }],
+  });
+  assert.deepEqual(plan.edited.map(row => [row.userId, row.startDate, row.status]), [
+    ['a', '2026-11-17', 'Folga'], ['a', '2026-11-19', 'Presencial'], ['b', '2026-11-17', 'Home Office'],
+  ]);
+  assert.ok(plan.schedules.some(row => row.userId === 'a' && row.startDate === '2026-11-18' && row.endDate === '2026-11-18'));
+});
+
+test('não aceita marcação de pessoa fora da seleção autorizada nem jornada durante ausência', () => {
+  const marking = { userId: 'a', date, status: 'Presencial' };
+  assert.throws(() => run({ markings: [{ ...marking, userId: 'fora-do-setor' }] }), /colaboradores/);
+  assert.throws(() => run({
+    markings: [marking], absences: [{ userId: 'a', startDate: date, endDate: date }],
+  }), /indisponibilidade/);
+});
