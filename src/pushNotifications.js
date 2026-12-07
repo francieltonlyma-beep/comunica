@@ -17,6 +17,19 @@ export const getAppleMobileVersion = (navigatorLike = {}) => {
   return { major: Number(match[1]), minor: Number(match[2]) };
 };
 
+export function showForegroundMessageNotification(registration, payload, {soundEnabled, playedSound}) {
+  const data = payload.data;
+  const eventId = data.eventId || payload.messageId;
+  return registration.showNotification(payload.notification?.title || 'Nova mensagem no Comunica', {
+    body: payload.notification?.body || 'Você recebeu uma nova mensagem.',
+    icon: '/pwa/icon-192.png',
+    ...(eventId ? {tag: `comunica-message-${eventId}`} : {}),
+    ...(data.threadId ? {actions: [{action: 'reply', title: 'Responder'}]} : {}),
+    data: {comunicaMessage: data},
+    silent: !soundEnabled || playedSound ? true : undefined,
+  });
+}
+
 export const isRecoverablePushRegistrationError = (error) => {
   const details = `${error?.code || ''} ${error?.name || ''} ${error?.message || ''}`.toLowerCase();
   return PUSH_REGISTRATION_FAILURES.some(value => details.includes(value));

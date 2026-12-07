@@ -61,7 +61,7 @@ firebase.initializeApp({
 
 // Handle message clicks before the Firebase SDK consumes the click event.
 self.addEventListener('notificationclick', (event) => {
-  const data = event.notification?.data?.FCM_MSG?.data;
+  const data = event.notification?.data?.comunicaMessage ?? event.notification?.data?.FCM_MSG?.data;
   const reply = data?.type === 'message' && event.action === 'reply';
   const isCareerNotification = data?.type === 'career_application';
   if (!isCareerNotification && data?.type !== 'sector_post' && !['message', 'message_deadline', 'service_request', 'activity_assignment', 'activity_update', 'activity_deadline', 'sales_lead'].includes(data?.type)) return;
