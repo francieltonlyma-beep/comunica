@@ -38,6 +38,8 @@ function publicationContext(saved = true) {
     triggerNotification: message => notifications.push(message),
   };
   for (const [name, next] of [['scheduleTimeToMinutes', 'scheduleMinutesToTime'], ['scheduleMinutesToTime', 'scheduleDurationToText'], ['scheduleIntervalMinutes', 'scheduleTimeWithinShift'], ['scheduleTimeWithinShift', 'automaticScheduleRowHours'], ['automaticScheduleRowHours', 'updateAutomaticScheduleRow']]) context[name] = extract(name, next, context);
+  context.invalidScheduleWorkRows = extract('invalidScheduleWorkRows', 'schedulePublicationAccessError', context);
+  context.schedulePublicationAccessError = extract('schedulePublicationAccessError', 'saveAutomaticScheduleProposal', context);
   return { context, writes, notifications, modal };
 }
 

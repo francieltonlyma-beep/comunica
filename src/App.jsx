@@ -43,6 +43,7 @@ const FeatureTutorial = lazy(() => import('./FeatureTutorial.jsx'));
 const ScheduleRuleEditor = lazy(() => import('./ScheduleRuleEditor.jsx'));
 const ScheduleRuleImpactPreview = lazy(() => import('./ScheduleRuleImpactPreview.jsx'));
 const ScheduleCalendar = lazy(() => import('./ScheduleCalendar.jsx'));
+const SchedulePublicationReview = lazy(() => import('./SchedulePublicationReview.jsx'));
 const ScheduleOptimizationSummary = lazy(() => import('./ScheduleOptimizationSummary.jsx'));
 const ScheduleProposalCalendar = lazy(() => import('./ScheduleProposalCalendar.jsx'));
 const ScheduleDayEditor = lazy(() => import('./ScheduleDayEditor.jsx'));
@@ -5040,15 +5041,26 @@ const submitPresence = async (e) => {
     finishAutomaticScheduleGeneration(proposal, allDays);
   };
 
+  const invalidScheduleWorkRows = () => automaticScheduleProposal.filter(item => {
+      if (isProtectedProposalRow(item) || !['Presencial', 'Home Office'].includes(item.status)) return false;
+      const hours = automaticScheduleRowHours(item);
+      const hasIncompleteBreak = Boolean(item.breakStart) !== Boolean(item.breakEnd);
+      const hasInvalidBreak = Boolean(item.breakStart && item.breakEnd) && (hours.breakMinutes <= 0 || hours.breakMinutes > 360 || !scheduleTimeWithinShift(item.breakStart, item.shiftStart, item.shiftEnd) || !scheduleTimeWithinShift(item.breakEnd, item.shiftStart, item.shiftEnd));
+      return !item.shiftStart || !item.shiftEnd || hours.regular <= 0 || hasIncompleteBreak || hasInvalidBreak;
+    });
+  const schedulePublicationAccessError = () => {
+    if (!isScheduleManager) return 'Publicação não autorizada: solicite ao administrador a liberação dos setores de escala.';
+    if (!currentUser.isAdmin && !currentUser.isDeveloper && (scheduleAccessProfile.canEdit === false || scheduleAccessProfile.canManageCalendar === false)) return 'Seu perfil não pode publicar escalas.';
+    if (!schedulePlanningDataReady()) return 'Aguarde a confirmação dos dados da empresa.';
+    if (automaticScheduleProposalInput !== automaticScheduleInput) return 'As regras ou o período mudaram. Gere uma nova simulação antes de publicar.';
+    if (automaticScheduleProposal.some(row => !isProtectedProposalRow(row) && !scheduleScope.allDepartments && !scheduleScope.departmentIds.includes(String(row.dept || '')))) return 'Há lançamentos fora dos setores autorizados. Revise o vínculo e gere uma nova simulação.';
+    return '';
+  };
   const saveAutomaticScheduleProposal = async (authorization = null) => {
     let deficitAnalysis = null;
     if (isSavingScheduleProposal || !automaticScheduleProposal.length) return;
-    if (!isScheduleManager) return triggerNotification('Publicação não autorizada: solicite ao administrador a liberação dos setores de escala.', 'error');
-    if (!currentUser.isAdmin && !currentUser.isDeveloper && (scheduleAccessProfile.canEdit === false || scheduleAccessProfile.canManageCalendar === false)) return triggerNotification('Seu perfil não pode publicar escalas.', 'error');
-    if (!schedulePlanningDataReady()) return triggerNotification('Aguarde a confirmação dos dados da empresa.', 'error');
-    if (automaticScheduleProposalInput !== automaticScheduleInput) return triggerNotification('As regras ou o período mudaram. Gere uma nova simulação antes de publicar.', 'error');
-    const unauthorizedRows = automaticScheduleProposal.filter(row => !isProtectedProposalRow(row) && !scheduleScope.allDepartments && !scheduleScope.departmentIds.includes(String(row.dept || '')));
-    if (unauthorizedRows.length) return triggerNotification(`Publicação bloqueada: ${unauthorizedRows.length} lançamento(s) fora dos setores autorizados. Confira os setores do cadastro e gere uma nova simulação.`, 'error');
+    const accessError = schedulePublicationAccessError();
+    if (accessError) return triggerNotification(accessError, 'error');
     const ruleIssues = scheduleRuleIssues(automaticScheduleProposal, workSchedules).filter(issue => issue.blocking);
     if (ruleIssues.length) {
       openAutomaticScheduleProblem(ruleIssues[0]);
@@ -5071,13 +5083,7 @@ const submitPresence = async (e) => {
         }
       }
     }
-    const invalidWorkRows = automaticScheduleProposal.filter(item => {
-      if (isProtectedProposalRow(item) || !['Presencial', 'Home Office'].includes(item.status)) return false;
-      const hours = automaticScheduleRowHours(item);
-      const hasIncompleteBreak = Boolean(item.breakStart) !== Boolean(item.breakEnd);
-      const hasInvalidBreak = Boolean(item.breakStart && item.breakEnd) && (hours.breakMinutes <= 0 || hours.breakMinutes > 360 || !scheduleTimeWithinShift(item.breakStart, item.shiftStart, item.shiftEnd) || !scheduleTimeWithinShift(item.breakEnd, item.shiftStart, item.shiftEnd));
-      return !item.shiftStart || !item.shiftEnd || hours.regular <= 0 || hasIncompleteBreak || hasInvalidBreak;
-    });
+    const invalidWorkRows = invalidScheduleWorkRows();
     if (invalidWorkRows.length) {
       triggerNotification(`Revise ${invalidWorkRows.length} jornada(s) com horário ou carga inválida antes de publicar.`, 'error');
       openAutomaticScheduleProblem(scheduleRowFieldIssues(invalidWorkRows[0])[0] || { rowKey: invalidWorkRows[0].key, date: invalidWorkRows[0].date, field: 'shiftEnd', message: 'Confira a jornada e o intervalo deste dia.', hint: 'A entrada e a saída precisam comportar o intervalo informado.' });
@@ -13419,6 +13425,13 @@ const handleDownload = async (fileUrl, fileName) => {
               </section>
               {automaticScheduleProposal.length > 0 && <section className="overflow-hidden rounded-2xl border border-emerald-200 bg-emerald-50/70">
                 <div className="flex flex-col gap-3 border-b border-emerald-100 bg-white p-4 lg:flex-row lg:items-center lg:justify-between"><div><span className="text-[9px] font-black uppercase tracking-[.16em] text-emerald-700">Quadro diário da equipe</span><h4 className="mt-1 text-base font-extrabold text-slate-950">Revise horários e carga de trabalho</h4><p className="mt-1 text-[11px] text-slate-500">Ajuste os dias livres da prévia. Lançamentos manuais, ausências e dias fixos são preservados.</p></div><button type="button" disabled={isSavingScheduleProposal} onClick={() => saveAutomaticScheduleProposal()} className="disabled:cursor-not-allowed disabled:opacity-50 shrink-0 rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-800"><CheckCircle2 className="mr-1.5 inline h-4 w-4" />{isSavingScheduleProposal ? 'Publicando...' : 'Salvar e publicar no calendário'}</button></div>
+                <SchedulePublicationReview accessError={schedulePublicationAccessError()} rows={automaticScheduleProposal}
+                  issues={[...automaticScheduleIssues, ...invalidScheduleWorkRows().flatMap(row => {
+                    const issues = scheduleRowFieldIssues(row);
+                    return issues.length ? issues : [{ rowKey: row.key, date: row.date, field: 'shiftEnd', blocking: true, message: 'Confira a jornada e o intervalo.' }];
+                  })]}
+                  days={automaticScheduleRules.coverageRequirements?.length ? automaticScheduleCoverage.days : []}
+                  departments={scheduleScope.departments} onCorrect={openAutomaticScheduleProblem} onDay={reviewAutomaticScheduleDay} />
                 <ScheduleCoverageApproval key={JSON.stringify({ input: automaticScheduleInput, rows: automaticScheduleProposal })} analysis={automaticScheduleCoverage} binding={JSON.stringify({ input: automaticScheduleInput, rows: automaticScheduleProposal })} canApprove={Boolean(currentUser.isAdmin || currentUser.isDeveloper)} disabled={isSavingScheduleProposal || !schedulePlanningDataReady() || automaticScheduleIssues.some(issue => issue.blocking)} departments={scheduleScope.departments} onAuthorize={saveAutomaticScheduleProposal} />
                 <Suspense fallback={<p role="status">Carregando análise de escalas…</p>}><ScheduleAiPanel rows={automaticScheduleProposal} requirements={scheduleScopedCoverageRequirements} context={{ ...schedulePlanningContext(), departments: departmentsList }} inputBinding={automaticScheduleInput} disabled={isSavingScheduleProposal || !schedulePlanningDataReady() || automaticScheduleInput !== automaticScheduleProposalInput || !isScheduleManager || (!currentUser.isAdmin && !currentUser.isDeveloper && (scheduleAccessProfile.canEdit === false || scheduleAccessProfile.canManageCalendar === false))} onAnalyze={callGemini} onApply={result => {
                   if (!isScheduleManager || isSavingScheduleProposal || !schedulePlanningDataReady() || automaticScheduleInput !== automaticScheduleProposalInput || (!currentUser.isAdmin && !currentUser.isDeveloper && (scheduleAccessProfile.canEdit === false || scheduleAccessProfile.canManageCalendar === false))) return;
