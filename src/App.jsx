@@ -43,6 +43,7 @@ const FeatureTutorial = lazy(() => import('./FeatureTutorial.jsx'));
 const ScheduleRuleEditor = lazy(() => import('./ScheduleRuleEditor.jsx'));
 const ScheduleRuleImpactPreview = lazy(() => import('./ScheduleRuleImpactPreview.jsx'));
 const ScheduleCalendar = lazy(() => import('./ScheduleCalendar.jsx'));
+const ScheduleManualMonth = lazy(() => import('./ScheduleManualMonth.jsx'));
 const SchedulePublicationReview = lazy(() => import('./SchedulePublicationReview.jsx'));
 const ScheduleOptimizationSummary = lazy(() => import('./ScheduleOptimizationSummary.jsx'));
 const ScheduleProposalCalendar = lazy(() => import('./ScheduleProposalCalendar.jsx'));
@@ -1272,6 +1273,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
     employeeSearch: '', role: 'Todos', selectionFilter: 'Todos', shift: 'Integral', customShiftStart: '', customShiftEnd: '',
     repeatCount: 1, repeatInterval: 'semanal'
   });
+  const [manualByDay, setManualByDay] = useState(true);
   const [bulkScheduleMode, setBulkScheduleMode] = useState('smart');
   const bulkScheduleSaveInFlight = useRef(false);
   const [bulkScheduleOperationIssue, setBulkScheduleOperationIssue] = useState(null);
@@ -4720,6 +4722,7 @@ const submitPresence = async (e) => {
   };
 
   const openBulkSchedule = (period = 'day') => {
+    setManualByDay(true);
     setAutomaticScheduleProblem(null);
     const eligible = bulkScheduleEligibleEmployees({ ...bulkSchedule, employeeSearch: '', selectionFilter: 'Todos' });
     setBulkSchedule(previous => ({
@@ -5149,7 +5152,7 @@ const submitPresence = async (e) => {
     } finally { setIsSavingScheduleProposal(false); }
   };
 
-  const saveBulkSchedule = async (event) => {
+  const saveBulkSchedule = async (event, markings = null) => {
     event.preventDefault();
     if (bulkScheduleSaveInFlight.current) return;
     bulkScheduleSaveInFlight.current = true;
@@ -5159,7 +5162,7 @@ const submitPresence = async (e) => {
         triggerNotification('Apenas gestores podem alterar escalas em lote.', 'error');
         return;
       }
-      if (bulkSchedule.endDate < bulkSchedule.startDate) {
+      if (!markings && bulkSchedule.endDate < bulkSchedule.startDate) {
         triggerNotification('A data final da escala não pode ser anterior à inicial.', 'error');
         return;
       }
@@ -5169,13 +5172,17 @@ const submitPresence = async (e) => {
         return;
       }
       const now = Date.now();
-      const occurrences = bulkScheduleOccurrences();
+      const occurrences = markings ? [] : bulkScheduleOccurrences();
       let plan;
       try {
-        plan = planManualScheduleEdit({ targets, periods: occurrences, form: bulkSchedule, rules: automaticScheduleRules,
+        plan = planManualScheduleEdit({ targets, periods: occurrences, ...(markings ? { markings, absences } : {}), form: bulkSchedule, rules: automaticScheduleRules,
           history: workSchedules, publicationId: globalThis.crypto.randomUUID(), now, actor: currentUser,
           getDepartment: user => scheduleDepartmentForEmployee(user, scheduleScope, getUserDepts) });
       } catch (error) { return triggerNotification(error.message, 'error'); }
+      if (markings && !scheduleScope.allDepartments
+        && [...plan.edited, ...plan.replaced].some(row => !scheduleScope.departmentIds.includes(String(row.dept || '')))) {
+        return triggerNotification('Há marcações fora dos setores autorizados. Revise os vínculos antes de salvar.', 'error');
+      }
       const schedules = plan.edited;
       if (!schedulePlanningDataReady()) return triggerNotification('Aguarde a confirmação dos dados da empresa.', 'error');
       const operationIssue = scheduleOperationIssue(schedules, scheduleScopedCoverageRequirements, { events: calendarEvents });
@@ -5196,7 +5203,7 @@ const submitPresence = async (e) => {
         { companyId: activeCompany.id, history: workSchedules, replaced: plan.replaced, absences, rulesVersion: automaticScheduleRules.version })) return;
       // The tenant listener owns the list, including snapshots arriving before this save resolves.
       setShowBulkScheduleModal(false);
-      triggerNotification(`Escala atualizada para ${targets.length} colaborador(es).`);
+      triggerNotification(`Escala atualizada para ${(markings ? new Set(markings.map(mark => String(mark.userId))).size : targets.length)} colaborador(es).`);
     } finally {
       bulkScheduleSaveInFlight.current = false;
       setIsSavingBulkSchedule(false);
@@ -13354,7 +13361,7 @@ const handleDownload = async (fileUrl, fileName) => {
               <div><h3 className="flex items-center gap-2 text-sm font-extrabold"><Calendar className="h-5 w-5 text-violet-200" /> Escala em lote</h3><p className="mt-0.5 text-[10px] text-slate-300">Planeje folgas, presencial ou home office diretamente no calendário.</p></div>
               <button type="button" disabled={isSavingScheduleProposal} onClick={() => setShowBulkScheduleModal(false)} className="rounded p-1 hover:bg-slate-800"><X className="h-5 w-5" /></button>
             </div>
-            <form onSubmit={event => { if (bulkScheduleMode === 'manual') return saveBulkSchedule(event); event.preventDefault(); generateAutomaticSchedule(); }} className="space-y-4 p-5 sm:p-6"><fieldset disabled={isSavingScheduleProposal} className="contents">
+            <form onSubmit={event => { if (bulkScheduleMode === 'manual') { if (!manualByDay) return saveBulkSchedule(event); event.preventDefault(); return; } event.preventDefault(); generateAutomaticSchedule(); }} className="space-y-4 p-5 sm:p-6"><fieldset disabled={isSavingScheduleProposal || isSavingBulkSchedule} className="contents">
               <div className="grid grid-cols-2 gap-2 rounded-2xl border border-slate-200 bg-slate-100 p-1.5"><button type="button" onClick={() => setBulkScheduleMode('smart')} className={`rounded-xl px-4 py-2.5 text-xs font-extrabold transition ${bulkScheduleMode === 'smart' ? 'bg-white text-cyan-900 shadow-sm' : 'text-slate-500'}`}><Sparkles className="mr-1.5 inline h-4 w-4" />Escala inteligente</button><button type="button" onClick={() => { setBulkScheduleMode('manual'); setAutomaticScheduleProposal([]); }} className={`rounded-xl px-4 py-2.5 text-xs font-extrabold transition ${bulkScheduleMode === 'manual' ? 'bg-white text-violet-900 shadow-sm' : 'text-slate-500'}`}><Edit2 className="mr-1.5 inline h-4 w-4" />Marcação simples</button></div>
               {bulkScheduleMode === 'smart' && <>
               {isFirebaseAvailable && dbUser && activeCompany?.id && <ScheduleDraftBar key={`${activeCompany.id}|${dbUser.uid}`} api={{ db, collection, doc, getDoc, getDocs, runTransaction }} appId={appId} companyId={activeCompany.id} ownerId={dbUser.uid} draftOwners={scheduleScope.employees.map(user => ({ id: String(user.id), name: user.name }))} canViewTeamDrafts={Boolean(currentUser.isAdmin || currentUser.isDeveloper)} snapshot={{ bulk: bulkSchedule, rows: automaticScheduleProposal, holidayAssignments: automaticScheduleHolidayAssignments, weeklyHours: automaticScheduleWeeklyHoursText, selectedDate: automaticSchedulePreviewDate, proposalInput: automaticScheduleProposalInput }} departmentIds={[...new Set([...automaticScheduleProposal.map(row => row.dept), ...scheduleScope.employees.filter(user => bulkSchedule.userIds.some(id => String(id) === String(user.id))).map(user => scheduleDepartmentForEmployee(user, scheduleScope, getUserDepts))].filter(Boolean))]} onRestore={restoreAutomaticScheduleDraft} disabled={isSavingScheduleProposal || !schedulePlanningDataReady() || (!currentUser.isAdmin && !currentUser.isDeveloper && (scheduleAccessProfile.canEdit === false || scheduleAccessProfile.canManageCalendar === false))} />}
@@ -13450,7 +13457,12 @@ const handleDownload = async (fileUrl, fileName) => {
                 {automaticScheduleProposal.some(isProtectedProposalRow) && <p className="m-3 rounded-xl border border-cyan-100 bg-cyan-50 p-3 text-[10px] font-semibold text-cyan-900">Marcações manuais e ausências existentes serão preservadas. Apenas os blocos automáticos liberados dentro do período serão substituídos.</p>}
               </section>}
               </>}
-              {bulkScheduleMode === 'manual' && <>
+              {bulkScheduleMode === 'manual' && <label className="flex items-center gap-2 text-sm font-semibold text-slate-700">Modo de marcação
+                <select disabled={isSavingBulkSchedule} value={manualByDay ? 'day' : 'period'} onChange={event => setManualByDay(event.target.value === 'day')} className="rounded-lg border bg-white p-2">
+                  <option value="day">Por dia no calendário</option><option value="period">Mesmo período para todos</option>
+                </select>
+              </label>}
+              {bulkScheduleMode === 'manual' && !manualByDay && <>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <label className="text-[10px] font-bold uppercase text-slate-500">Início<input required type="date" value={bulkSchedule.startDate} onChange={event => setBulkSchedule(previous => ({ ...previous, startDate: event.target.value }))} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-xs text-slate-700" /></label>
                 <label className="text-[10px] font-bold uppercase text-slate-500">Fim<input required type="date" value={bulkSchedule.endDate} onChange={event => setBulkSchedule(previous => ({ ...previous, endDate: event.target.value }))} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-xs text-slate-700" /></label>
@@ -13474,7 +13486,14 @@ const handleDownload = async (fileUrl, fileName) => {
                 {bulkScheduleVisibleEmployees.length === 0 ? <p className="p-3 text-center text-xs text-slate-500">Nenhum colaborador encontrado para esse filtro.</p> : bulkScheduleVisibleEmployees.map(user => <label key={user.id} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-2 text-xs hover:bg-slate-50"><input type="checkbox" checked={bulkSchedule.userIds.includes(user.id)} onChange={event => { setBulkSchedule(previous => ({ ...previous, userIds: event.target.checked ? [...new Set([...previous.userIds, user.id])] : previous.userIds.filter(id => id !== user.id) })); setAutomaticScheduleProposal([]); }} className="accent-violet-600" /><span className="min-w-0"><strong className="block truncate text-slate-800">{user.name}</strong><small className="text-slate-500">{scheduleScope.departments.find(dept => dept.id === getUserDepts(user)[0])?.name || user.role}</small></span></label>)}
               </div>
               <label className="block text-[10px] font-bold uppercase text-slate-500">Observação da escala (opcional)<input maxLength="250" value={bulkSchedule.notes} onChange={event => setBulkSchedule(previous => ({ ...previous, notes: event.target.value }))} placeholder="Ex.: Cobertura de feriado" className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-xs text-slate-700" /></label>
-              <div className="flex flex-wrap justify-end gap-2"><button type="button" onClick={() => setShowBulkScheduleModal(false)} className="px-4 py-2 text-xs font-bold text-slate-500">Cancelar</button>{bulkScheduleMode === 'manual' ? <button type="submit" disabled={isSavingBulkSchedule} className="rounded-xl bg-violet-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-violet-800 disabled:cursor-not-allowed disabled:opacity-50">{isSavingBulkSchedule ? 'Salvando...' : `Salvar escala para ${bulkSchedule.userIds.length} pessoa(s)`}</button> : !automaticScheduleProposal.length ? <button type="button" onClick={generateAutomaticSchedule} className="rounded-xl bg-cyan-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-cyan-900"><Sparkles className="mr-1.5 inline h-4 w-4" />Gerar quadro da equipe</button> : null}</div>
+              <div hidden={bulkScheduleMode !== 'manual' || !manualByDay}>
+                <Suspense fallback={<p role="status">Carregando calendário…</p>}>
+                  <ScheduleManualMonth initialMonth={selectedCalendarDay.slice(0, 7)}
+                    employees={scheduleScope.employees.filter(user => bulkSchedule.userIds.includes(user.id))}
+                    history={scheduleScopedSchedules} busy={isSavingBulkSchedule} onSave={saveBulkSchedule} />
+                </Suspense>
+              </div>
+              <div className="flex flex-wrap justify-end gap-2"><button type="button" onClick={() => setShowBulkScheduleModal(false)} className="px-4 py-2 text-xs font-bold text-slate-500">Cancelar</button>{bulkScheduleMode === 'manual' ? (!manualByDay && <button type="submit" disabled={isSavingBulkSchedule} className="rounded-xl bg-violet-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-violet-800 disabled:cursor-not-allowed disabled:opacity-50">{isSavingBulkSchedule ? 'Salvando...' : `Salvar escala para ${bulkSchedule.userIds.length} pessoa(s)`}</button>) : !automaticScheduleProposal.length ? <button type="button" onClick={generateAutomaticSchedule} className="rounded-xl bg-cyan-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-cyan-900"><Sparkles className="mr-1.5 inline h-4 w-4" />Gerar quadro da equipe</button> : null}</div>
             </fieldset></form>
           </div>
         </div>

@@ -7,7 +7,7 @@ import { coverageChangeError, coverageChangesForDates } from '../src/scheduleCov
 import { shiftDate } from '../src/scheduleDayRules.js';
 
 const source = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
-const body = source.split('  const saveBulkSchedule = async (event) => {')[1].split('\n  };')[0];
+const body = source.split('  const saveBulkSchedule = async (event, markings = null) => {')[1].split('\n  };')[0];
 const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor;
 const date = '2026-11-17';
 function fixture({ syncBefore = true, success = true, pause, ready = true, requirements = [], events = [] } = {}) {
@@ -39,8 +39,8 @@ function fixture({ syncBefore = true, success = true, pause, ready = true, requi
     setWorkSchedules: updater => { state = updater(state); },
     setShowBulkScheduleModal: value => { closed = !value; }, triggerNotification: (...args) => notifications.push(args),
   };
-  const execute = new AsyncFunction('event', ...Object.keys(context), body);
-  return { run: () => execute({ preventDefault() {} }, ...Object.values(context)), deliverSnapshot: () => { state = snapshot; },
+  const execute = new AsyncFunction('event', 'markings', ...Object.keys(context), body);
+  return { run: () => execute({ preventDefault() {} }, null, ...Object.values(context)), deliverSnapshot: () => { state = snapshot; },
     get issue() { return issue; }, get state() { return state; }, get writes() { return writes; }, get closed() { return closed; }, get pending() { return pending; }, ref, notifications };
 }
 
