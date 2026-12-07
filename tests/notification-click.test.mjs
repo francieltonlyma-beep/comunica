@@ -31,14 +31,15 @@ function loadWorker(existingWindow) {
   return {handlers, opened, sent, get focused() { return focused; }};
 }
 
-function click(worker, type = 'message', data = {}, action = '') {
+function click(worker, type = 'message', data = {}, action = '', foreground = false) {
   let waiting;
   let stopped = 0;
   let closed = 0;
+  const messageData = {type, companyId: 'company-123', threadId: 'thread-456', ...data};
   const event = {
     action,
     notification: {
-      data: {FCM_MSG: {data: {type, companyId: 'company-123', threadId: 'thread-456', ...data}}},
+      data: foreground ? {comunicaMessage: messageData} : {FCM_MSG: {data: messageData}},
       close() { closed++; },
     },
     stopImmediatePropagation() { stopped++; },
@@ -59,6 +60,15 @@ test('message click focuses an existing site tab and passes its company and conv
     type: 'comunica-open-message', companyId: 'company-123', threadId: 'thread-456',
   });
   assert.equal(worker.opened.length, 0);
+});
+
+test('foreground message alert opens its conversation and reply field', async () => {
+  const worker = loadWorker(true);
+  await click(worker, 'message', {messageId: 'msg-789'}, 'reply', true).waiting;
+  assert.equal(worker.focused, 1);
+  assert.equal(worker.sent[0].threadId, 'thread-456');
+  assert.equal(worker.sent[0].messageId, 'msg-789');
+  assert.equal(worker.sent[0].reply, true);
 });
 
 test('message click opens a deep link when no site tab exists', async () => {

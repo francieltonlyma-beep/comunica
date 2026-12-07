@@ -144,6 +144,7 @@ import {
   getPushActivationErrorMessage,
   getWebPushTokenWithRecovery,
   isAppleMobileDevice,
+  showForegroundMessageNotification,
 } from './pushNotifications.js';
 const LazyEmojiPicker = lazy(() => import('./LazyEmojiPicker.jsx'));
 let notificationDispatcher = null;
@@ -1593,6 +1594,18 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
   const isPushEnabled = useEffectEvent(data => notificationEnabled(notificationPreferences, notificationTab(data?.type, data?.threadId)));
   const notificationSound = useNotificationSound();
   const playForegroundNotificationSound = useEffectEvent(() => Boolean(currentUser && notificationSound.play()));
+  const showMessagePush = useEffectEvent(async (payload, playedSound) => {
+    if (!currentUser || document.visibilityState !== 'visible') return;
+    try {
+      const registration = await navigator.serviceWorker.ready;
+      await showForegroundMessageNotification(registration, payload, {
+        soundEnabled: notificationSound.enabled,
+        playedSound,
+      });
+    } catch (error) {
+      console.warn('Não foi possível mostrar o alerta de mensagem do navegador.', error);
+    }
+  });
   const [pushToken, setPushToken] = useState('');
   const cloudActivityCountRef = useRef(0);
   const [cloudActivity, setCloudActivity] = useState({ count: 0, label: '' });
@@ -1925,6 +1938,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
   useEffect(() => {
     let nativeListeners = [];
     let unsubscribeWebMessage = () => {};
+    let cancelled = false;
 
     const configureNativeMessaging = async () => {
       try {
@@ -1944,6 +1958,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
             const eventId = notification?.data?.eventId;
             if (!isPushEnabled(notification?.data) || !shouldDisplayPush(eventId)) return;
             if (notification?.data?.type === 'message') {
+              playForegroundNotificationSound();
               triggerNotification([notification.title, notification.body].filter(Boolean).join(' · ') || 'Nova mensagem no Comunica');
             }
             if (['message_deadline', 'activity_deadline'].includes(notification?.data?.type)) {
@@ -1988,24 +2003,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
         try {
           const messaging = getMessaging();
           const serviceWorkerRegistration = await navigator.serviceWorker.ready;
-          const existingSubscription = await serviceWorkerRegistration.pushManager.getSubscription();
-          const subscriptionIsComplete = Boolean(
-            existingSubscription?.endpoint
-            && existingSubscription?.getKey?.('auth')
-            && existingSubscription?.getKey?.('p256dh')
-          );
-          // A restauração automática nunca cria uma inscrição. No Safari, a criação deve
-          // partir do toque no sino e não pode disputar o registro com outra tentativa.
-          if (subscriptionIsComplete) {
-            if (!webPushTokenRequestRef.current) {
-              webPushTokenRequestRef.current = getToken(messaging, {
-                vapidKey: import.meta.env.VITE_FIREBASE_VAPID_KEY,
-                serviceWorkerRegistration,
-              }).finally(() => { webPushTokenRequestRef.current = null; });
-            }
-            const currentToken = await webPushTokenRequestRef.current;
-            if (currentToken) setPushToken(currentToken);
-          }
+          if (cancelled) return;
           unsubscribeWebMessage = onMessage(messaging, (payload) => {
             const eventId = payload.data?.eventId || payload.messageId;
             const isCareerNotification = payload.data?.type === 'career_application';
@@ -2015,7 +2013,9 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
                 ? [payload.notification?.title, payload.notification?.body].filter(Boolean).join(' · ')
                 : payload.notification?.title;
               triggerNotification(alertText || 'Você recebeu uma nova notificação.', "success");
-              if ((isCareerNotification || payload.data?.type === 'sector_post' || ['message_deadline', 'service_request', 'activity_assignment', 'activity_update', 'activity_deadline', 'sales_lead'].includes(payload.data?.type)) && 'Notification' in window && Notification.permission === 'granted') {
+              if (payload.data?.type === 'message') {
+                void showMessagePush(payload, playedSound);
+              } else if ((isCareerNotification || payload.data?.type === 'sector_post' || ['message_deadline', 'service_request', 'activity_assignment', 'activity_update', 'activity_deadline', 'sales_lead'].includes(payload.data?.type)) && 'Notification' in window && Notification.permission === 'granted') {
                 const desktopNotification = new Notification(payload.notification?.title || 'Atualização no Comunica', {
                   body: payload.notification?.body || 'Uma atividade exige sua atenção.',
                   icon: '/pwa/icon-192.png',
@@ -2033,6 +2033,24 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
               }
             }
           });
+          const appleMobile = isAppleMobileDevice(navigator);
+          if (appleMobile) {
+            // O iOS exige um toque no sino para inicializar uma inscrição.
+            const subscription = await serviceWorkerRegistration.pushManager.getSubscription();
+            if (!subscription?.endpoint || !subscription.getKey('auth') || !subscription.getKey('p256dh')) return;
+          }
+          if (cancelled) return;
+          if (!webPushTokenRequestRef.current) {
+            const vapidKey = import.meta.env.VITE_FIREBASE_VAPID_KEY;
+            const tokenRequest = appleMobile
+              ? getToken(messaging, {vapidKey, serviceWorkerRegistration})
+              : getWebPushTokenWithRecovery({
+                messaging, registration: serviceWorkerRegistration, vapidKey, getToken, deleteToken,
+              });
+            webPushTokenRequestRef.current = tokenRequest.finally(() => { webPushTokenRequestRef.current = null; });
+          }
+          const currentToken = await webPushTokenRequestRef.current;
+          if (!cancelled && currentToken) setPushToken(currentToken);
         } catch (error) {
           console.error('Erro ao configurar notificações do navegador.', error);
         }
@@ -2040,6 +2058,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
       configureWebMessaging();
       }
     return () => {
+      cancelled = true;
       unsubscribeWebMessage();
       nativeListeners.forEach(listener => listener.remove());
     };

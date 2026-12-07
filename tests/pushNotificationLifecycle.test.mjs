@@ -12,8 +12,11 @@ test('o toque no sino conclui o token antes de liberar a restauração automáti
   assert.ok(handler.indexOf('const token = await webPushTokenRequestRef.current') < handler.indexOf('setBrowserPushGranted(true)'));
 });
 
-test('a abertura da tela não cria uma nova inscrição sem gesto do usuário', () => {
-  assert.match(source, /if \(subscriptionIsComplete\) \{/);
+test('a restauração exige permissão do navegador e preserva o gesto de ativação no iOS', () => {
+  const startup = source.slice(source.indexOf('const configureWebMessaging'), source.indexOf('      configureWebMessaging();'));
+  assert.match(startup, /if \(Notification\.permission !== 'granted'/);
+  assert.match(startup, /if \(appleMobile\) \{[\s\S]*?if \(!subscription\?\.endpoint \|\| !subscription\.getKey\('auth'\) \|\| !subscription\.getKey\('p256dh'\)\) return;/);
+  assert.match(startup, /appleMobile\s*\? getToken[\s\S]*?: getWebPushTokenWithRecovery/);
   assert.doesNotMatch(source, /Não foi possível ativar notificações do navegador\. Confira a permissão do site\./);
 });
 

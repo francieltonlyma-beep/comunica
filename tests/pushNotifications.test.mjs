@@ -8,7 +8,27 @@ import {
   ensureWebPushSubscription,
   repairWebPushServiceWorker,
   isAppleMobileDevice,
+  showForegroundMessageNotification,
 } from '../src/pushNotifications.js';
+
+test('mostra mensagem no sistema com remetente, prévia e ação da conversa', async () => {
+  const shown = [];
+  const registration = {showNotification: async (...args) => { shown.push(args); }};
+  const data = {type: 'message', companyId: 'c1', threadId: 't1', eventId: 'e1'};
+  const payload = {data, notification: {title: 'Elton', body: 'Oi'}};
+
+  for (const [soundEnabled, playedSound] of [[true, false], [true, true], [false, false]]) {
+    await showForegroundMessageNotification(registration, payload, {soundEnabled, playedSound});
+  }
+
+  const [title, options] = shown[0];
+  assert.equal(title, 'Elton');
+  assert.equal(options.body, 'Oi');
+  assert.equal(options.tag, 'comunica-message-e1');
+  assert.deepEqual(options.data, {comunicaMessage: data});
+  assert.deepEqual(options.actions, [{action: 'reply', title: 'Responder'}]);
+  assert.deepEqual(shown.map(([, item]) => item.silent), [undefined, true, true]);
+});
 
 test('identifica iPhone e a versão do iOS', () => {
   const device = { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X)' };
