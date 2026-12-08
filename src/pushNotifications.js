@@ -17,14 +17,15 @@ export const getAppleMobileVersion = (navigatorLike = {}) => {
   return { major: Number(match[1]), minor: Number(match[2]) };
 };
 
-export function showForegroundMessageNotification(registration, payload, {soundEnabled, playedSound}) {
-  const data = payload.data;
+export function showForegroundPushNotification(registration, payload, {soundEnabled, playedSound}) {
+  const data = payload.data || {};
+  const isMessage = data.type === 'message';
   const eventId = data.eventId || payload.messageId;
-  return registration.showNotification(payload.notification?.title || 'Nova mensagem no Comunica', {
-    body: payload.notification?.body || 'Você recebeu uma nova mensagem.',
+  return registration.showNotification(payload.notification?.title || (isMessage ? 'Nova mensagem no Comunica' : 'Atualização no Comunica'), {
+    body: payload.notification?.body || (isMessage ? 'Você recebeu uma nova mensagem.' : 'Você recebeu uma nova notificação.'),
     icon: '/pwa/icon-192.png',
-    ...(eventId ? {tag: `comunica-message-${eventId}`} : {}),
-    ...(data.threadId ? {actions: [{action: 'reply', title: 'Responder'}]} : {}),
+    ...(eventId ? {tag: `comunica-${data.type || 'push'}-${eventId}`} : {}),
+    ...(isMessage && data.threadId ? {actions: [{action: 'reply', title: 'Responder'}]} : {}),
     data: {comunicaMessage: data},
     silent: !soundEnabled || playedSound ? true : undefined,
   });
@@ -67,7 +68,7 @@ export const getPushActivationErrorMessage = (error, {
     return 'A configuração de notificações do Comunica está incompleta. Avise o suporte para corrigir a chave de envio.';
   }
   if (details.includes('push-token-account-unavailable') || details.includes('push-token-save-failed')) {
-    return 'O iPhone recebeu a permissão, mas o aparelho não foi vinculado à sua conta. Entre novamente no Comunica e repita a ativação.';
+    return 'O aparelho recebeu a permissão, mas não foi vinculado à sua conta. Entre novamente no Comunica e repita a ativação.';
   }
   if (error?.code === 11 || details.includes('invalidstateerror')) {
     return appleMobile
