@@ -6,7 +6,7 @@ export default function TeamOverview({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="text-lg font-extrabold text-slate-900">Visão da equipe</h3>
+        <h3 className="text-xl font-extrabold tracking-tight text-slate-900">Visão da equipe</h3>
         <div className="flex flex-wrap gap-2 text-xs font-semibold">
           {openPersonnel && <button type="button" className="rounded-lg border bg-white px-3 py-2 text-blue-800" onClick={openPersonnel}>Fila de ação do RH</button>}
           {openPerformance && <button type="button" className="rounded-lg border bg-white px-3 py-2 text-blue-800" onClick={openPerformance}>Indicadores de atividades</button>}
@@ -15,9 +15,9 @@ export default function TeamOverview({
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {Object.entries(employeeViews).map(([key, [label]]) => (
           <button key={key} type="button" onClick={() => openEmployeeList({attention: key})}
-            className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm hover:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500">
+            className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition-shadow hover:border-blue-500 hover:shadow-md focus-visible:ring-2 focus-visible:ring-blue-500">
             <span className="block text-xs font-semibold text-slate-600">{label}</span>
-            <strong className="mt-1 block text-2xl tabular-nums text-slate-900">{peopleOverview[key]}</strong>
+            <strong className="mt-2 block text-3xl font-extrabold tabular-nums tracking-tight text-slate-900">{peopleOverview[key]}</strong><span className="mt-3 block text-xs font-semibold text-blue-700">Ver colaboradores</span>
           </button>
         ))}
       </div>

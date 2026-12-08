@@ -64,7 +64,7 @@ function PointClock() {
     const timer = window.setInterval(() => setNow(new Date()), 1000);
     return () => window.clearInterval(timer);
   }, []);
-  return <p className="mt-4 text-4xl font-bold tabular-nums">{time.format(now)}</p>;
+  return <p className="mt-4 text-5xl font-black tracking-tight tabular-nums sm:text-6xl">{time.format(now)}</p>;
 }
 
 function receipt(row) {
@@ -373,9 +373,9 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
   }
 
   return (
-    <section className="mx-auto max-w-6xl space-y-4 text-slate-900">
-      <header className="rounded-2xl bg-slate-950 p-5 text-white sm:p-7">
-        <h1 className="text-2xl font-bold">Ponto e jornada</h1>
+    <section className="mx-auto max-w-6xl space-y-5 text-slate-900">
+      <header className="rounded-3xl bg-slate-950 p-5 text-white shadow-lg sm:p-7">
+        <p className="mb-2 text-xs font-bold uppercase tracking-widest text-slate-200">Minha jornada</p><h1 className="text-3xl font-extrabold tracking-tight">Ponto e jornada</h1>
         <p className="mt-2 max-w-xl text-sm text-slate-200">Piloto para testar batidas, ajustes e o espelho mensal. Continue usando o controle oficial da empresa.</p>
       </header>
       {message && <p className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950" role="status">{message}</p>}
@@ -404,14 +404,21 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
         </section>}
         {!isTeam && (
           <div className="grid gap-4 lg:grid-cols-2">
-            <div className={panel}>
+            <div className={`${panel} flex flex-col items-center text-center`}>
               <h2 className="flex items-center gap-2 font-bold"><Clock size={19} aria-hidden="true" /> Registrar batida</h2>
               <PointClock />
               <p className="mt-1 text-sm text-slate-600">{day.format(now)} · Horário de Brasília</p>
               <p className="mt-3 text-sm text-slate-600">O tipo de batida é definido automaticamente ao registrar.</p>
-              <button className={`${primary} mt-5 w-full sm:w-auto`} disabled={saving} onClick={registerPunch} type="button">Bater ponto de teste</button>
+              <button className={`${primary} mt-5 min-h-14 w-full rounded-2xl text-lg shadow-md`} disabled={saving} onClick={registerPunch} type="button">{saving ? 'Processando…' : 'Bater ponto de teste'}</button>
               {policy?.deviceVerification && <TimeDeviceButton functionsClient={functionsClient} company={company} busy={saving} save={save} onPunch={showPunch} />}
               <p className="mt-2 text-xs text-slate-600">A batida salva usa o horário confirmado pelo servidor.</p>
+              <div className="mt-5 w-full border-t border-slate-200 pt-4 text-left">
+                <h3 className="font-bold">Registros de hoje</h3>
+                {month !== currentMonth ? <button type="button" className={`${button} mt-2 w-full`} onClick={() => setMonth(currentMonth)}>Ver mês atual</button> : !confirmedMonth ? <p className="mt-2 text-sm text-slate-600">Aguardando confirmação dos registros.</p> : <ol className="mt-3 space-y-2 border-l-2 border-blue-200 pl-4">
+                  {days.flatMap(date => date.records).filter(row => row.kind === 'punch' && calendar.format(row.occurredAt.toDate()) === today).sort((a, b) => a.at - b.at).map(row => <li key={row.id} className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 p-3 text-sm"><span>{punchTypes[row.punchType || row.inferredType] || 'Batida registrada'}</span><strong className="tabular-nums">{clock.format(row.occurredAt.toDate())}</strong></li>)}
+                  {!days.some(date => date.records.some(row => row.kind === 'punch' && calendar.format(row.occurredAt.toDate()) === today)) && <li className="text-sm text-slate-600">Nenhuma batida de hoje nesta competência.</li>}
+                </ol>}
+              </div>
             </div>
             <form ref={adjustmentForm} className={`${panel} grid scroll-mt-4 content-start gap-3`} onSubmit={requestAdjustment}>
               <h2 className="font-bold">Pedir ajuste de batida faltante</h2>
