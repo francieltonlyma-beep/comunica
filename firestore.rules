@@ -49,7 +49,11 @@ service cloud.firestore {
           : (participants == [uid, buyer] || participants == [buyer, uid]))
         && exists(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(buyer))
         && purchaseRoleAllowed(app, company, 'buyerIds', buyer)
-        && (buyer == uid || buyer == configuredPurchaseBuyer(app, company) || manages(app, company));
+        // The create rule has already verified membership. For admins, avoid
+        // resolving the default buyer or re-evaluating the membership rules.
+        && (buyer == uid
+          || get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(uid)).data.get('isAdmin', false) == true
+          || buyer == configuredPurchaseBuyer(app, company));
     }
     function validNotificationPreferences(data) {
       let preferences = data.get('notificationPreferences', {});
