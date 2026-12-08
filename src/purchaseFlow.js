@@ -245,7 +245,7 @@ export function filterPurchases(records, filters, search = '', stage = 'all', us
       : Number(b.createdAt || 0) - Number(a.createdAt || 0));
 }
 export function purchaseSaveError(problem, action = 'o envio da solicitação') {
-  const code = String(problem?.code || 'unknown').replace('firestore/', '');
+  const code = String(problem?.code || 'unknown').replace(/^(firestore|functions)\//, '');
   const message = code === 'permission-denied' ? `O servidor recusou ${action}. Verifique seu acesso à empresa e os responsáveis desta etapa.`
     : code === 'unauthenticated' ? 'Sua sessão expirou. Entre novamente e tente salvar.'
       : ['unavailable', 'deadline-exceeded'].includes(code) ? 'Não foi possível confirmar a gravação por falha de conexão. Confira a lista antes de tentar novamente.'

@@ -152,3 +152,4 @@ html.comunica-dark .pm{--pm-surface:#111c2e;--pm-raised:#18283c;--pm-border:#344
 }
 .pm :is(.pm-manual-quote, .pm-next-step) button:disabled { opacity: .55; cursor: not-allowed; }
 .pm-modal > footer { position: sticky; bottom: 0; z-index: 1; background: var(--pm-surface, #fff); }
+.pm-modal footer .pm-request-error { flex-basis: 100%; margin: 0; }

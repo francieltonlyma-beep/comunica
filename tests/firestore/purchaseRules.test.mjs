@@ -263,6 +263,23 @@ await env.withSecurityRulesDisabled(async ctx => setDoc(doc(ctx.firestore(),base
 await assertSucceeds(addDoc(collection(db,base+'/purchaseRequests'),{...data,buyerId:'employee'}));
 const delegated = {...adminData,buyerId:'employee',participantIds:['admin','employee']};
 await assertSucceeds(addDoc(collection(managerDb,base+'/purchaseRequests'),delegated));
+const buyerPolicyPath = base+'/settings/purchase-approval';
+await env.withSecurityRulesDisabled(async ctx => setDoc(doc(ctx.firestore(),buyerPolicyPath), {
+ enabled:false, buyerIds:['employee','finance'], defaultBuyerId:'finance', requesterIds:[],
+}));
+for (const bundleSize of [2, 10]) {
+ const delegatedBatch = writeBatch(managerDb);
+ const requests = collection(managerDb,base+'/purchaseRequests');
+ const refs = Array.from({length:bundleSize}, () => doc(requests));
+ refs.forEach((reference,index) => delegatedBatch.set(reference,{
+   ...delegated, quoteNumber:'COT-000002', orderNumber:'COT-000002',
+   bundleId:refs[0].id, bundleSize, bundleIndex:index + 1,
+ }));
+ await assertSucceeds(delegatedBatch.commit());
+}
+await env.withSecurityRulesDisabled(async ctx => setDoc(doc(ctx.firestore(),buyerPolicyPath), {
+ enabled:false, buyerIds:['employee'], requesterIds:[],
+}));
 await assertFails(addDoc(collection(db,base+'/purchaseRequests'),{...data,buyerId:'admin',participantIds:['employee','admin']}));
 await assertFails(addDoc(collection(managerDb,base+'/purchaseRequests'),{...delegated,buyerId:'finance',participantIds:['admin','finance']}));
 await assertFails(addDoc(collection(managerDb,base+'/purchaseRequests'),{...delegated,buyerId:'other-company-user',participantIds:['admin','other-company-user']}));
