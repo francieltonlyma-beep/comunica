@@ -18,6 +18,7 @@ try {
       setDoc(doc(db, base), { name: 'Vila' }),
       setDoc(profile(db, 'admin'), { isAdmin: true }),
       setDoc(profile(db, 'manager'), { role: 'Gerente de loja', depts: ['vila'] }),
+      setDoc(profile(db, 'local-employee'), { role: 'Atendente', department: 'vila' }),
       setDoc(profile(db, 'employee'), { role: 'Atendente', depts: ['sales'] }),
       setDoc(profile(db, 'hr'), { role: 'Analista de RH', permissions: { personnel: true } }),
       setDoc(profile(db, 'hr-private'), { role: 'Analista de RH', permissions: { personnel: true, personnelPrivate: true } }),
@@ -28,12 +29,28 @@ try {
 
   const manager = auth('manager');
   const publish = (db, name, dept) => setDoc(schedule(db, name), { dept, userId: 'employee' });
+  const presence = (db, id) => doc(db, base, 'presence', id);
+  const recordPresence = (db, userId, dept) => {
+    const date = '2026-12-02';
+    const id = `pres-day-${userId}-${date}`;
+    return setDoc(presence(db, id), { id, userId, date, dept, name: userId, status: 'Presencial', notes: '' });
+  };
+  await assertSucceeds(recordPresence(manager, 'local-employee', 'vila'));
+  await assertFails(recordPresence(manager, 'employee', 'sales'));
+  await assertFails(recordPresence(manager, 'employee', 'vila'));
+  await assertFails(recordPresence(auth('employee'), 'employee', 'sales'));
   const list = (db, sectors) => getDocs(query(collection(db, base, 'schedules'), where('dept', 'in', sectors)));
   await assertSucceeds(publish(manager, 'own-sector', 'vila'));
   await assertFails(publish(manager, 'before-grant', 'sales'));
   await assertFails(updateDoc(profile(manager, 'manager'), { scheduleDepartmentIds: ['vila', 'sales'] }));
   await assertSucceeds(updateDoc(profile(auth('admin'), 'manager'), { scheduleDepartmentIds: ['vila', 'sales'] }));
   await assertSucceeds(list(manager, ['vila', 'sales']));
+  const dailyPresence = presence(manager, 'pres-day-employee-2026-12-02');
+  await assertSucceeds(recordPresence(manager, 'employee', 'sales'));
+  await assertSucceeds(updateDoc(dailyPresence, { status: 'Home Office' }));
+  await assertFails(updateDoc(dailyPresence, { status: 'Férias' }));
+  await assertFails(updateDoc(dailyPresence, { userId: 'local-employee', dept: 'vila' }));
+  await assertFails(recordPresence(auth('manager', 'another-tenant'), 'employee', 'sales'));
 
   const batch = writeBatch(manager);
   batch.update(schedule(manager, 'sales-original'), { status: 'Folga' });
@@ -96,9 +113,13 @@ try {
 
   await assertSucceeds(updateDoc(profile(auth('admin'), 'manager'), { 'permissions.canManageCalendar': false }));
   await assertFails(publish(manager, 'calendar-disabled', 'sales'));
+  await assertFails(updateDoc(dailyPresence, { status: 'Folga' }));
   await assertFails(list(manager, ['sales']));
   await assertSucceeds(updateDoc(profile(auth('admin'), 'manager'), { scheduleDepartmentIds: [], 'permissions.canManageCalendar': true }));
   await assertFails(publish(manager, 'after-removal', 'sales'));
+  await assertFails(updateDoc(dailyPresence, { status: 'Folga' }));
+  const localMissed = { ...missed, id: 'abs-falta-local-employee-2026-12-02', userId: 'local-employee', dept: 'vila' };
+  await assertSucceeds(setDoc(absence(manager, localMissed.id), localMissed));
   console.log('Gerente publica nos setores liberados e perde acesso quando a delegação é removida.');
 } finally {
   await env.cleanup();

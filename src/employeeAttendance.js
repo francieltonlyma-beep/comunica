@@ -1,3 +1,6 @@
+export const DAILY_PRESENCE_STATUSES = ['Presencial', 'Home Office', 'Folga'];
+export const dayPresenceId = (userId, date) => `pres-day-${userId}-${date}`;
+
 const MISSED_WORK = 'missed-work';
 export const MEDICAL_ATTENDANCE_LABELS = {
   certificate: 'Atestado médico',
