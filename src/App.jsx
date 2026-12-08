@@ -1980,82 +1980,64 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
       return () => nativeListeners.forEach((listener) => listener.remove());
     }
 
-    if (!('Notification' in window) || !('serviceWorker' in navigator)) return undefined;
-
-    let disposed = false;
-    let messaging;
-    const refreshWebPushToken = async () => {
-      if (!messaging || Notification.permission !== 'granted' || document.visibilityState !== 'visible') return;
-      try {
-        const serviceWorkerRegistration = await navigator.serviceWorker.ready;
-        if (disposed || document.visibilityState !== 'visible' || Notification.permission !== 'granted') return;
-        const existingSubscription = await serviceWorkerRegistration.pushManager.getSubscription();
-        const subscriptionIsComplete = Boolean(
-          existingSubscription?.endpoint
-          && existingSubscription?.getKey?.('auth')
-          && existingSubscription?.getKey?.('p256dh')
-        );
-        // No Android, a permissão já concedida permite recuperar uma inscrição perdida.
-        // No Safari, a criação continua restrita ao gesto explícito no sino.
-        const canRestoreSubscription = /Android/i.test(navigator.userAgent);
-        if (disposed || (!subscriptionIsComplete && !canRestoreSubscription)) return;
-        if (!webPushTokenRequestRef.current) {
-          webPushTokenRequestRef.current = getToken(messaging, {
-            vapidKey: import.meta.env.VITE_FIREBASE_VAPID_KEY,
-            serviceWorkerRegistration,
-          }).finally(() => { webPushTokenRequestRef.current = null; });
-        }
-        const currentToken = await webPushTokenRequestRef.current;
-        if (!disposed && currentToken) setPushToken(currentToken);
-      } catch (error) {
-        console.error('Erro ao recuperar o registro de notificações do navegador.', error);
-      }
-    };
-
-    const configureWebMessaging = async () => {
-      if (Notification.permission !== 'granted') return;
-      try {
-        if (!await isMessagingSupported() || disposed) return;
-        messaging = getMessaging();
-        unsubscribeWebMessage = onMessage(messaging, (payload) => {
-          const eventId = payload.data?.eventId || payload.messageId;
-          const isCareerNotification = payload.data?.type === 'career_application';
-          if (isPushEnabled(payload.data) && shouldDisplayPush(eventId)) {
-            const alertText = payload.data?.type === 'message'
-              ? [payload.notification?.title, payload.notification?.body].filter(Boolean).join(' · ')
-              : payload.notification?.title;
-            triggerNotification(alertText || 'Você recebeu uma nova notificação.', "success");
-            if ((isCareerNotification || payload.data?.type === 'sector_post' || ['message_deadline', 'service_request', 'activity_assignment', 'activity_update', 'activity_deadline', 'sales_lead'].includes(payload.data?.type)) && 'Notification' in window && Notification.permission === 'granted') {
-              const desktopNotification = new Notification(payload.notification?.title || 'Atualização no Comunica', {
-                body: payload.notification?.body || 'Uma atividade exige sua atenção.',
-                icon: '/pwa/icon-192.png',
-                tag: eventId || `comunica-activity-${payload.data?.messageId || payload.data?.threadId || 'update'}`,
-              });
-              desktopNotification.onclick = () => {
-                window.focus();
-                if (payload.data?.type === 'sector_post') setPendingSectorPost(payload.data);
-                else if (payload.data?.type === 'sales_lead') setPendingSalesLeadId(payload.data?.leadId || '');
-                else if (isCareerNotification) setPendingCareerNavigation({ companyId: payload.data.companyId, vacancyId: payload.data.careerVacancyId });
-                else setPendingMessageNavigation({companyId: payload.data?.companyId, threadId: payload.data?.threadId, messageId: payload.data?.messageId, activityId: payload.data?.threadId ? '' : payload.data?.messageId});
-                desktopNotification.close();
-              };
+    if ('Notification' in window) {
+      const configureWebMessaging = async () => {
+        if (Notification.permission !== 'granted' || !('serviceWorker' in navigator)) return;
+        try {
+          const messaging = getMessaging();
+          const serviceWorkerRegistration = await navigator.serviceWorker.ready;
+          const existingSubscription = await serviceWorkerRegistration.pushManager.getSubscription();
+          const subscriptionIsComplete = Boolean(
+            existingSubscription?.endpoint
+            && existingSubscription?.getKey?.('auth')
+            && existingSubscription?.getKey?.('p256dh')
+          );
+          // A restauração automática nunca cria uma inscrição. No Safari, a criação deve
+          // partir do toque no sino e não pode disputar o registro com outra tentativa.
+          if (subscriptionIsComplete) {
+            if (!webPushTokenRequestRef.current) {
+              webPushTokenRequestRef.current = getToken(messaging, {
+                vapidKey: import.meta.env.VITE_FIREBASE_VAPID_KEY,
+                serviceWorkerRegistration,
+              }).finally(() => { webPushTokenRequestRef.current = null; });
             }
+            const currentToken = await webPushTokenRequestRef.current;
+            if (currentToken) setPushToken(currentToken);
           }
-        });
-        await refreshWebPushToken();
-      } catch (error) {
-        console.error('Erro ao configurar notificações do navegador.', error);
+          unsubscribeWebMessage = onMessage(messaging, (payload) => {
+            const eventId = payload.data?.eventId || payload.messageId;
+            const isCareerNotification = payload.data?.type === 'career_application';
+            if (isPushEnabled(payload.data) && shouldDisplayPush(eventId)) {
+              const alertText = payload.data?.type === 'message'
+                ? [payload.notification?.title, payload.notification?.body].filter(Boolean).join(' · ')
+                : payload.notification?.title;
+              triggerNotification(alertText || 'Você recebeu uma nova notificação.', "success");
+              if ((isCareerNotification || payload.data?.type === 'sector_post' || ['message_deadline', 'service_request', 'activity_assignment', 'activity_update', 'activity_deadline', 'sales_lead'].includes(payload.data?.type)) && 'Notification' in window && Notification.permission === 'granted') {
+                const desktopNotification = new Notification(payload.notification?.title || 'Atualização no Comunica', {
+                  body: payload.notification?.body || 'Uma atividade exige sua atenção.',
+                  icon: '/pwa/icon-192.png',
+                  tag: eventId || `comunica-activity-${payload.data?.messageId || payload.data?.threadId || 'update'}`,
+                });
+                desktopNotification.onclick = () => {
+                  window.focus();
+                  if (payload.data?.type === 'sector_post') setPendingSectorPost(payload.data);
+                  else if (payload.data?.type === 'sales_lead') setPendingSalesLeadId(payload.data?.leadId || '');
+                  else if (isCareerNotification) setPendingCareerNavigation({ companyId: payload.data.companyId, vacancyId: payload.data.careerVacancyId });
+                  else setPendingMessageNavigation({companyId: payload.data?.companyId, threadId: payload.data?.threadId, messageId: payload.data?.messageId, activityId: payload.data?.threadId ? '' : payload.data?.messageId});
+                  desktopNotification.close();
+                };
+              }
+            }
+          });
+        } catch (error) {
+          console.error('Erro ao configurar notificações do navegador.', error);
+        }
+      };
+      configureWebMessaging();
       }
-    };
-
-    document.addEventListener('visibilitychange', refreshWebPushToken);
-    window.addEventListener('pageshow', refreshWebPushToken);
-    configureWebMessaging();
     return () => {
-      disposed = true;
-      document.removeEventListener('visibilitychange', refreshWebPushToken);
-      window.removeEventListener('pageshow', refreshWebPushToken);
       unsubscribeWebMessage();
+      nativeListeners.forEach(listener => listener.remove());
     };
   }, [browserPushGranted]);
 
