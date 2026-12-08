@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { collection, doc, onSnapshot, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
 import { batchColumns, buildBatch, compareBatchVersions, findBatchHeader, suggestBatchColumns, unmappedBatchColumns } from './payrollBatch.js';
 import { payrollLabelKey } from './payrollImport.js';
+import { buildPdfBatchSheet } from './payrollPdfRows.js';
 
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const amount = value => value == null ? '—' : money.format(value / 100);
@@ -46,7 +47,9 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
     return () => { templatesOff(); reviewsOff(); };
   }, [db, company, month]);
 
-  const data = book[sheet]?.data ?? [];
+  const source = book[sheet];
+  const fromPdf = source?.fromPdf;
+  const data = source?.data ?? [];
   const sourceHeadings = data[header] ?? [];
   const width = data.slice(header).reduce((max, row) => Math.max(max, row.length), sourceHeadings.length);
   const headings = Array.from({ length: width }, (_, index) => sourceHeadings[index]);
@@ -86,16 +89,28 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
-    if (!/\.xlsx$/i.test(file.name) || file.size > 10 * 1024 * 1024) {
-      setStatus('Escolha um Excel .xlsx de até 10 MB.'); return;
+    const pdf = /\.pdf$/i.test(file.name);
+    if ((!pdf && !/\.xlsx$/i.test(file.name)) || file.size > 10 * 1024 * 1024) {
+      setStatus('Escolha um PDF ou Excel (.xlsx) de até 10 MB.'); return;
     }
     setBusy(true);
     setBook([]);
-    setStatus('Lendo o Excel…');
+    setStatus('Lendo a folha da contabilidade…');
     try {
-      const { default: readExcel } = await import('read-excel-file/browser');
-      const [sheets, hash] = await Promise.all([readExcel(file), file.arrayBuffer().then(digest)]);
+      const hashPromise = file.arrayBuffer().then(digest);
+      const [sheets, hash] = await Promise.all([pdf ? (async () => {
+        const { readPayrollPdf } = await import('./payrollPdf.js');
+        const parsed = buildPdfBatchSheet(await readPayrollPdf(file), employees);
+        return parsed.data.length > 1 ? [parsed] : [];
+      })() : (async () => {
+        const { default: readExcel } = await import('read-excel-file/browser');
+        return readExcel(file);
+      })(), hashPromise]);
       const available = sheets.filter(item => item.data.length);
+      if (pdf && !available.length) {
+        setStatus('Nenhuma rubrica com valor foi identificada. Use um PDF com texto selecionável ou um Excel (.xlsx).');
+        return;
+      }
       if (!available.length) throw new Error('empty');
       const candidates = available.map((item, index) => {
         const columns = suggestBatchColumns(item.data[findBatchHeader(item.data)]);
@@ -106,9 +121,12 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
       setFileKey(hash);
       setFileName(file.name);
       configure(available[chosen].data, chosen);
-      setStatus('Confira a aba, o cabeçalho e o vínculo dos colaboradores.');
-    } catch {
-      setStatus('Não foi possível ler o arquivo. Use uma cópia .xlsx sem senha para importar.');
+      setStatus(pdf
+        ? 'Confira os vínculos e as rubricas na fila. Quando o nome não é identificado, vincule a página ao colaborador apenas se ela pertencer a uma única pessoa.'
+        : 'Confira a aba, o cabeçalho e o vínculo dos colaboradores.');
+    } catch (error) {
+      if (pdf && error.message === 'page-limit') setStatus('O PDF tem mais de 150 páginas. Divida o arquivo para conferir as páginas em partes.');
+      else setStatus('Não foi possível ler o arquivo. Confira se o PDF ou Excel está íntegro e sem senha.');
     } finally { setBusy(false); }
   }
 
@@ -194,7 +212,7 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
     if (event.code === 'KeyF') { event.preventDefault(); searchRef.current?.focus(); }
   }}>
     <summary className="cursor-pointer font-semibold">Conferir folha da equipe em lote</summary>
-    <label className="block">Excel da contabilidade (.xlsx)<input className="block max-w-full" type="file" accept=".xlsx" disabled={busy} onChange={read} /></label>
+    <label className="block">PDF ou Excel da contabilidade<input className="block max-w-full" type="file" accept=".pdf,.xlsx,application/pdf" disabled={busy} onChange={read} /></label>
     <p role="status" aria-live="polite">{status}</p>
     {reviews.length > 0 && <details className="rounded-lg border p-3">
       <summary className="cursor-pointer font-semibold">Histórico da competência · {reviews.length} registros</summary>
@@ -207,14 +225,14 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
     </details>}
     {book.length > 0 && <>
       <div className="flex flex-wrap items-end gap-2">
-        <label>Aba<select className={control + ' block max-w-64'} value={sheet} onChange={event => {
+        {!fromPdf && <><label>Aba<select className={control + ' block max-w-64'} value={sheet} onChange={event => {
           const index = Number(event.target.value);
           configure(book[index].data, index);
         }}>{book.map((item, index) => <option key={index} value={index}>{item.sheet}</option>)}</select></label>
         <label>Linha do cabeçalho<input className={control + ' block w-28'} type="number" min={1} max={data.length} value={header + 1} onChange={event => {
           const next = Number(event.target.value) - 1;
           if (data[next]) configure(data, sheet, next);
-        }} /></label>
+        }} /></label></>}
         <label>Modelo da contabilidade<select className={control + ' block max-w-64'} value={templateId} onChange={event => setTemplateId(event.target.value)}>
           <option value="">Selecionar</option>{templates.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         <button type="button" className={action} disabled={!templateId || busy} onClick={applyTemplate}>Aplicar modelo</button>
@@ -231,7 +249,7 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
       {missingFromUpload.length > 0 && <details><summary>{missingFromUpload.length} linhas vinculadas da original sem par no arquivo atual</summary>
         <ul className="list-disc pl-5">{missingFromUpload.map(entry => <li key={entry.index}>{entry.employee.name}</li>)}</ul></details>}
       {unmapped.length > 0 && <details className="rounded-lg border p-3">
-        <summary className="cursor-pointer font-semibold">{unmapped.length} colunas com valores sem vínculo</summary>
+        <summary className="cursor-pointer font-semibold">{unmapped.length} {fromPdf ? 'rubricas' : 'colunas'} com valores sem vínculo</summary>
         <ul className="my-2 list-disc pl-5">{unmapped.map(col => <li key={col.index}>{col.label} · {col.count} linhas com valor</li>)}</ul>
         <button type="button" className={action} onClick={() => {
           if (!mappingRef.current) return;
@@ -239,7 +257,7 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
           mappingRef.current.querySelector('select')?.focus();
         }}>Corrigir vínculos</button>
       </details>}
-      <details ref={mappingRef} className="rounded-lg border p-3"><summary className="cursor-pointer font-semibold">Revisar mapeamento · {signatures.length} colunas vinculadas</summary>
+      <details ref={mappingRef} className="rounded-lg border p-3"><summary className="cursor-pointer font-semibold">Revisar mapeamento · {signatures.length} {fromPdf ? 'campos vinculados' : 'colunas vinculadas'}</summary>
         <div className="my-2 grid max-h-72 gap-2 overflow-auto sm:grid-cols-2 lg:grid-cols-3">
           {headings.map((label, index) => (label == null || label === '') && !unmapped.some(col => col.index === index) ? null : <label key={index} className="min-w-0">
             <span className="block break-words">{String(label || `Coluna ${index + 1}`)}</span><select className={control + ' w-full'} value={mapping[index] ?? ''} onChange={event => {
@@ -275,7 +293,7 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
         <div className="flex flex-wrap items-end gap-2">
           <button type="button" className={action} disabled={filtered.indexOf(active) === 0} onClick={() => jump(-1)}>Anterior</button>
           <label>Linha da fila<select className={control + ' block max-w-64'} value={active.index} onChange={event => { setSelected(Number(event.target.value)); setNote(''); }}>
-            {filtered.map(entry => <option key={entry.index} value={entry.index}>{header + entry.index + 2} · {entry.name || entry.code}</option>)}
+            {filtered.map(entry => <option key={entry.index} value={entry.index}>{fromPdf ? source.titles[entry.index] : header + entry.index + 2} · {entry.name || entry.code}</option>)}
           </select></label>
           <button type="button" className={action} disabled={filtered.indexOf(active) === filtered.length - 1} onClick={() => jump(1)}>Próxima</button>
         </div>

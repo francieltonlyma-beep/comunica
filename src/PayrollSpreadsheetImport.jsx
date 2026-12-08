@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { payrollFields, validPayroll, emptyPayroll } from './payrollModel.js';
 import { comparePayroll, payrollLabelKey, suggestPayrollLines } from './payrollImport.js';
+import { suggestPdfPayrollLines } from './payrollPdfRows.js';
 
 export default function PayrollSpreadsheetImport({ company, personName, savedValues, month, onApply }) {
   const [sheets, setSheets] = useState([]);
@@ -39,7 +40,9 @@ export default function PayrollSpreadsheetImport({ company, personName, savedVal
       let available;
       if (pdf) {
         const { readPayrollPdf } = await import('./payrollPdf.js');
-        available = await readPayrollPdf(file);
+        available = (await readPayrollPdf(file)).map(page => ({
+          title: page.title, suggestions: suggestPdfPayrollLines(page.rows),
+        }));
         if (!available.some(page => page.suggestions.length)) {
           setMessage('Nenhuma rubrica com valor foi identificada. Use um PDF com texto selecionável ou importe um Excel (.xlsx).');
           return;

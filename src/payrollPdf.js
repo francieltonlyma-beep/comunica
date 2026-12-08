@@ -1,6 +1,6 @@
 import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
-import { suggestPdfPayrollLines } from './payrollPdfRows.js';
+import { readPdfTextRows } from './payrollPdfRows.js';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -17,7 +17,7 @@ export async function readPayrollPdf(file) {
     for (let number = 1; number <= pdf.numPages; number += 1) {
       const page = await pdf.getPage(number);
       const { items } = await page.getTextContent();
-      pages.push({ title: `Página ${number}`, suggestions: suggestPdfPayrollLines(items) });
+      pages.push({ title: `Página ${number}`, rows: readPdfTextRows(items) });
       page.cleanup();
     }
     return pages;

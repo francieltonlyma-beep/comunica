@@ -48,11 +48,11 @@ test('distingue correções, divergências novas e colunas numéricas sem víncu
 });
 
 test('lê rubricas de um PDF na ordem visual e compara os montantes em centavos', async () => {
-  const { suggestPdfPayrollLines } = await import('../src/payrollPdfRows.js');
+  const { readPdfTextRows, suggestPdfPayrollLines } = await import('../src/payrollPdfRows.js');
   const { comparePayroll } = await import('../src/payrollImport.js');
   const fragment = (str, x, y, width = str.length * 5) =>
     ({ str, transform: [10, 0, 0, 10, x, y], width });
-  const lines = suggestPdfPayrollLines([
+  const lines = suggestPdfPayrollLines(readPdfTextRows([
     fragment('2.500,00', 360, 720),
     fragment('100', 20, 720),
     fragment('Salário', 65, 720),
@@ -64,15 +64,33 @@ test('lê rubricas de um PDF na ordem visual e compara os montantes em centavos'
     fragment('2.274,90', 440, 680),
     fragment('999 Rubrica da contabilidade', 20, 660),
     fragment('70,00', 440, 660),
-  ]);
+  ]));
   assert.deepEqual(lines.map(line => line.field), ['base', 'inss', '']);
   assert.deepEqual(comparePayroll({ base: '2400.00', inss: '225.10' }, lines.filter(line => line.field))
     .map(({ status, difference }) => [status, difference]), [['Valor divergente', 10000], ['Igual', 0]]);
 });
 
 test('ignora páginas sem texto e linhas com duas tabelas lado a lado', async () => {
-  const { suggestPdfPayrollLines } = await import('../src/payrollPdfRows.js');
+  const { readPdfTextRows, suggestPdfPayrollLines } = await import('../src/payrollPdfRows.js');
   const item = str => ({ str, transform: [10, 0, 0, 10, 20, 700], width: 300 });
   assert.deepEqual(suggestPdfPayrollLines([]), []);
-  assert.deepEqual(suggestPdfPayrollLines([item('Salário base 2.500,00   Salário base 3.300,00')]), []);
+  assert.deepEqual(suggestPdfPayrollLines(readPdfTextRows([item('Salário base 2.500,00   Salário base 3.300,00')])), []);
+});
+
+test('conferência em lote separa colaboradores na mesma página e sinaliza páginas sem identificação', async () => {
+  const { buildPdfBatchSheet } = await import('../src/payrollPdfRows.js');
+  const { buildBatch, suggestBatchColumns } = await import('../src/payrollBatch.js');
+  const employees = [{ id: 'ana', name: 'Ana Silva' }, { id: 'bia', name: 'Bia Souza' }];
+  const [headings, ...rows] = buildPdfBatchSheet([
+    { title: 'Página 1', rows: ['Funcionário: 0001 - Ana Silva', '100 Salário base 2.500,00',
+      'Bia Souza', '100 Salário base 3.100,00', '200 Rubrica nova 30,00'] },
+    { title: 'Página 2', rows: ['100 Salário base 4.000,00'] },
+  ], employees).data;
+  const records = { 'ana_2026-10': { values: { base: '2400.00' }, revision: 1 } };
+  const entries = buildBatch(rows, suggestBatchColumns(headings), employees, records, '2026-10', {});
+  assert.deepEqual(headings, ['Nome do colaborador', 'Salário base', 'Rubrica nova']);
+  assert.deepEqual(entries.map(entry => entry.employee?.id), ['ana', 'bia', undefined]);
+  assert.deepEqual(entries.map(entry => entry.values.base), ['2500.00', '3100.00', '4000.00']);
+  assert.equal(entries[0].differences[0].difference, 10000);
+  assert.ok(entries[2].issues.includes('Confirme o vínculo com o colaborador'));
 });
