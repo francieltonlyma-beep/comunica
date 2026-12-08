@@ -144,7 +144,7 @@ import {
   getPushActivationErrorMessage,
   getWebPushTokenWithRecovery,
   isAppleMobileDevice,
-  showForegroundMessageNotification,
+  showForegroundPushNotification,
 } from './pushNotifications.js';
 const LazyEmojiPicker = lazy(() => import('./LazyEmojiPicker.jsx'));
 let notificationDispatcher = null;
@@ -1101,6 +1101,7 @@ const handleDownload = async (fileOrUrl, fallbackName = "anexo") => {
   const [resolutionFeedback, setResolutionFeedback] = useState('');
   const [messageOrganization, setMessageOrganization] = useState('person');
   const [inboxSearch, setInboxSearch] = useState('');
+  const [showInboxFilters, setShowInboxFilters] = useState(false);
   const [inboxStatusFilter, setInboxStatusFilter] = useState('all');
   const [inboxSort, setInboxSort] = useState('smart');
   const [selectedInboxThreadIds, setSelectedInboxThreadIds] = useState([]);
@@ -1591,19 +1592,18 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
     }
   };
 
-  const isPushEnabled = useEffectEvent(data => notificationEnabled(notificationPreferences, notificationTab(data?.type, data?.threadId)));
+  const isPushEnabled = useEffectEvent(data => Boolean(currentUser) && notificationEnabled(notificationPreferences, notificationTab(data?.type, data?.threadId)));
   const notificationSound = useNotificationSound();
   const playForegroundNotificationSound = useEffectEvent(() => Boolean(currentUser && notificationSound.play()));
-  const showMessagePush = useEffectEvent(async (payload, playedSound) => {
+  const showForegroundPush = useEffectEvent(async (registration, payload, playedSound) => {
     if (!currentUser || document.visibilityState !== 'visible') return;
     try {
-      const registration = await navigator.serviceWorker.ready;
-      await showForegroundMessageNotification(registration, payload, {
+      await showForegroundPushNotification(registration, payload, {
         soundEnabled: notificationSound.enabled,
         playedSound,
       });
     } catch (error) {
-      console.warn('Não foi possível mostrar o alerta de mensagem do navegador.', error);
+      console.warn('Não foi possível mostrar o alerta no dispositivo.', error);
     }
   });
   const [pushToken, setPushToken] = useState('');
@@ -1857,12 +1857,12 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
     }
   };
 
-  const persistBrowserPushToken = async (token) => {
+  const persistBrowserPushToken = async (token, {refresh = false} = {}) => {
     if (!token || !currentUser || !dbUser || !isFirebaseAvailable) {
       throw Object.assign(new Error('push-token-account-unavailable'), { code: 'push-token-account-unavailable' });
     }
     const savedTokens = Array.isArray(currentUser.pushTokens) ? currentUser.pushTokens : [];
-    if (savedTokens.includes(token)) return true;
+    if (!refresh && savedTokens.includes(token)) return true;
 
     if (currentUser.isDeveloper) {
       const result = await httpsCallable(functionsClient, 'registerSupportPushToken')({token});
@@ -1921,7 +1921,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
       }
       const token = await webPushTokenRequestRef.current;
       if (!token) throw new Error('O navegador não forneceu um token de notificação.');
-      await persistBrowserPushToken(token);
+      await persistBrowserPushToken(token, {refresh: true});
       setPushToken(token);
       setBrowserPushGranted(true);
       triggerNotification('Notificações ativadas e vinculadas à sua conta neste dispositivo.');
@@ -1997,76 +1997,71 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
       return () => nativeListeners.forEach((listener) => listener.remove());
     }
 
-    if ('Notification' in window) {
-      const configureWebMessaging = async () => {
-        if (Notification.permission !== 'granted' || !('serviceWorker' in navigator)) return;
-        try {
-          const messaging = getMessaging();
-          const serviceWorkerRegistration = await navigator.serviceWorker.ready;
-          if (cancelled) return;
-          unsubscribeWebMessage = onMessage(messaging, (payload) => {
-            const eventId = payload.data?.eventId || payload.messageId;
-            const isCareerNotification = payload.data?.type === 'career_application';
-            if (isPushEnabled(payload.data) && shouldDisplayPush(eventId)) {
-              const playedSound = playForegroundNotificationSound();
-              const alertText = payload.data?.type === 'message'
-                ? [payload.notification?.title, payload.notification?.body].filter(Boolean).join(' · ')
-                : payload.notification?.title;
-              triggerNotification(alertText || 'Você recebeu uma nova notificação.', "success");
-              if (payload.data?.type === 'message') {
-                void showMessagePush(payload, playedSound);
-              } else if ((isCareerNotification || payload.data?.type === 'sector_post' || ['message_deadline', 'service_request', 'activity_assignment', 'activity_update', 'activity_deadline', 'sales_lead'].includes(payload.data?.type)) && 'Notification' in window && Notification.permission === 'granted') {
-                const desktopNotification = new Notification(payload.notification?.title || 'Atualização no Comunica', {
-                  body: payload.notification?.body || 'Uma atividade exige sua atenção.',
-                  icon: '/pwa/icon-192.png',
-                  tag: eventId || `comunica-activity-${payload.data?.messageId || payload.data?.threadId || 'update'}`,
-                  silent: playedSound ? true : undefined,
-                });
-                desktopNotification.onclick = () => {
-                  window.focus();
-                  if (payload.data?.type === 'sector_post') setPendingSectorPost(payload.data);
-                  else if (payload.data?.type === 'sales_lead') setPendingSalesLeadId(payload.data?.leadId || '');
-                  else if (isCareerNotification) setPendingCareerNavigation({ companyId: payload.data.companyId, vacancyId: payload.data.careerVacancyId });
-                  else setPendingMessageNavigation({companyId: payload.data?.companyId, threadId: payload.data?.threadId, messageId: payload.data?.messageId, activityId: payload.data?.threadId ? '' : payload.data?.messageId});
-                  desktopNotification.close();
-                };
-              }
-            }
-          });
-          const appleMobile = isAppleMobileDevice(navigator);
-          if (appleMobile) {
-            // O iOS exige um toque no sino para inicializar uma inscrição.
-            const subscription = await serviceWorkerRegistration.pushManager.getSubscription();
-            if (!subscription?.endpoint || !subscription.getKey('auth') || !subscription.getKey('p256dh')) return;
-          }
-          if (cancelled) return;
-          if (!webPushTokenRequestRef.current) {
-            const vapidKey = import.meta.env.VITE_FIREBASE_VAPID_KEY;
-            const tokenRequest = appleMobile
-              ? getToken(messaging, {vapidKey, serviceWorkerRegistration})
-              : getWebPushTokenWithRecovery({
-                messaging, registration: serviceWorkerRegistration, vapidKey, getToken, deleteToken,
-              });
-            webPushTokenRequestRef.current = tokenRequest.finally(() => { webPushTokenRequestRef.current = null; });
-          }
-          const currentToken = await webPushTokenRequestRef.current;
-          if (!cancelled && currentToken) setPushToken(currentToken);
-        } catch (error) {
-          console.error('Erro ao configurar notificações do navegador.', error);
+    if (!('Notification' in window) || !('serviceWorker' in navigator)) return;
+
+    let refreshing = false;
+    let lastRefresh = 0;
+    const configureWebMessaging = async () => {
+      if (Notification.permission !== 'granted' || document.visibilityState !== 'visible'
+        || refreshing || !navigator.onLine || Date.now() - lastRefresh < 60_000) return;
+      refreshing = true;
+      try {
+        if (!await isMessagingSupported() || cancelled) return;
+        const messaging = getMessaging();
+        const serviceWorkerRegistration = await navigator.serviceWorker.ready;
+        if (cancelled) return;
+        unsubscribeWebMessage();
+        unsubscribeWebMessage = onMessage(messaging, (payload) => {
+          if (document.visibilityState !== 'visible' || !isPushEnabled(payload.data)) return;
+          const eventId = payload.data?.eventId || payload.messageId;
+          if (!shouldDisplayPush(eventId)) return;
+          const playedSound = playForegroundNotificationSound();
+          const alertText = [payload.notification?.title, payload.notification?.body].filter(Boolean).join(' · ');
+          triggerNotification(alertText || 'Você recebeu uma nova notificação.', 'success');
+          void showForegroundPush(serviceWorkerRegistration, payload, playedSound);
+        });
+        const appleMobile = isAppleMobileDevice(navigator);
+        if (appleMobile) {
+          // O iOS exige um toque no sino para inicializar uma inscrição.
+          const subscription = await serviceWorkerRegistration.pushManager.getSubscription();
+          if (!subscription?.endpoint || !subscription.getKey('auth') || !subscription.getKey('p256dh')) return;
         }
-      };
-      configureWebMessaging();
+        if (cancelled) return;
+        if (!webPushTokenRequestRef.current) {
+          const vapidKey = import.meta.env.VITE_FIREBASE_VAPID_KEY;
+          const tokenRequest = appleMobile
+            ? getToken(messaging, {vapidKey, serviceWorkerRegistration})
+            : getWebPushTokenWithRecovery({
+              messaging, registration: serviceWorkerRegistration, vapidKey, getToken, deleteToken,
+            });
+          webPushTokenRequestRef.current = tokenRequest.finally(() => { webPushTokenRequestRef.current = null; });
+        }
+        const currentToken = await webPushTokenRequestRef.current;
+        if (!cancelled && currentToken) {
+          setPushToken(currentToken);
+          lastRefresh = Date.now();
+        }
+      } catch (error) {
+        console.error('Erro ao configurar notificações do navegador.', error);
+      } finally {
+        refreshing = false;
       }
+    };
+    configureWebMessaging();
+    document.addEventListener('visibilitychange', configureWebMessaging);
+    window.addEventListener('online', configureWebMessaging);
     return () => {
       cancelled = true;
       unsubscribeWebMessage();
-      nativeListeners.forEach(listener => listener.remove());
+      document.removeEventListener('visibilitychange', configureWebMessaging);
+      window.removeEventListener('online', configureWebMessaging);
     };
   }, [browserPushGranted]);
 
   useEffect(() => {
     if (!navigator.serviceWorker) return;
     const onWorkerMessage = event => {
+      if (event.data?.type === 'comunica-open-announcements') setActiveTab('announcements');
       if (event.data?.type === 'comunica-open-post') setPendingSectorPost(event.data);
       if (event.data?.type === 'comunica-open-message') {
         setPendingMessageNavigation({companyId: event.data.companyId, threadId: event.data.threadId, messageId: event.data.messageId, reply: event.data.reply === true});
@@ -9569,29 +9564,17 @@ const notificationsToShow = [...notificationItems]
   const inboxSurface = (
         <div ref={inboxSurfaceRef} data-tour="inbox-overview" className={`${viewingInboxThread ? 'comunica-inbox-thread-open ' : ''}${activeTab === 'inbox' ? 'flex h-[calc(100dvh-7rem)] min-h-[680px] overflow-hidden rounded-[1.75rem] border border-slate-200 bg-white shadow-sm animate-in fade-in duration-300' : 'fixed inset-0 z-[999] flex items-center justify-center bg-slate-100 p-0 animate-fade-in'}`}>
           <div className={`flex w-full max-w-none flex-col overflow-hidden bg-white ${activeTab === 'inbox' ? 'h-full border-0 shadow-none' : 'h-dvh border-0 shadow-none rounded-none'}`}>
-            <div className="comunica-inbox-heading flex flex-shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-gradient-to-r from-white via-white to-blue-50/70 px-4 py-4 text-slate-900 sm:px-6">
+            <div className="comunica-inbox-heading flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-gradient-to-r from-white via-white to-blue-50/70 px-4 py-3 text-slate-900 sm:gap-3 sm:px-6">
               <div className="flex items-center gap-3 min-w-0">
                 <div className="h-11 w-11 rounded-2xl bg-blue-700 border border-blue-700 flex items-center justify-center shrink-0 shadow-sm"><MessageSquare className="h-5 w-5 text-white" /></div>
                 <div className="min-w-0">
                   <h3 className="font-bold tracking-tight text-base sm:text-lg leading-tight">Caixa de entrada</h3>
-                  <p className="mt-0.5 text-[11px] text-slate-500">Acompanhe solicitações, responsáveis e prazos</p>
                 </div>
               </div>
-              <div data-tour="inbox-actions" className="flex w-full items-center gap-2 overflow-x-auto pb-1 sm:w-auto sm:overflow-visible sm:pb-0">
+              <div data-tour="inbox-actions" className="ml-auto flex shrink-0 items-center gap-2">
                 {!isComposingMsg && !activeThreadId && (
-                  <select aria-label="Organizar conversas" value={messageOrganization} onChange={(e) => setMessageOrganization(e.target.value)} className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-200">
-                    <option value="person">Organizar por pessoa</option>
-                    <option value="sector">Organizar por setor</option>
-                  </select>
-                )}
-                {!isComposingMsg && !activeThreadId && (
-                  <button type="button" onClick={() => { setShowArchivedThreads(value => !value); setInboxStatusFilter('all'); }} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 shadow-sm transition hover:border-blue-200 hover:text-blue-700">
-                    {showArchivedThreads ? 'Caixa de entrada' : 'Arquivadas'}
-                  </button>
-                )}
-                {!isComposingMsg && !activeThreadId && (
-                  <button type="button" onClick={() => { setIsComposingMsg(true); setMsgSearchText(''); setMsgRecipientIds([]); setConversationDraftThreadId(`thread-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`); setMsgSubject(''); setMsgDueDate(''); setMsgText(''); setMsgAttachment(null); }} className="bg-blue-600 hover:bg-blue-500 text-xs font-semibold px-3 py-2 rounded-lg transition-all shadow-sm flex items-center gap-1.5">
-                    <Plus className="h-4 w-4" /> Nova conversa
+                  <button type="button" onClick={() => { setIsComposingMsg(true); setMsgSearchText(''); setMsgRecipientIds([]); setConversationDraftThreadId(`thread-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`); setMsgSubject(''); setMsgDueDate(''); setMsgText(''); setMsgAttachment(null); }} className="inline-flex min-h-10 items-center gap-1.5 whitespace-nowrap rounded-xl bg-blue-700 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-600">
+                    <Plus className="h-4 w-4" aria-hidden="true" /> Nova conversa
                   </button>
                 )}
                 {activeTab !== 'inbox' && <button type="button" aria-label="Fechar caixa de entrada" onClick={() => { setShowMessagesModal(false); setIsComposingMsg(false); setActiveThreadId(null); setMsgAttachment(null); }} className="ml-1 rounded-lg p-2 text-slate-500 hover:bg-slate-100">
@@ -10010,7 +9993,7 @@ const notificationsToShow = [...notificationItems]
               ) : (
                 <div className="flex-1 overflow-y-auto p-4 sm:p-6 flex flex-col gap-3">
                   {(() => {
-                    const searchText = inboxSearch.trim().toLocaleLowerCase('pt-BR');
+                    const searchText = normalizedText(inboxSearch.trim());
                     const myThreads = normMessages.filter(m => m.participants.includes(currentUser.id));
                     const groupedThreads = {};
 
@@ -10070,12 +10053,16 @@ const notificationsToShow = [...notificationItems]
                         || (inboxStatusFilter === 'completed' && Boolean(thread.metadata.completedAt));
                       if (!matchesStatus) return false;
                       if (!searchText) return true;
-                      const names = thread.participants.map(id => messageContacts.find(user => user.id === id)?.name || '').join(' ');
+                      const peopleAndSectors = thread.participants.map(id => {
+                        const user = messageContacts.find(contact => contact.id === id);
+                        return user ? [user.name, ...getMessageRecipientDepartments(user)].join(' ') : '';
+                      }).join(' ');
                       const content = thread.messages.map(message => message.content || '').join(' ');
-                      return `${thread.subject || ''} ${names} ${content}`.toLocaleLowerCase('pt-BR').includes(searchText);
+                      return normalizedText(`${thread.subject || ''} ${peopleAndSectors} ${content}`).includes(searchText);
                     });
 
                     const inboxTotals = threadList.reduce((totals, thread) => {
+                      if (isThreadArchived(thread.id)) return totals;
                       if (thread.mine) totals.mine += 1;
                       if (thread.metadata.completedAt) totals.completed += 1;
                       else totals.open += 1;
@@ -10083,35 +10070,79 @@ const notificationsToShow = [...notificationItems]
                       return totals;
                     }, { mine: 0, open: 0, overdue: 0, completed: 0 });
 
-                    const summaryBar = !showArchivedThreads && (
-                      <section className="mb-3 grid grid-cols-2 gap-2 lg:grid-cols-5" aria-label="Resumo da caixa de entrada">
-                        {[
-                          { id: 'unread', label: 'Não lidas', value: unreadThreadCount, icon: Bell, tone: 'text-blue-700 bg-blue-50 border-blue-100' },
-                          { id: 'mine', label: 'Minhas demandas', value: inboxTotals.mine, icon: UserCheck, tone: 'text-cyan-700 bg-cyan-50 border-cyan-100' },
-                          { id: 'open', label: 'Em andamento', value: inboxTotals.open, icon: MessageSquare, tone: 'text-violet-700 bg-violet-50 border-violet-100' },
-                          { id: 'overdue', label: 'Em atraso', value: inboxTotals.overdue, icon: Clock, tone: 'text-rose-700 bg-rose-50 border-rose-100' },
-                          { id: 'completed', label: 'Concluídas', value: inboxTotals.completed, icon: CheckCircle2, tone: 'text-emerald-700 bg-emerald-50 border-emerald-100' },
-                        ].map(item => {
-                          const MetricIcon = item.icon;
-                          const active = inboxStatusFilter === item.id;
-                          return <button type="button" aria-pressed={active} onClick={() => setInboxStatusFilter(previous => previous === item.id ? 'all' : item.id)} key={item.label} className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left transition hover:-translate-y-0.5 hover:shadow-md ${item.tone} ${active ? 'ring-2 ring-offset-2 ring-current shadow-md' : ''}`}><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/80 shadow-sm"><MetricIcon className="h-4 w-4" /></span><div><strong className="block text-lg leading-none">{item.value}</strong><span className="text-[10px] font-bold uppercase tracking-wide opacity-80">{item.label}</span></div></button>;
-                        })}
-                      </section>
+                    const statusOptions = [
+                      { id: 'unread', label: 'Não lidas', value: unreadThreadCount },
+                      { id: 'mine', label: 'Minhas demandas', value: inboxTotals.mine },
+                      { id: 'open', label: 'Em andamento', value: inboxTotals.open },
+                      { id: 'overdue', label: 'Em atraso', value: inboxTotals.overdue },
+                      { id: 'completed', label: 'Concluídas', value: inboxTotals.completed },
+                    ];
+                    const activeFilter = statusOptions.find(option => option.id === inboxStatusFilter);
+                    const hasInboxFilters = showArchivedThreads || Boolean(activeFilter)
+                      || inboxSort !== 'smart' || messageOrganization !== 'person';
+                    const filterClass = 'min-h-10 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-800';
+                    const searchBar = (
+                      <div className="space-y-2">
+                        <div className="flex min-w-0 items-center rounded-xl border border-slate-200 bg-white shadow-sm focus-within:border-blue-500">
+                          <Search className="ml-3 h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
+                          <input type="search" aria-label="Buscar por assunto, pessoa, setor ou mensagem" placeholder="Buscar conversas" value={inboxSearch} onChange={event => setInboxSearch(event.target.value)} className="min-h-11 min-w-0 flex-1 bg-transparent px-2.5 text-base text-slate-800 placeholder:text-slate-500 focus-visible:outline-none sm:text-sm" />
+                          <button type="button" onClick={() => setShowInboxFilters(value => !value)} aria-expanded={showInboxFilters} aria-controls="inbox-filters" className="mr-1 inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg border-l border-slate-200 px-2.5 text-xs font-bold text-blue-700 hover:bg-blue-50">
+                            <Settings2 className="h-4 w-4" aria-hidden="true" /> Filtros
+                            {hasInboxFilters && <span aria-label="Filtros ativos" className="h-2 w-2 rounded-full bg-blue-600" />}
+                          </button>
+                        </div>
+                        <div id="inbox-filters" hidden={!showInboxFilters} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                          <div className="grid gap-2 sm:grid-cols-3">
+                            <label className="space-y-1 text-xs font-semibold text-slate-700">Caixa
+                              <select value={showArchivedThreads ? 'archived' : 'inbox'} onChange={event => { setShowArchivedThreads(event.target.value === 'archived'); setInboxStatusFilter('all'); }} className={filterClass}>
+                                <option value="inbox">Caixa de entrada</option>
+                                <option value="archived">Arquivadas</option>
+                              </select>
+                            </label>
+                            <label className="space-y-1 text-xs font-semibold text-slate-700">Ordenar por
+                              <select value={inboxSort} onChange={event => setInboxSort(event.target.value)} className={filterClass}>
+                                <option value="smart">Prioridade inteligente</option>
+                                <option value="recent">Mais recentes</option>
+                                <option value="deadline">Prazo mais próximo</option>
+                                <option value="priority">Maior prioridade</option>
+                              </select>
+                            </label>
+                            <label className="space-y-1 text-xs font-semibold text-slate-700">Organizar por
+                              <select value={messageOrganization} onChange={event => setMessageOrganization(event.target.value)} className={filterClass}>
+                                <option value="person">Pessoa</option>
+                                <option value="sector">Setor</option>
+                              </select>
+                            </label>
+                          </div>
+                          {!showArchivedThreads && <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Status da conversa">
+                            {statusOptions.map(({id, label, value}) => (
+                              <button key={id} type="button" aria-pressed={inboxStatusFilter === id} onClick={() => setInboxStatusFilter(previous => previous === id ? 'all' : id)} className={`min-h-8 rounded-lg border px-2 text-xs font-semibold ${inboxStatusFilter === id ? 'border-blue-700 bg-blue-700 text-white' : 'border-slate-200 bg-white text-slate-700 hover:border-blue-400'}`}>
+                                {label} <span className="ml-0.5 tabular-nums">{value}</span>
+                              </button>
+                            ))}
+                          </div>}
+                        </div>
+                        {hasInboxFilters && <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
+                          {showArchivedThreads && <span>Arquivadas</span>}
+                          {activeFilter && <span>{activeFilter.label}</span>}
+                          {messageOrganization === 'sector' && <span>Por setor</span>}
+                          {inboxSort !== 'smart' && <span>Ordenação personalizada</span>}
+                          <button type="button" onClick={() => { setShowArchivedThreads(false); setInboxStatusFilter('all'); setInboxSort('smart'); setMessageOrganization('person'); }} className="ml-auto min-h-8 font-semibold text-blue-700">Limpar filtros</button>
+                        </div>}
+                      </div>
                     );
-
-                    const searchBar = <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center"><div className="relative min-w-0 flex-1"><Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" /><input type="search" aria-label="Buscar conversas" placeholder="Buscar por assunto, pessoa ou mensagem" value={inboxSearch} onChange={event => setInboxSearch(event.target.value)} className="w-full bg-white border border-slate-200 rounded-xl py-3 pl-10 pr-4 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-4 focus:ring-blue-50 focus:border-blue-300 shadow-sm" /></div><select aria-label="Ordenar conversas" value={inboxSort} onChange={event => setInboxSort(event.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-3 text-xs font-semibold text-slate-700 shadow-sm"><option value="smart">Prioridade inteligente</option><option value="recent">Mais recentes</option><option value="deadline">Prazo mais próximo</option><option value="priority">Maior prioridade</option></select>{inboxStatusFilter !== 'all' && <button type="button" onClick={() => setInboxStatusFilter('all')} className="shrink-0 rounded-xl border border-slate-200 bg-white px-3 py-3 text-[10px] font-bold text-slate-600 shadow-sm">Limpar filtro</button>}</div>;
                     const visibleIds = visibleThreadList.map(thread => thread.id);
                     const allVisibleSelected = visibleIds.length > 0 && visibleIds.every(id => selectedInboxThreadIds.includes(id));
                     const bulkBar = <div className="mb-2 flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-white p-2 shadow-sm"><label className="mr-auto inline-flex items-center gap-2 px-2 text-[10px] font-bold text-slate-600"><input type="checkbox" checked={allVisibleSelected} onChange={() => setSelectedInboxThreadIds(previous => allVisibleSelected ? previous.filter(id => !visibleIds.includes(id)) : [...new Set([...previous, ...visibleIds])])} />Selecionar visíveis</label>{selectedInboxThreadIds.length > 0 && <><span className="rounded-full bg-blue-50 px-2 py-1 text-[9px] font-black text-blue-700">{selectedInboxThreadIds.length} selecionada(s)</span><button type="button" onClick={() => handleBulkThreadAction(selectedInboxThreadIds, 'read')} className="rounded-lg px-2 py-1.5 text-[9px] font-bold text-slate-600 hover:bg-slate-100">Marcar lidas</button><button type="button" onClick={() => handleBulkThreadAction(selectedInboxThreadIds, 'unread')} className="rounded-lg px-2 py-1.5 text-[9px] font-bold text-slate-600 hover:bg-slate-100">Não lidas</button><button type="button" onClick={() => handleBulkThreadAction(selectedInboxThreadIds, 'pin')} className="rounded-lg px-2 py-1.5 text-[9px] font-bold text-blue-700 hover:bg-blue-50">Fixar</button><button type="button" onClick={() => handleBulkThreadAction(selectedInboxThreadIds, 'mute')} className="rounded-lg px-2 py-1.5 text-[9px] font-bold text-slate-600 hover:bg-slate-100">Silenciar</button><button type="button" onClick={() => handleBulkThreadAction(selectedInboxThreadIds, showArchivedThreads ? 'restore' : 'archive')} className="rounded-lg px-2 py-1.5 text-[9px] font-bold text-slate-600 hover:bg-slate-100">{showArchivedThreads ? 'Restaurar' : 'Arquivar'}</button><button type="button" onClick={() => setSelectedInboxThreadIds([])} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100" aria-label="Limpar seleção"><X className="h-3.5 w-3.5" /></button></> }</div>;
 
                     if (visibleThreadList.length === 0) {
-                      return <>{summaryBar}{searchBar}{selectedInboxThreadIds.length > 0 && bulkBar}<div className="text-center py-12 flex flex-col items-center gap-3 text-slate-400">
+                      return <>{searchBar}{selectedInboxThreadIds.length > 0 && bulkBar}<div className="text-center py-12 flex flex-col items-center gap-3 text-slate-400">
                         <MessageSquare className="h-10 w-10 opacity-20" />
                         <span className="text-sm">{searchText ? 'Nenhuma conversa corresponde à busca.' : inboxStatusFilter !== 'all' ? 'Nenhuma conversa corresponde ao indicador selecionado.' : showArchivedThreads ? 'Nenhuma conversa arquivada.' : 'Nenhuma conversa encontrada na sua caixa.'}</span>
                       </div></>;
                     }
 
-                    return <>{summaryBar}{searchBar}{bulkBar}<div className="grid w-full grid-cols-1 gap-1.5">{visibleThreadList.map(thread => {
+                    return <>{searchBar}{bulkBar}<div className="grid w-full grid-cols-1 gap-1.5">{visibleThreadList.map(thread => {
                       const lastMsg = thread.latest;
                       const isMine = lastMsg.senderId === currentUser.id;
                       const hasUnread = thread.unread > 0;
@@ -10272,7 +10303,7 @@ const notificationsToShow = [...notificationItems]
           </nav>
 
 
-          <div className="col-start-2 row-start-1 flex min-w-0 items-center justify-end gap-0.5 rounded-2xl border border-slate-200/80 bg-white/90 p-1 shadow-sm sm:ml-auto sm:max-w-full sm:gap-2">
+          <div className="col-start-2 row-start-1 flex min-w-0 items-center justify-end gap-1 sm:ml-auto sm:max-w-full sm:gap-2 sm:rounded-2xl sm:border sm:border-slate-200/80 sm:bg-white/90 sm:p-1 sm:shadow-sm">
             <button
               onClick={() => {
                 setMyProfileForm({
@@ -10296,16 +10327,16 @@ const notificationsToShow = [...notificationItems]
               </div>
             </button>
 
-            <div className="flex min-w-0 flex-wrap items-center justify-end gap-0.5 border-l border-slate-200 pl-1.5 sm:gap-1 sm:pl-2">
-              <button type="button" onClick={() => setIsDarkMode(value => !value)} className="rounded-lg p-1.5 sm:p-2 text-slate-500 transition hover:bg-blue-50 hover:text-blue-700" title={isDarkMode ? 'Ativar modo claro' : 'Ativar modo escuro'} aria-label={isDarkMode ? 'Ativar modo claro' : 'Ativar modo escuro'}>
+            <div className="flex min-w-0 items-center justify-end gap-0.5 sm:flex-wrap sm:gap-1 sm:border-l sm:border-slate-200 sm:pl-2">
+              <button type="button" onClick={() => setIsDarkMode(value => !value)} className="hidden rounded-lg p-2 text-slate-500 transition hover:bg-blue-50 hover:text-blue-700 sm:inline-flex" title={isDarkMode ? 'Ativar modo claro' : 'Ativar modo escuro'} aria-label={isDarkMode ? 'Ativar modo claro' : 'Ativar modo escuro'}>
                 {isDarkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
               </button>
-              {!isStandaloneApp && !installCompleted && <button type="button" disabled={isInstallingApp} onClick={canInstallDirectly ? handleInstallApp : () => setShowInstallHelp(true)} className="p-1.5 sm:p-2 hover:bg-cyan-50 rounded-lg text-slate-500 hover:text-cyan-700 transition-all" title="Instalar o Comunica neste dispositivo" aria-label="Instalar aplicativo"><Download className="h-4 w-4" /></button>}
+              {!isStandaloneApp && !installCompleted && <button type="button" disabled={isInstallingApp} onClick={canInstallDirectly ? handleInstallApp : () => setShowInstallHelp(true)} className="hidden rounded-lg p-2 text-slate-500 transition-all hover:bg-cyan-50 hover:text-cyan-700 sm:inline-flex" title="Instalar o Comunica neste dispositivo" aria-label="Instalar aplicativo"><Download className="h-4 w-4" /></button>}
               {canOpenModule('inbox') && <div className="relative">
                 <button
                   type="button"
                   onClick={() => setActiveTab('inbox')}
-                  className="p-1.5 sm:p-2 hover:bg-slate-200 rounded-lg text-slate-500 hover:text-slate-800 transition-all relative"
+                  className="relative grid h-10 w-10 place-items-center rounded-lg text-slate-600 transition hover:bg-slate-200 hover:text-slate-800"
                   title="Abrir Caixa de entrada" aria-label="Abrir Caixa de entrada"
                 >
                   <MessageSquare className="h-4.5 w-4.5" />
@@ -10323,7 +10354,7 @@ const notificationsToShow = [...notificationItems]
                   title="ComunicaAI"
                   aria-label="ComunicaAI"
                   aria-expanded={isChatOpen}
-                  className="rounded-lg p-1.5 text-slate-500 transition hover:bg-blue-50 hover:text-blue-700 focus-visible:ring-2 focus-visible:ring-blue-600 sm:p-2"
+                  className="hidden rounded-lg p-2 text-slate-500 transition hover:bg-blue-50 hover:text-blue-700 focus-visible:ring-2 focus-visible:ring-blue-600 sm:inline-flex"
                 >
                   <Sparkles className="h-4 w-4" />
                 </button>
@@ -10333,8 +10364,10 @@ const notificationsToShow = [...notificationItems]
 
   <button
     onClick={() => { setShowNotificationPreferences(false); setShowNotificationsDropdown(!showNotificationsDropdown); }}
-    className="p-1.5 sm:p-2 hover:bg-slate-200 rounded-lg text-slate-500 hover:text-slate-800 transition-all relative"
+    className="relative grid h-10 w-10 place-items-center rounded-lg text-slate-600 transition hover:bg-slate-200 hover:text-slate-800"
     title="Notificações"
+    aria-label="Notificações"
+    aria-expanded={showNotificationsDropdown}
   >
     <Bell className="h-4.5 w-4.5" />
     {unreadNotifications.length > 0 && (
@@ -10370,7 +10403,12 @@ const notificationsToShow = [...notificationItems]
       </div>
 
       <div className="max-h-[calc(100dvh-10rem)] overflow-y-auto overscroll-contain sm:max-h-80">
-        {!Capacitor.isNativePlatform() && (!pushToken || !(currentUser.pushTokens || []).includes(pushToken)) && <button type="button" onClick={handleEnablePushNotifications} className="flex w-full items-center gap-2 border-b border-blue-100 bg-blue-50 px-3 py-2.5 text-left text-xs font-semibold text-blue-800 transition hover:bg-blue-100" title="Ativar ou tentar novamente as notificações neste dispositivo" aria-label="Ativar notificações neste dispositivo"><Bell className="h-4 w-4 shrink-0" /> Ativar notificações neste dispositivo</button>}
+        {!Capacitor.isNativePlatform() && (
+          <button type="button" onClick={handleEnablePushNotifications} className="flex w-full items-center gap-2 border-b border-blue-100 bg-blue-50 px-3 py-2.5 text-left text-xs font-semibold text-blue-800 transition hover:bg-blue-100">
+            <Bell className="h-4 w-4 shrink-0" aria-hidden="true" />
+            {pushToken && (currentUser.pushTokens || []).includes(pushToken) ? 'Reconectar notificações neste aparelho' : 'Ativar notificações neste aparelho'}
+          </button>
+        )}
         {!Capacitor.isNativePlatform() && (
           <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-3 py-2.5">
             <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
@@ -10451,7 +10489,7 @@ const notificationsToShow = [...notificationItems]
                 type="button"
                 onClick={() => { setControlCenterTab('permissions'); setShowControlCenter(true); }}
                 title="Configurações, permissões e auditoria"
-                className="p-1.5 sm:p-2 hover:bg-blue-50 rounded-lg text-slate-500 hover:text-blue-700 transition-all"
+                className="hidden rounded-lg p-2 text-slate-500 transition hover:bg-blue-50 hover:text-blue-700 sm:inline-flex"
               >
                 <Lock className="h-4 w-4" />
               </button>}
@@ -10462,7 +10500,7 @@ const notificationsToShow = [...notificationItems]
               <button
                 onClick={handleUserLogout}
                 title="Encerrar Sessão"
-                className="p-1.5 sm:p-2 hover:bg-rose-50 hover:text-rose-600 rounded-lg text-slate-500 transition-all flex items-center gap-1 text-xs font-semibold"
+                className="hidden items-center gap-1 rounded-lg p-2 text-xs font-semibold text-slate-500 transition hover:bg-rose-50 hover:text-rose-600 sm:flex"
                 type="button"
               >
                 <LogOut className="h-4 w-4" /> <span className="hidden 2xl:inline">Sair</span>
@@ -10471,7 +10509,7 @@ const notificationsToShow = [...notificationItems]
           </div>
 
           <button
-            className="col-start-3 row-start-1 sm:hidden p-1.5 hover:bg-slate-100 rounded-lg text-slate-600"
+            className="col-start-3 row-start-1 grid h-10 w-10 place-items-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 sm:hidden"
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
             aria-label={mobileMenuOpen ? 'Fechar menu principal' : 'Abrir menu principal'}
             aria-expanded={mobileMenuOpen}
@@ -10505,6 +10543,20 @@ const notificationsToShow = [...notificationItems]
             <div className={`mb-2 flex items-center ${sidebarCollapsed ? 'justify-center' : 'justify-between px-2 pt-1'}`}>{!sidebarCollapsed && <strong className="text-xs text-slate-800">Menu principal</strong>}<button type="button" onClick={() => setSidebarCollapsed(previous => !previous)} className="hidden rounded-xl border border-slate-200 bg-slate-50 p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 sm:block" title={sidebarCollapsed ? 'Expandir menu' : 'Recolher menu'} aria-label={sidebarCollapsed ? 'Expandir menu' : 'Recolher menu'}>{sidebarCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}</button></div>
             <div className="space-y-3">{visibleNavigationSections.map(section => <section key={section.label}>{!sidebarCollapsed && <span className="mb-1 block px-3 text-[8px] font-extrabold uppercase tracking-[0.18em] text-slate-400">{section.label}</span>}<div className="space-y-1">{section.items.map(item => { const Icon = item.icon; const active = activeTab === item.id; return <button key={item.id} type="button" data-navigation-item aria-label={item.label} aria-current={active ? 'page' : undefined} title={sidebarCollapsed ? item.label : undefined} onClick={() => { if (item.action) item.action(); else setActiveTab(item.id); setMobileMenuOpen(false); }} className={`group relative flex w-full items-center rounded-2xl transition-all duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${sidebarCollapsed ? 'justify-center p-2' : 'gap-2.5 px-2.5 py-1.5 text-left'} ${active ? `bg-gradient-to-r ${item.activeClass} text-white shadow-md` : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'}`}><span className={`grid shrink-0 place-items-center rounded-xl transition h-8 w-8 ${active ? 'bg-white/15 text-white' : `bg-slate-100 ${item.accent} group-hover:bg-white group-hover:shadow-sm`}`}><Icon className="h-4.5 w-4.5" /></span>{!sidebarCollapsed && <span className="min-w-0 flex-1"><strong className="block truncate text-[11px] font-extrabold">{item.label}</strong><span className={`mt-0.5 block truncate text-[8px] font-medium ${active ? 'text-white/65' : 'text-slate-400'}`}>{item.description}</span></span>}{item.badge ? <span className={`${sidebarCollapsed ? 'absolute right-1 top-1' : ''} grid min-h-5 min-w-5 place-items-center rounded-full px-1 text-[8px] font-extrabold ${active ? 'bg-white text-slate-900' : 'bg-rose-100 text-rose-700'}`}>{item.badge > 99 ? '99+' : item.badge}</span> : null}{active && !sidebarCollapsed && <ChevronRight className="h-3.5 w-3.5 text-white/70" />}</button>; })}</div></section>)}</div>
           </nav>
+
+          {mobileMenuOpen && (
+            <div role="group" aria-label="Opções do aplicativo" className="mt-3 grid grid-cols-2 gap-2 rounded-2xl border border-slate-200 bg-white p-2 sm:hidden">
+              <button type="button" onClick={() => { setIsDarkMode(value => !value); setMobileMenuOpen(false); }} className="flex min-h-10 items-center gap-2 rounded-lg px-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-100">
+                {isDarkMode ? <Sun className="h-4 w-4 shrink-0" /> : <Moon className="h-4 w-4 shrink-0" />}
+                {isDarkMode ? 'Modo claro' : 'Modo escuro'}
+              </button>
+              {activeTab === 'inbox' && <button type="button" onClick={() => { setIsChatOpen(open => !open); setMobileMenuOpen(false); }} className="flex min-h-10 items-center gap-2 rounded-lg px-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-100"><Sparkles className="h-4 w-4 shrink-0" /> ComunicaAI</button>}
+              {!isStandaloneApp && !installCompleted && <button type="button" disabled={isInstallingApp} onClick={() => { setMobileMenuOpen(false); if (canInstallDirectly) void handleInstallApp(); else setShowInstallHelp(true); }} className="flex min-h-10 items-center gap-2 rounded-lg px-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-100"><Download className="h-4 w-4 shrink-0" /> Instalar aplicativo</button>}
+              {(currentUser.isAdmin || currentUser.isDeveloper) && <button type="button" onClick={() => { setControlCenterTab('permissions'); setShowControlCenter(true); setMobileMenuOpen(false); }} className="flex min-h-10 items-center gap-2 rounded-lg px-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-100"><Lock className="h-4 w-4 shrink-0" /> Permissões e configurações</button>}
+              {canSwitchUser && <button type="button" onClick={() => { setShowSwitchUser(true); setMobileMenuOpen(false); }} className="flex min-h-10 items-center gap-2 rounded-lg px-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-100"><Users className="h-4 w-4 shrink-0" /> Trocar usuário</button>}
+              <button type="button" onClick={() => { setMobileMenuOpen(false); handleUserLogout(); }} className="flex min-h-10 items-center gap-2 rounded-lg px-2 text-left text-xs font-semibold text-rose-600 hover:bg-rose-50"><LogOut className="h-4 w-4 shrink-0" /> Sair</button>
+            </div>
+          )}
 
           {!isIntegraWorkspace && <div className={`relative mt-3 overflow-hidden rounded-3xl border border-blue-100 bg-gradient-to-br from-blue-50 to-cyan-50 ${sidebarCollapsed ? 'p-2' : 'p-4'}`}><div className="pointer-events-none absolute -right-6 -top-8 h-24 w-24 rounded-full bg-cyan-300/20 blur-xl" />{sidebarCollapsed ? <button type="button" onClick={handleGenerateWeeklySummary} title="Gerar boletim semanal" className="relative grid h-11 w-full place-items-center rounded-2xl bg-blue-900 text-white"><Sparkles className="h-4.5 w-4.5" /></button> : <div className="relative"><span className="flex items-center gap-1.5 text-[9px] font-extrabold uppercase tracking-wider text-blue-700"><Sparkles className="h-4 w-4" /> Inteligência do Comunica</span><h4 className="mt-2 text-sm font-extrabold text-slate-900">Boletim semanal</h4><p className="mt-1 text-[9px] leading-relaxed text-slate-500">Compile os principais acontecimentos da empresa.</p><button onClick={handleGenerateWeeklySummary} className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl bg-blue-900 px-3 py-2.5 text-[10px] font-extrabold text-white shadow transition hover:bg-blue-800" type="button"><Sparkles className="h-4 w-4" /> Gerar boletim</button></div>}</div>}
 

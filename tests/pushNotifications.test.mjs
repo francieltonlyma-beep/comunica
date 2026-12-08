@@ -8,7 +8,7 @@ import {
   ensureWebPushSubscription,
   repairWebPushServiceWorker,
   isAppleMobileDevice,
-  showForegroundMessageNotification,
+  showForegroundPushNotification,
 } from '../src/pushNotifications.js';
 
 test('mostra mensagem no sistema com remetente, prévia e ação da conversa', async () => {
@@ -18,7 +18,7 @@ test('mostra mensagem no sistema com remetente, prévia e ação da conversa', a
   const payload = {data, notification: {title: 'Elton', body: 'Oi'}};
 
   for (const [soundEnabled, playedSound] of [[true, false], [true, true], [false, false]]) {
-    await showForegroundMessageNotification(registration, payload, {soundEnabled, playedSound});
+    await showForegroundPushNotification(registration, payload, {soundEnabled, playedSound});
   }
 
   const [title, options] = shown[0];
@@ -28,6 +28,20 @@ test('mostra mensagem no sistema com remetente, prévia e ação da conversa', a
   assert.deepEqual(options.data, {comunicaMessage: data});
   assert.deepEqual(options.actions, [{action: 'reply', title: 'Responder'}]);
   assert.deepEqual(shown.map(([, item]) => item.silent), [undefined, true, true]);
+});
+
+test('mostra alertas de outras abas com os dados de navegação e sem ação de resposta', async () => {
+  const data = {type: 'service_request', eventId: 'service-1', threadId: 't1'};
+  const payload = {data, notification: {title: 'Nova solicitação'}};
+  const registration = {
+    async showNotification(title, options) {
+      assert.equal(title, 'Nova solicitação');
+      assert.equal(options.tag, 'comunica-service_request-service-1');
+      assert.deepEqual(options.data, {comunicaMessage: data});
+      assert.equal(options.actions, undefined);
+    },
+  };
+  await showForegroundPushNotification(registration, payload, {soundEnabled: true, playedSound: false});
 });
 
 test('identifica iPhone e a versão do iOS', () => {

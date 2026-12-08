@@ -4,11 +4,12 @@ import { readFileSync } from 'node:fs';
 
 const source = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
 
-test('inbox indicator cards filter unread, open, overdue and completed conversations', () => {
+test('the inbox search filters unread, open, overdue and completed conversations', () => {
   assert.match(source, /const \[inboxStatusFilter, setInboxStatusFilter\] = useState\('all'\)/);
   assert.match(source, /inboxStatusFilter === 'unread' && thread\.unread > 0/);
+  assert.match(source, /aria-controls="inbox-filters"/);
   assert.match(source, /inboxStatusFilter === 'overdue'.*\/atras\/i\.test/s);
-  assert.match(source, /aria-pressed=\{active\} onClick=\{\(\) => setInboxStatusFilter/);
+  assert.match(source, /aria-pressed=\{inboxStatusFilter === id\} onClick=\{\(\) => setInboxStatusFilter/);
 });
 
 test('dashboard templates expose consistent clickable indicator filters', () => {
