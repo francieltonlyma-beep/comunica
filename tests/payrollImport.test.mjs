@@ -46,3 +46,33 @@ test('distingue correções, divergências novas e colunas numéricas sem víncu
   assert.deepEqual(unmappedBatchColumns(['Nome', 'Extra'], [['Ana', 0], ['Bia', '']], ['name', '']),
     [{ index: 1, label: 'Extra', count: 1 }]);
 });
+
+test('lê rubricas de um PDF na ordem visual e compara os montantes em centavos', async () => {
+  const { suggestPdfPayrollLines } = await import('../src/payrollPdfRows.js');
+  const { comparePayroll } = await import('../src/payrollImport.js');
+  const fragment = (str, x, y, width = str.length * 5) =>
+    ({ str, transform: [10, 0, 0, 10, x, y], width });
+  const lines = suggestPdfPayrollLines([
+    fragment('2.500,00', 360, 720),
+    fragment('100', 20, 720),
+    fragment('Salário', 65, 720),
+    fragment('contratual', 105, 720),
+    fragment('30,00', 260, 720),
+    fragment('225,10', 440, 700.5),
+    fragment('200 Desconto INSS', 20, 700),
+    fragment('Líquido a receber', 65, 680),
+    fragment('2.274,90', 440, 680),
+    fragment('999 Rubrica da contabilidade', 20, 660),
+    fragment('70,00', 440, 660),
+  ]);
+  assert.deepEqual(lines.map(line => line.field), ['base', 'inss', '']);
+  assert.deepEqual(comparePayroll({ base: '2400.00', inss: '225.10' }, lines.filter(line => line.field))
+    .map(({ status, difference }) => [status, difference]), [['Valor divergente', 10000], ['Igual', 0]]);
+});
+
+test('ignora páginas sem texto e linhas com duas tabelas lado a lado', async () => {
+  const { suggestPdfPayrollLines } = await import('../src/payrollPdfRows.js');
+  const item = str => ({ str, transform: [10, 0, 0, 10, 20, 700], width: 300 });
+  assert.deepEqual(suggestPdfPayrollLines([]), []);
+  assert.deepEqual(suggestPdfPayrollLines([item('Salário base 2.500,00   Salário base 3.300,00')]), []);
+});
