@@ -1,4 +1,4 @@
-export const payrollFields = [
+const originalPayrollFields = [
   ['base', 'Salário-base', 'earning'], ['functionBonus', 'Gratificação de função', 'earning'],
   ['cashBonus', 'Quebra de caixa', 'earning'], ['hazard', 'Insalubridade', 'earning'],
   ['night', 'Adicional noturno', 'earning'], ['sunday', 'Domingos', 'earning'],
@@ -20,6 +20,17 @@ export const payrollFields = [
   ['otherEmployer', 'Outros encargos', 'employer'],
 ];
 
+const additionalPayrollFields = [
+  ['overtime50', 'Horas extras 50%', 'earning'], ['overtime100', 'Horas extras 100%', 'earning'],
+  ['overtimeOther', 'Outras horas extras', 'earning'], ['weeklyRest', 'Descanso semanal remunerado', 'earning'],
+  ['vacationPay', 'Férias pagas', 'earning'], ['vacationThird', 'Terço constitucional de férias', 'earning'],
+  ['thirteenthPay', '13º salário pago', 'earning'], ['foodDeduction', 'Vale-alimentação / refeição', 'deduction'],
+  ['inssBase', 'Base de cálculo do INSS', 'reference'], ['fgtsBase', 'Base de cálculo do FGTS', 'reference'],
+  ['irrfBase', 'Base de cálculo do IRRF', 'reference'],
+];
+
+export const payrollFields = [...originalPayrollFields, ...additionalPayrollFields];
+
 export const emptyPayroll = Object.fromEntries(payrollFields.map(([key]) => [key, '']));
 
 export function payrollTotals(values) {
@@ -34,4 +45,25 @@ export function payrollTotals(values) {
 export function validPayroll(values) {
   return payrollFields.every(([key]) => values[key] === '' ||
     (typeof values[key] === 'string' && /^(?:0|[1-9]\d{0,7})(?:\.\d{1,2})?$/.test(values[key]) && Number(values[key]) <= 10000000));
+}
+
+const payrollCents = value => value == null || value === '' ? null : Math.round(Number(value) * 100);
+
+export function payrollRevisionChanges(previous, current) {
+  return payrollFields.flatMap(([key, label]) => {
+    const before = payrollCents(previous?.[key]);
+    const after = payrollCents(current?.[key]);
+    return before === after ? [] : [{ key, label, before, after }];
+  });
+}
+
+export function payrollValuesForSave(previous, values) {
+  const changes = new Set(payrollRevisionChanges(previous, values).map(change => change.key));
+  const saved = Object.fromEntries(originalPayrollFields.map(([key]) =>
+    [key, changes.has(key) ? values[key] : previous?.[key] ?? values[key]]));
+  for (const [key] of additionalPayrollFields) {
+    if (changes.has(key)) saved[key] = values[key];
+    else if (previous?.[key] != null) saved[key] = previous[key];
+  }
+  return saved;
 }

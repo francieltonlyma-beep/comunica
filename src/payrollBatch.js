@@ -1,9 +1,9 @@
-import { comparePayroll, parsePayrollAmount, payrollLabelKey, suggestPayrollField } from './payrollImport.js';
+import { comparePayroll, parsePayrollAmount, payrollLabelKey, payrollTotalFields, suggestPayrollField } from './payrollImport.js';
 import { payrollFields, payrollTotals } from './payrollModel.js';
 
 export const batchColumns = [
   ['name', 'Nome do colaborador'], ['code', 'Matrícula'],
-  ['gross', 'Bruto informado'], ['deductions', 'Descontos informados'], ['net', 'Líquido informado'],
+  ...payrollTotalFields.map(([key, label]) => [key, label]),
   ...payrollFields.map(([key, label]) => [key, label]),
 ];
 const headers = new Map([
@@ -36,7 +36,7 @@ const codeKey = value => String(value ?? '').trim().replace(/^0+(?=\d)/, '');
 const unique = matches => matches.length === 1 ? matches[0] : undefined;
 const cents = value => Math.round(Number(value) * 100);
 
-export function buildBatch(rows, columns, employees, records, month, overrides) {
+export function buildBatch(rows, columns, employees, records, month, overrides, headings = []) {
   const entries = rows.flatMap((row, index) => {
     const identity = key => row[columns.indexOf(key)];
     const name = String(identity('name') ?? '').trim();
@@ -53,8 +53,12 @@ export function buildBatch(rows, columns, employees, records, month, overrides) 
     const official = {};
     const issues = [];
     columns.forEach((key, col) => {
-      if (!key || key === 'name' || key === 'code' || row[col] == null || row[col] === '') return;
+      if (key === 'name' || key === 'code' || row[col] == null || row[col] === '') return;
       const parsed = parsePayrollAmount(row[col]);
+      if (!key) {
+        if (parsed !== '') issues.push(`Campo sem vínculo: ${headings[col] || `coluna ${col + 1}`}`);
+        return;
+      }
       if (parsed === '') {
         if (!/^[-–—]$/.test(String(row[col]).trim())) issues.push(`Valor inválido na coluna ${col + 1}`);
         return;
@@ -64,16 +68,26 @@ export function buildBatch(rows, columns, employees, records, month, overrides) 
     });
     const calculated = payrollTotals(values);
     if (!Object.keys(values).length) issues.push('Nenhuma rubrica com valor lido');
-    const differences = comparePayroll(record?.values, Object.entries(values).map(([field, value]) => ({
+    const comparison = comparePayroll(record?.values, Object.entries(values).map(([field, value]) => ({
       field, amounts: [{ value }], amountIndex: 0,
-    }))).filter(item => item.status !== 'Igual');
+    })), true);
+    const differences = comparison.filter(item => item.status !== 'Igual' && item.status !== 'Em branco nos dois');
     if (!employee) issues.push('Confirme o vínculo com o colaborador');
     else if (!record) issues.push('Sem apuração salva nesta competência');
     for (const [key, label] of batchColumns) {
       if (official[key] != null && official[key] !== cents(calculated[key])) issues.push(`${label} difere da soma das rubricas`);
     }
-    return [{ index, name, code, employee, revision: record?.revision ?? 0, differences, issues,
-      values, official, calculated, saved: record && payrollTotals(record.values) }];
+    const saved = record && payrollTotals(record.values);
+    const officialComparison = payrollTotalFields.flatMap(([key, label]) => {
+      const received = official[key];
+      const previous = saved ? cents(saved[key]) : null;
+      if (received == null) return [];
+      return [{ key, label, previous, received, difference: received - (previous ?? 0),
+        status: previous == null ? 'Só na folha recebida' : received === previous ? 'Igual' : 'Valor divergente' }];
+    });
+    return [{ index, name, code, employee, revision: record?.revision ?? 0, comparison: [...comparison, ...officialComparison],
+      differences: [...differences, ...officialComparison.filter(row => row.status !== 'Igual')], issues,
+      values, official, calculated, saved }];
   });
   const counts = new Map();
   for (const entry of entries) {

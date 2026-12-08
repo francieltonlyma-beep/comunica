@@ -1,8 +1,11 @@
-import { payrollLabelKey, suggestPayrollLines } from './payrollImport.js';
+import { payrollLabelKey, payrollTotalFields, suggestPayrollField, suggestPayrollLines } from './payrollImport.js';
 
 const amount = String.raw`(?:R\$\s*)?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}`;
 const trailingAmounts = new RegExp(String.raw`\s+(${amount}(?:\s+${amount})*)$`, 'i');
 const amountPattern = new RegExp(amount, 'gi');
+const isMoney = new RegExp(`^${amount}$`, 'i');
+const reportedFields = new Set(payrollTotalFields.map(([key]) => key));
+const footerFields = new Set([...reportedFields, 'inssBase', 'fgtsBase', 'irrfBase', 'fgts']);
 
 export function readPdfTextRows(items) {
   const fragments = items.filter(item => item.str?.trim()).sort((a, b) =>
@@ -35,16 +38,26 @@ export function readPdfTextRows(items) {
 }
 
 export function suggestPdfPayrollLines(rows) {
-  const cells = rows.map(text => {
+  const cells = rows.flatMap((text, index) => {
+    const labels = text.split(/\s{2,}/);
+    if (labels.length > 1 && labels.some(label => footerFields.has(suggestPayrollField(label)))) {
+      const footerValues = rows[index + 1]?.split(/\s{2,}/) ?? [];
+      if (footerValues.length === labels.length && footerValues.every(value => isMoney.test(value))) {
+        return labels.flatMap((label, column) => footerFields.has(suggestPayrollField(label))
+          ? [[label, footerValues[column]]] : []);
+      }
+    }
     const values = trailingAmounts.exec(text);
     if (!values) return [];
     const label = text.slice(0, values.index).replace(/^\d{1,8}(?:\s*[-–.]\s*|\s+)/, '')
-      .replace(/(?:\s{2,}\d+|\s+\d+:\d{2}|\s+\d+(?:[,.]\d+)?%)$/, '').trim();
-    if (!/^[\p{L}]/u.test(label) || label.match(amountPattern) ||
-        /^(?:valor liquido|salario liquido|liquido|saldo|totais|pagamento|data|empresa|funcionario|colaborador|matricula|competencia|base inss|base fgts|base irrf)\b/.test(payrollLabelKey(label))) return [];
-    return [label, ...values[1].match(amountPattern)];
+      .replace(/(?:\s{2,}\d+|\s+\d+:\d{2})$/, '').trim();
+    const trimmedLabel = suggestPayrollField(label) ? label : label.replace(/\s+\d+(?:[,.]\d+)?%$/, '').trim();
+    if (!/^[\p{L}]/u.test(trimmedLabel) || trimmedLabel.match(amountPattern) ||
+        (!suggestPayrollField(trimmedLabel) && /^(?:valor liquido|salario liquido|liquido|saldo|totais|pagamento|data|empresa|funcionario|colaborador|matricula|competencia|base inss|base fgts|base irrf)\b/.test(payrollLabelKey(trimmedLabel)))) return [];
+    return [[trimmedLabel, ...values[1].match(amountPattern)]];
   });
-  return suggestPayrollLines(cells);
+  return suggestPayrollLines(cells).filter((line, index, lines) =>
+    !footerFields.has(line.field) || lines.findLastIndex(item => item.field === line.field) === index);
 }
 
 export function buildPdfBatchSheet(pages, employees) {
@@ -87,11 +100,11 @@ export function buildPdfBatchSheet(pages, employees) {
   const headings = new Map();
   const mapped = entries.map(entry => {
     const amounts = new Map();
-    for (const { label, amounts: candidates, amountIndex } of entry.lines) {
+    for (const { label, field, amounts: candidates, amountIndex } of entry.lines) {
       const key = payrollLabelKey(label);
       headings.set(key, headings.get(key) || label);
       const cents = Math.round(Number(candidates[amountIndex].value) * 100);
-      amounts.set(key, (amounts.get(key) || 0) + cents);
+      amounts.set(key, reportedFields.has(field) ? cents : (amounts.get(key) || 0) + cents);
     }
     return amounts;
   });

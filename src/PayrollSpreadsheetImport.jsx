@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { payrollFields, validPayroll, emptyPayroll } from './payrollModel.js';
-import { comparePayroll, payrollLabelKey, suggestPayrollLines } from './payrollImport.js';
+import { comparePayroll, comparePayrollTotals, payrollLabelKey, payrollTotalFields, suggestPayrollLines } from './payrollImport.js';
 import { suggestPdfPayrollLines } from './payrollPdfRows.js';
+
+const importFields = [...payrollFields, ...payrollTotalFields];
 
 export default function PayrollSpreadsheetImport({ company, personName, savedValues, month, onApply }) {
   const [sheets, setSheets] = useState([]);
@@ -18,7 +20,7 @@ export default function PayrollSpreadsheetImport({ company, personName, savedVal
       const saved = JSON.parse(window.localStorage.getItem(mappingKey) || '{}');
       return suggestions.map(line => {
         const remembered = saved[payrollLabelKey(line.label)];
-        return { ...line, field: payrollFields.some(([key]) => key === remembered) ? remembered : line.field };
+        return { ...line, field: importFields.some(([key]) => key === remembered) ? remembered : line.field };
       });
     } catch { return suggestions; }
   }
@@ -84,24 +86,28 @@ export default function PayrollSpreadsheetImport({ company, personName, savedVal
   }
 
   const mapped = lines.filter(line => line.field);
-  const comparison = comparePayroll(savedValues, mapped);
-  const imported = Object.fromEntries(comparison.filter(row => row.received !== null)
+  const rubricComparison = comparePayroll(savedValues, mapped, !onlyDifferences);
+  const comparison = [...rubricComparison, ...comparePayrollTotals(savedValues, mapped)];
+  const writable = mapped.filter(line => payrollFields.some(([key]) => key === line.field));
+  const imported = Object.fromEntries(rubricComparison.filter(row => row.received !== null)
     .map(row => [row.key, (row.received / 100).toFixed(2)]));
   const invalid = !validPayroll({ ...emptyPayroll, ...imported });
-  const differences = comparison.filter(row => row.status !== 'Igual').length;
+  const isDifference = row => row.status !== 'Igual' && row.status !== 'Em branco nos dois';
+  const differences = comparison.filter(isDifference).length;
+  const matches = comparison.filter(row => row.status === 'Igual').length;
   const format = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
   const display = value => value === null ? '—' : format.format(value / 100);
 
   function apply() {
-    if (!mapped.length || invalid) return;
-    if (!window.confirm(`Aplicar ${mapped.length} linhas à apuração de ${personName}? Confira o colaborador e a competência. As rubricas mapeadas serão atualizadas no formulário para revisão.`)) return;
+    if (!writable.length || invalid) return;
+    if (!window.confirm(`Aplicar ${writable.length} linhas à apuração de ${personName}? Confira o colaborador e a competência. As rubricas mapeadas serão atualizadas no formulário para revisão.`)) return;
     try {
       const saved = JSON.parse(window.localStorage.getItem(mappingKey) || '{}');
       for (const line of mapped) saved[payrollLabelKey(line.label)] = line.field;
       window.localStorage.setItem(mappingKey, JSON.stringify(saved));
     } catch { /* A importação funciona mesmo se o navegador impedir armazenamento local. */ }
     onApply(imported);
-    setMessage(`${mapped.length} linhas aplicadas ao formulário. Confira os totais e salve quando estiver correto. As rubricas reconhecidas serão sugeridas novamente neste navegador.`);
+    setMessage(`${writable.length} linhas aplicadas ao formulário. Confira os totais e salve quando estiver correto. As rubricas reconhecidas serão sugeridas novamente neste navegador.`);
   }
 
   return <details className="rounded-xl border border-slate-200 p-3 dark:border-slate-700">
@@ -126,12 +132,12 @@ export default function PayrollSpreadsheetImport({ company, personName, savedVal
         <section id="payroll-comparison" tabIndex={-1} className="scroll-mt-24 space-y-2">
           <h4 className="font-semibold">Apuração salva × folha recebida</h4>
           {!savedValues && <p>Sem apuração salva disponível para esta competência.</p>}
-          <p aria-live="polite">{differences} divergências · {comparison.length - differences} iguais · {lines.length - mapped.length} linhas sem vínculo</p>
+          <p aria-live="polite">{differences} divergências · {matches} iguais · {lines.length - mapped.length} linhas sem vínculo</p>
           <label className="flex items-center gap-2"><input type="checkbox" checked={onlyDifferences} onChange={event => setOnlyDifferences(event.target.checked)} /> Mostrar só divergências</label>
           <div className="max-h-80 overflow-auto rounded-lg border">
             <table className="w-full text-left tabular-nums">
               <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800"><tr>{['Rubrica', 'Apuração', 'Recebida', 'Diferença', 'Situação'].map(label => <th scope="col" className="p-2" key={label}>{label}</th>)}</tr></thead>
-              <tbody>{comparison.filter(row => !onlyDifferences || row.status !== 'Igual').map(row =>
+              <tbody>{comparison.filter(row => !onlyDifferences || isDifference(row)).map(row =>
                 <tr key={row.key} className="border-t"><th scope="row" className="p-2 font-medium">{row.label}</th>
                   <td className="whitespace-nowrap p-2">{display(row.previous)}</td><td className="whitespace-nowrap p-2">{display(row.received)}</td>
                   <td className="whitespace-nowrap p-2">{display(row.difference)}</td><td className="p-2">{row.status}</td></tr>)}</tbody>
@@ -143,7 +149,7 @@ export default function PayrollSpreadsheetImport({ company, personName, savedVal
         <div className="max-h-80 space-y-2 overflow-auto">{lines.filter(line => payrollLabelKey(line.label).includes(payrollLabelKey(query))).map(line => <div key={line.row} className="grid gap-2 rounded-lg border border-slate-200 p-2 dark:border-slate-700 sm:grid-cols-[1fr_1fr_8rem] sm:items-center">
           <span title={line.label}>{!isPdf && `Linha ${line.row}: `}{line.label}</span>
           <label>Rubrica<select value={line.field} onChange={event => edit(line.row, { field: event.target.value })} className="block w-full rounded-lg border bg-white p-2 text-slate-900 dark:bg-slate-800 dark:text-white">
-            <option value="">Ignorar esta linha</option>{payrollFields.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            <option value="">Ignorar esta linha</option>{importFields.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select></label>
           <label>Valor<select value={line.amountIndex} onChange={event => edit(line.row, { amountIndex: Number(event.target.value) })} className="block w-full rounded-lg border bg-white p-2 text-slate-900 dark:bg-slate-800 dark:text-white">
             {line.amounts.map((amount, index) => <option key={index} value={index}>{Number(amount.value).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}{!isPdf && ` · col. ${amount.col + 1}`}</option>)}
@@ -151,8 +157,8 @@ export default function PayrollSpreadsheetImport({ company, personName, savedVal
         </div>)}</div>
         </section>
         {invalid && <p role="alert">Confira a soma dos valores em cada rubrica antes de aplicar.</p>}
-        <p>{mapped.length} linhas serão aplicadas. Linhas sem rubrica selecionada serão ignoradas; rubricas repetidas serão somadas.</p>
-        <button type="button" disabled={!mapped.length || invalid} onClick={apply} className="rounded-xl bg-blue-800 px-4 py-2 font-semibold text-white disabled:opacity-50">Aplicar ao formulário para revisar</button>
+        <p>{writable.length} linhas serão aplicadas. Totais informados no documento entram apenas na conferência. Rubricas repetidas serão somadas.</p>
+        <button type="button" disabled={!writable.length || invalid} onClick={apply} className="rounded-xl bg-blue-800 px-4 py-2 font-semibold text-white disabled:opacity-50">Aplicar ao formulário para revisar</button>
       </>}
     </div>
   </details>;

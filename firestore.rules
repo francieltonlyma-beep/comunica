@@ -1266,12 +1266,13 @@ service cloud.firestore {
           value.matches('^(0|[1-9][0-9]{0,7})([.][0-9]{1,2})?$'));
       }
       function validPayrollCycle(d, employee, period) {
-        return d.keys().hasOnly(['person','month','values','note','revision','updatedBy','updatedAt'])
+        return d.keys().hasOnly(['person','month','values','note','changeReason','revision','updatedBy','updatedAt'])
           && d.person == employee && d.month == period
           && period.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')
           && exists(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(employee))
           && d.note is string && d.note.size() <= 1500
-          && d.values is map && d.values.keys().hasOnly(['base','functionBonus','cashBonus','hazard','night','sunday','workedDayOff','holiday','attendance','commission','salesBonus','award','supplement','unregisteredDays','otherEarning','absence','cashDifference','transport','union','health','alimony','purchases','pharmacy','credit','advance','advanceOutside','inss','irrf','otherDeduction','fgts','employerInss','thirteenth','vacation','otherEmployer'])
+          && d.get('changeReason', '') is string && d.get('changeReason', '').size() <= 1500
+          && d.values is map && d.values.keys().hasOnly(['base','functionBonus','cashBonus','hazard','night','sunday','workedDayOff','holiday','attendance','commission','salesBonus','award','supplement','unregisteredDays','otherEarning','absence','cashDifference','transport','union','health','alimony','purchases','pharmacy','credit','advance','advanceOutside','inss','irrf','otherDeduction','fgts','employerInss','thirteenth','vacation','otherEmployer','overtime50','overtime100','overtimeOther','weeklyRest','vacationPay','vacationThird','thirteenthPay','foodDeduction','inssBase','fgtsBase','irrfBase'])
           && d.values.keys().hasAll(['base','functionBonus','cashBonus','hazard','night','sunday','workedDayOff','holiday','attendance','commission','salesBonus','award','supplement','unregisteredDays','otherEarning','absence','cashDifference','transport','union','health','alimony','purchases','pharmacy','credit','advance','advanceOutside','inss','irrf','otherDeduction','fgts','employerInss','thirteenth','vacation','otherEmployer'])
           && payrollMoney(d.values.base)
           && payrollMoney(d.values.functionBonus)
@@ -1307,6 +1308,17 @@ service cloud.firestore {
           && payrollMoney(d.values.thirteenth)
           && payrollMoney(d.values.vacation)
           && payrollMoney(d.values.otherEmployer)
+          && payrollMoney(d.values.get('overtime50', ''))
+          && payrollMoney(d.values.get('overtime100', ''))
+          && payrollMoney(d.values.get('overtimeOther', ''))
+          && payrollMoney(d.values.get('weeklyRest', ''))
+          && payrollMoney(d.values.get('vacationPay', ''))
+          && payrollMoney(d.values.get('vacationThird', ''))
+          && payrollMoney(d.values.get('thirteenthPay', ''))
+          && payrollMoney(d.values.get('foodDeduction', ''))
+          && payrollMoney(d.values.get('inssBase', ''))
+          && payrollMoney(d.values.get('fgtsBase', ''))
+          && payrollMoney(d.values.get('irrfBase', ''))
           && d.updatedBy == request.auth.uid && d.updatedAt == request.time
           && d.revision is int && d.revision == (resource == null ? 1 : resource.data.revision + 1);
       }

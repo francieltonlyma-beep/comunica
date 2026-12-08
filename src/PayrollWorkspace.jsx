@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { collection, doc, onSnapshot, runTransaction, serverTimestamp } from 'firebase/firestore';
 import PurchaseSelect from './PurchaseSelect.jsx';
-import { emptyPayroll, payrollFields, payrollTotals, validPayroll } from './payrollModel.js';
+import { emptyPayroll, payrollFields, payrollRevisionChanges, payrollTotals, payrollValuesForSave, validPayroll } from './payrollModel.js';
 import { payrollWorkbook } from './payrollExcel.js';
 import PayrollBatchReview from './PayrollBatchReview.jsx';
 import PayrollSpreadsheetImport from './PayrollSpreadsheetImport.jsx';
 
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
-const groups = [['earning', 'Proventos'], ['deduction', 'Descontos'], ['employer', 'Encargos e provisões da empresa']];
-const primary = { earning: ['base', 'functionBonus', 'commission', 'award'], deduction: ['absence', 'transport', 'advance', 'inss', 'irrf'], employer: ['fgts', 'employerInss'] };
+const groups = [['earning', 'Proventos'], ['deduction', 'Descontos'], ['employer', 'Encargos'], ['reference', 'Bases de cálculo']];
+const primary = { earning: ['base', 'functionBonus', 'commission', 'award'], deduction: ['absence', 'transport', 'advance', 'inss', 'irrf'], employer: ['fgts', 'employerInss'], reference: ['inssBase', 'fgtsBase', 'irrfBase'] };
 const fieldClass = 'block w-full rounded-xl border border-slate-300 bg-white p-2 text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-white';
 const validField = (key, value) => validPayroll({ ...emptyPayroll, [key]: value });
 const normalizeAmount = input => {
@@ -25,6 +25,8 @@ export default function PayrollWorkspace({ db, company, uid, employees, today })
   const [salaryChanges, setSalaryChanges] = useState([]);
   const [values, setValues] = useState({ ...emptyPayroll });
   const [note, setNote] = useState('');
+  const [changeReason, setChangeReason] = useState('');
+  const [baseRevision, setBaseRevision] = useState(0);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState([]);
@@ -45,6 +47,8 @@ export default function PayrollWorkspace({ db, company, uid, employees, today })
         const saved = nextRecords[`${current.person}_${current.month}`];
         setValues({ ...emptyPayroll, ...saved?.values });
         setNote(saved?.note || '');
+        setBaseRevision(saved?.revision || 0);
+        setChangeReason('');
       }
     },
     () => { setRecordsCompany(''); setStatus('Não foi possível consultar as apurações. Verifique a permissão de RH confidencial.'); }), [db, company]);
@@ -59,6 +63,8 @@ export default function PayrollWorkspace({ db, company, uid, employees, today })
     setMonth(nextMonth);
     setValues({ ...emptyPayroll, ...saved?.values });
     setNote(saved?.note || '');
+    setBaseRevision(saved?.revision || 0);
+    setChangeReason('');
     setHistory([]);
     setStatus('');
     setDirty(false);
@@ -75,6 +81,8 @@ export default function PayrollWorkspace({ db, company, uid, employees, today })
   }, [db, company, month, person, selected]);
 
   const totals = payrollTotals(values);
+  const changedRubrics = selected ? payrollRevisionChanges(selected.values, values) : [];
+  const historyByRevision = new Map(history.map(item => [item.revision, item]));
   const group = groups[step][0];
   const fields = payrollFields.filter(([, , kind]) => kind === group);
   const visibleFields = showAll ? fields : fields.filter(([key]) => primary[group].includes(key) || values[key] !== '');
@@ -113,14 +121,25 @@ export default function PayrollWorkspace({ db, company, uid, employees, today })
       const ref = doc(db, 'artifacts', 'comunica-salvador', 'public', 'data', 'companies', company, 'payrollCycles', `${person}_${month}`);
       await runTransaction(db, async transaction => {
         const previous = await transaction.get(ref);
-        const revision = (previous.data()?.revision || 0) + 1;
-        const data = { person, month, values, note: note.trim(), revision, updatedBy: uid, updatedAt: serverTimestamp() };
+        const saved = previous.data();
+        if ((saved?.revision || 0) !== baseRevision) throw new Error('payroll-revision-conflict');
+        const revision = baseRevision + 1;
+        const nextValues = payrollValuesForSave(saved?.values, values);
+        const changed = saved && payrollRevisionChanges(saved.values, nextValues).length > 0;
+        const data = { person, month, values: nextValues, note: note.trim(), revision, updatedBy: uid, updatedAt: serverTimestamp(),
+          ...(changed && changeReason.trim() ? { changeReason: changeReason.trim() } : {}) };
         transaction.set(ref, data);
         transaction.set(doc(ref, 'history', String(revision)), data);
       });
+      setBaseRevision(baseRevision + 1);
+      setChangeReason('');
       setDirty(false);
       setStatus('Apuração salva com histórico.');
-    } catch { setStatus('Falha ao salvar. Confira a conexão e a permissão de RH confidencial.'); }
+    } catch (error) {
+      setStatus(error.message === 'payroll-revision-conflict'
+        ? 'Outra pessoa atualizou a apuração. Use “Carregar revisão salva” e confira seus ajustes antes de salvar novamente.'
+        : 'Falha ao salvar. Confira a conexão e a permissão de RH confidencial.');
+    }
     finally { setBusy(false); }
   }
 
@@ -161,7 +180,7 @@ export default function PayrollWorkspace({ db, company, uid, employees, today })
           </button>}</div>
         <PayrollSpreadsheetImport key={`${person}_${month}`} company={company} savedValues={recordsReady ? selected?.values : undefined} month={month} personName={employees.find(employee => employee.id === person)?.name || 'colaborador'}
           onApply={imported => { setValues(current => ({ ...current, ...imported })); setDirty(true); setStatus('Valores importados para conferência. Salve a apuração após revisar.'); }} />
-        <nav aria-label="Etapas da apuração" className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
+        <nav aria-label="Etapas da apuração" className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 sm:grid-cols-4 p-1 dark:bg-slate-800">
           {groups.map(([, title], index) => <button key={title} type="button" aria-current={step === index ? 'step' : undefined} onClick={() => { setStep(index); setShowAll(false); }}
             className={`rounded-lg px-1 py-2 text-xs font-semibold sm:text-sm ${step === index ? 'bg-blue-800 text-white' : 'text-slate-700 dark:text-slate-200'}`}>{index + 1}. {title}</button>)}
         </nav>
@@ -175,10 +194,16 @@ export default function PayrollWorkspace({ db, company, uid, employees, today })
           {hiddenCount > 0 && <button type="button" onClick={() => setShowAll(true)} className="mt-3 rounded-lg border px-3 py-2 text-sm font-semibold">Mostrar mais {hiddenCount} campos</button>}
           {showAll && <button type="button" onClick={() => setShowAll(false)} className="mt-3 rounded-lg border px-3 py-2 text-sm font-semibold">Mostrar apenas campos principais</button>}
         </fieldset>
-        <div className="flex justify-between gap-2 rounded-xl bg-blue-50 p-3 text-sm dark:bg-slate-800"><span>{step === 0 ? 'Bruto' : step === 1 ? 'Líquido estimado' : 'Custo total estimado'}</span><strong className="tabular-nums">{money.format(step === 0 ? totals.gross : step === 1 ? totals.net : totals.totalCost)}</strong></div>
-        {step < 2 && <button type="button" onClick={() => { setStep(step + 1); setShowAll(false); }} className="rounded-xl border border-blue-400 px-4 py-2 font-semibold text-blue-800 dark:text-blue-300">Próximo: {groups[step + 1][1]}</button>}
-        {step === 2 && <p className="text-xs text-slate-600 dark:text-slate-300">Informe os tributos conforme a folha oficial. Esta apuração não substitui o processamento contábil.</p>}
-        <label className="block">Observações<textarea maxLength={1500} value={note} onChange={e => { setNote(e.target.value); setDirty(true); }} placeholder="Justificativas e complementos, se aplicável" className={`${fieldClass} min-h-20`} /></label>
+        {group !== 'reference' && <div className="flex justify-between gap-2 rounded-xl bg-blue-50 p-3 text-sm dark:bg-slate-800"><span>{step === 0 ? 'Bruto' : step === 1 ? 'Líquido estimado' : 'Custo total estimado'}</span><strong className="tabular-nums">{money.format(step === 0 ? totals.gross : step === 1 ? totals.net : totals.totalCost)}</strong></div>}
+        {step < groups.length - 1 && <button type="button" onClick={() => { setStep(step + 1); setShowAll(false); }} className="rounded-xl border border-blue-400 px-4 py-2 font-semibold text-blue-800 dark:text-blue-300">Próximo: {groups[step + 1][1]}</button>}
+        {group === 'employer' && <p className="text-xs text-slate-600 dark:text-slate-300">Informe os tributos conforme a folha oficial. Esta apuração não substitui o processamento contábil.</p>}
+        <label className="block">Observações<textarea maxLength={1500} value={note} onChange={e => { setNote(e.target.value); setDirty(true); }} placeholder="Informações adicionais, se aplicável" className={`${fieldClass} min-h-20`} /></label>
+        {selected && selected.revision !== baseRevision && <button type="button" onClick={() => choose(person, month)} className="rounded-lg border px-3 py-2 text-sm font-semibold">Carregar revisão salva</button>}
+        {changedRubrics.length > 0 && <label className="block font-medium">Justificativa das alterações (opcional)
+          <span className="block text-sm font-normal">{changedRubrics.map(item => item.label).join(', ')}</span>
+          <textarea maxLength={1500} value={changeReason} onChange={event => setChangeReason(event.target.value)}
+            placeholder="Explique o motivo das alterações nas rubricas listadas." className={`${fieldClass} min-h-20`} />
+        </label>}
         <dl className="grid grid-cols-2 gap-3 rounded-xl bg-blue-50 p-4 dark:bg-slate-800 sm:grid-cols-3">{[
           ['Bruto', totals.gross], ['Descontos', totals.deductions], ['Líquido estimado', totals.net],
           ['Tributos informados', totals.taxes], ['Encargos e provisões', totals.employer], ['Custo total estimado', totals.totalCost],
@@ -187,7 +212,18 @@ export default function PayrollWorkspace({ db, company, uid, employees, today })
         {totals.net < 0 && <p className="text-sm text-red-700 dark:text-red-300">Os descontos excedem o bruto.</p>}
         <button disabled={busy || !validPayroll(values) || totals.net < 0} className="w-full rounded-xl bg-blue-800 px-4 py-3 font-semibold text-white disabled:opacity-50 sm:w-auto">{busy ? 'Salvando…' : 'Salvar apuração'}</button>
         {selected && <details><summary className="cursor-pointer font-semibold">Histórico · {history.length} revisões</summary>
-          <ol className="mt-2 space-y-2">{history.map(item => <li key={item.revision} className="rounded-lg border p-2">Revisão {item.revision} · {item.updatedAt?.toDate().toLocaleString('pt-BR') || 'Aguardando registro'} · líquido {money.format(payrollTotals(item.values).net)}{item.note && <p>{item.note}</p>}</li>)}</ol>
+          <ol className="mt-2 space-y-2">{history.map(item => {
+            const previous = historyByRevision.get(item.revision - 1);
+            const changes = previous ? payrollRevisionChanges(previous.values, item.values) : [];
+            const displayCents = amount => amount == null ? 'Sem valor' : money.format(amount / 100);
+            return <li key={item.revision} className="rounded-lg border p-2">
+              <p>Revisão {item.revision} · {item.updatedAt?.toDate().toLocaleString('pt-BR') || 'Aguardando registro'} · {employees.find(employee => employee.id === item.updatedBy)?.name || item.updatedBy}</p>
+              {changes.length > 0 && <ul className="list-disc pl-5">{changes.map(({ key, label, before, after }) =>
+                <li key={key}>{label} · {displayCents(before)} → {displayCents(after)}</li>)}</ul>}
+              {item.changeReason && <p><strong>Justificativa</strong> · {item.changeReason}</p>}
+              {item.note && <p>{item.note}</p>}
+            </li>;
+          })}</ol>
         </details>}
       </>}
     </form><p role="status" aria-live="polite" className="text-sm">{status}</p>

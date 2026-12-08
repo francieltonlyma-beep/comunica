@@ -10,7 +10,7 @@ test('sugere rubricas e valores de folha com colunas de referência e valor', ()
     [300, 'Líquido a receber', null, '2.274,90', null],
     [400, 'Rubrica desconhecida', null, '70,00', null],
   ]);
-  assert.deepEqual(lines.map(line => line.field), ['base', 'inss', '']);
+  assert.deepEqual(lines.map(line => line.field), ['base', 'inss', 'net', '']);
   assert.equal(lines[0].amounts[lines[0].amountIndex].value, '2500.00');
   assert.equal(lines[1].amounts[lines[1].amountIndex].value, '225.10');
 });
@@ -31,7 +31,7 @@ test('conferência em lote vincula por matrícula, sinaliza duplicatas e confere
   const entries = buildBatch(rows.slice(header + 1), columns, [{ id: 'ana', name: 'Ana Silva', matricula: '1' }],
     { 'ana_2026-10': { values: { base: '1000.00' }, revision: 1 } }, '2026-10', {});
   assert.equal(entries[0].employee.id, 'ana');
-  assert.equal(entries[0].differences.length, 0);
+  assert.deepEqual(entries[0].differences.map(row => row.key), ['net']);
   assert.match(entries[0].issues.join(' '), /Líquido informado difere.*mais de uma linha/);
 });
 
@@ -65,7 +65,7 @@ test('lê rubricas de um PDF na ordem visual e compara os montantes em centavos'
     fragment('999 Rubrica da contabilidade', 20, 660),
     fragment('70,00', 440, 660),
   ]));
-  assert.deepEqual(lines.map(line => line.field), ['base', 'inss', '']);
+  assert.deepEqual(lines.map(line => line.field), ['base', 'inss', 'net', '']);
   assert.deepEqual(comparePayroll({ base: '2400.00', inss: '225.10' }, lines.filter(line => line.field))
     .map(({ status, difference }) => [status, difference]), [['Valor divergente', 10000], ['Igual', 0]]);
 });
@@ -93,4 +93,23 @@ test('conferência em lote separa colaboradores na mesma página e sinaliza pág
   assert.deepEqual(entries.map(entry => entry.values.base), ['2500.00', '3100.00', '4000.00']);
   assert.equal(entries[0].differences[0].difference, 10000);
   assert.ok(entries[2].issues.includes('Confirme o vínculo com o colaborador'));
+});
+
+test('confronta INSS, FGTS, bases, proventos, descontos e totais do PDF por colaborador', async () => {
+  const { buildPdfBatchSheet } = await import('../src/payrollPdfRows.js');
+  const { buildBatch, suggestBatchColumns } = await import('../src/payrollBatch.js');
+  const employees = [{ id: 'ana', name: 'Ana Silva' }];
+  const [headings, ...rows] = buildPdfBatchSheet([{ title: 'Página 1', rows: [
+    'Ana Silva', '100 Salário base 2.500,00', '200 Horas extras 50% 100,00', '300 INSS 225,10',
+    '400 Farmácia 20,00', '500 Rubrica sem cadastro 15,00',
+    'Base Calc. FGTS  FGTS do mês  Total de Proventos  Total de Descontos  Líquido a receber',
+    '2.600,00  208,00  2.600,00  245,10  2.354,90',
+  ] }], employees).data;
+  const records = { 'ana_2026-10': { values: { base: '2500', overtime50: '100', inss: '220', pharmacy: '20', fgts: '200', fgtsBase: '2500' } } };
+  const [entry] = buildBatch(rows, suggestBatchColumns(headings), employees, records, '2026-10', {}, headings);
+  assert.deepEqual(entry.official, { gross: 260000, deductions: 24510, net: 235490 });
+  assert.deepEqual(entry.differences.map(row => row.key), ['inss', 'fgts', 'fgtsBase', 'deductions', 'net']);
+  assert.equal(entry.comparison.find(row => row.key === 'overtime50').status, 'Igual');
+  assert.equal(entry.comparison.find(row => row.key === 'irrfBase').status, 'Em branco nos dois');
+  assert.ok(entry.issues.includes('Campo sem vínculo: Rubrica sem cadastro'));
 });

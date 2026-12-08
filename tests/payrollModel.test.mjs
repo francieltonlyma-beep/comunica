@@ -15,3 +15,15 @@ test('apuração rejeita valores negativos, inválidos e com mais de dois centav
     assert.equal(validPayroll({ ...emptyPayroll, base: value }), false);
   }
 });
+
+test('revisões registram mudanças reais e mantêm a compatibilidade com lançamentos anteriores', async () => {
+  const { payrollRevisionChanges, payrollValuesForSave } = await import('../src/payrollModel.js');
+  const previous = { ...emptyPayroll, base: '2000', inss: '200', fgts: '160' };
+  delete previous.fgtsBase;
+  const form = { ...emptyPayroll, ...previous, base: '2000.00', inss: '', fgts: '164.12' };
+  const saved = payrollValuesForSave(previous, form);
+  assert.equal(saved.base, '2000');
+  assert.equal(Object.hasOwn(saved, 'fgtsBase'), false);
+  assert.deepEqual(payrollRevisionChanges(previous, saved).map(({ key, before, after }) => [key, before, after]),
+    [['inss', 20000, null], ['fgts', 16000, 16412]]);
+});
