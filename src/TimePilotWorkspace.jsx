@@ -380,13 +380,13 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
 
   return (
     <section className="mx-auto max-w-6xl space-y-5 text-slate-900">
-      <header className="rounded-3xl bg-slate-950 p-5 text-white shadow-lg sm:p-7">
-        <p className="mb-2 text-xs font-bold uppercase tracking-widest text-slate-200">Minha jornada</p><h1 className="text-3xl font-extrabold tracking-tight">Ponto e jornada</h1>
-        <p className="mt-2 max-w-xl text-sm text-slate-200">Piloto para testar batidas, ajustes e o espelho mensal. Continue usando o controle oficial da empresa.</p>
+      <header className="rounded-2xl border border-slate-200 bg-white px-4 py-3 sm:px-5">
+        <h1 className="text-xl font-extrabold tracking-tight">Ponto e jornada</h1>
+        <p className="mt-1 max-w-xl text-xs text-slate-600">Modo piloto · Continue usando o controle oficial da empresa.</p>
       </header>
       {message && <p className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950" role="status">{message}</p>}
       {settings?.error && <p role="alert">Não foi possível consultar a configuração do piloto.</p>}
-      {admin && <details className={panel}><summary className="cursor-pointer font-bold">Parâmetros do ponto</summary>
+      {admin && (isTeam || !canReview || !enabled) && <details className={panel}><summary className="cursor-pointer font-bold">Parâmetros do ponto</summary>
         {policy ? <TimeRecordParameters key={JSON.stringify([policy.adjustmentDays, policy.reasonLength, policy.deviceVerification])} policy={policy} busy={saving} onSave={savePolicy} /> : <p>Parâmetros indisponíveis.</p>}
       </details>}
       {enabled && <>
@@ -411,16 +411,16 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
         </section></details>}
         {!isTeam && (
           <div className="grid gap-4">
-            {selfTab === 'today' && <div className={`${panel} flex flex-col items-center text-center`}>
-              <h2 className="flex items-center gap-2 font-bold"><Clock size={19} aria-hidden="true" /> Registrar batida</h2>
+            {selfTab === 'today' && <div className="overflow-hidden rounded-3xl border border-blue-200 bg-white p-5 text-center shadow-sm sm:p-8">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-700 text-white"><Clock size={27} aria-hidden="true" /></div><h2 className="mt-3 text-sm font-bold uppercase tracking-wider text-slate-600">Registrar batida</h2>
               <PointClock />
               <p className="mt-1 text-sm text-slate-600">{day.format(now)} · Horário de Brasília</p>
-              <p className="mt-3 text-sm text-slate-600">O tipo de batida é definido automaticamente ao registrar.</p>
-              <button className={`${primary} mt-5 min-h-14 w-full rounded-2xl text-lg shadow-md`} disabled={saving} onClick={() => punchDialog.current?.showModal()} type="button">{saving ? 'Processando…' : 'Bater ponto de teste'}</button>
+              
+              <button className={`${primary} mx-auto mt-6 block min-h-16 w-full max-w-sm rounded-2xl text-lg shadow-md`} disabled={saving} onClick={() => punchDialog.current?.showModal()} type="button">{saving ? 'Processando…' : 'Bater ponto de teste'}</button>
               <dialog ref={punchDialog} aria-labelledby="punch-confirm-title" className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-sm rounded-3xl border border-slate-200 bg-white p-6 text-slate-900 shadow-2xl backdrop:bg-slate-950/60"><div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-700 text-white"><Clock size={28} aria-hidden="true" /></div><h2 id="punch-confirm-title" className="text-xl font-extrabold">Confirmar batida?</h2><PointClock /><p className="my-3 text-sm text-slate-600">O horário será confirmado pelo servidor. Este registro faz parte do piloto.</p><div className="grid gap-2"><button type="button" className={`${primary} min-h-12`} disabled={saving} onClick={registerPunch}>Confirmar registro</button><button autoFocus type="button" className={button} onClick={() => punchDialog.current?.close()}>Cancelar</button></div></dialog>
               {policy?.deviceVerification && <TimeDeviceButton functionsClient={functionsClient} company={company} busy={saving} save={save} onPunch={showPunch} />}
               <p className="mt-2 text-xs text-slate-600">A batida salva usa o horário confirmado pelo servidor.</p>
-              <div className="mt-5 w-full border-t border-slate-200 pt-4 text-left">
+              <div className="mx-auto mt-6 w-full max-w-lg border-t border-slate-200 pt-4 text-left">
                 <h3 className="font-bold">Registros de hoje</h3>
                 {month !== currentMonth ? <button type="button" className={`${button} mt-2 w-full`} onClick={() => setMonth(currentMonth)}>Ver mês atual</button> : !confirmedMonth ? <p className="mt-2 text-sm text-slate-600">Aguardando confirmação dos registros.</p> : <ol className="mt-3 space-y-2 border-l-2 border-blue-200 pl-4">
                   {days.flatMap(date => date.records).filter(row => row.kind === 'punch' && calendar.format(row.occurredAt.toDate()) === today).sort((a, b) => a.at - b.at).map(row => <li key={row.id} className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 p-3 text-sm"><span>{punchTypes[row.punchType || row.inferredType] || 'Batida registrada'}</span><strong className="tabular-nums">{clock.format(row.occurredAt.toDate())}</strong></li>)}
