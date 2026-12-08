@@ -33,7 +33,6 @@ import { loginErrorMessage } from './loginError';
 import { isLoginCompanyIdentified } from './loginCompany';
 import { loginDirectoryUsers, filterLoginEmployees, normalizeLoginName } from './loginDirectory.js';
 import { getPendingInstallPrompt, takeInstallPrompt, subscribeInstallPrompt } from './installPrompt.js';
-import { useNotificationSound } from './useNotificationSound.js';
 const ScheduleAiPanel = lazy(() => import('./ScheduleAiPanel.jsx'));
 import { commitAtomicRecords } from './atomicRecords';
 import { eventAnnouncementTitle, eventAnnouncementContent, linkedEventAnnouncementIds } from './calendarEventLinks';
@@ -144,7 +143,6 @@ import {
   getPushActivationErrorMessage,
   getWebPushTokenWithRecovery,
   isAppleMobileDevice,
-  showForegroundPushNotification,
 } from './pushNotifications.js';
 const LazyEmojiPicker = lazy(() => import('./LazyEmojiPicker.jsx'));
 let notificationDispatcher = null;
@@ -1592,20 +1590,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
     }
   };
 
-  const isPushEnabled = useEffectEvent(data => Boolean(currentUser) && notificationEnabled(notificationPreferences, notificationTab(data?.type, data?.threadId)));
-  const notificationSound = useNotificationSound();
-  const playForegroundNotificationSound = useEffectEvent(() => Boolean(currentUser && notificationSound.play()));
-  const showForegroundPush = useEffectEvent(async (registration, payload, playedSound) => {
-    if (!currentUser || document.visibilityState !== 'visible') return;
-    try {
-      await showForegroundPushNotification(registration, payload, {
-        soundEnabled: notificationSound.enabled,
-        playedSound,
-      });
-    } catch (error) {
-      console.warn('Não foi possível mostrar o alerta no dispositivo.', error);
-    }
-  });
+  const isPushEnabled = useEffectEvent(data => notificationEnabled(notificationPreferences, notificationTab(data?.type, data?.threadId)));
   const [pushToken, setPushToken] = useState('');
   const cloudActivityCountRef = useRef(0);
   const [cloudActivity, setCloudActivity] = useState({ count: 0, label: '' });
@@ -1938,7 +1923,6 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
   useEffect(() => {
     let nativeListeners = [];
     let unsubscribeWebMessage = () => {};
-    let cancelled = false;
 
     const configureNativeMessaging = async () => {
       try {
@@ -1958,7 +1942,6 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
             const eventId = notification?.data?.eventId;
             if (!isPushEnabled(notification?.data) || !shouldDisplayPush(eventId)) return;
             if (notification?.data?.type === 'message') {
-              playForegroundNotificationSound();
               triggerNotification([notification.title, notification.body].filter(Boolean).join(' · ') || 'Nova mensagem no Comunica');
             }
             if (['message_deadline', 'activity_deadline'].includes(notification?.data?.type)) {
@@ -1997,71 +1980,70 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
       return () => nativeListeners.forEach((listener) => listener.remove());
     }
 
-    if (!('Notification' in window) || !('serviceWorker' in navigator)) return;
-
-    let refreshing = false;
-    let lastRefresh = 0;
-    const configureWebMessaging = async () => {
-      if (Notification.permission !== 'granted' || document.visibilityState !== 'visible'
-        || refreshing || !navigator.onLine || Date.now() - lastRefresh < 60_000) return;
-      refreshing = true;
-      try {
-        if (!await isMessagingSupported() || cancelled) return;
-        const messaging = getMessaging();
-        const serviceWorkerRegistration = await navigator.serviceWorker.ready;
-        if (cancelled) return;
-        unsubscribeWebMessage();
-        unsubscribeWebMessage = onMessage(messaging, (payload) => {
-          if (document.visibilityState !== 'visible' || !isPushEnabled(payload.data)) return;
-          const eventId = payload.data?.eventId || payload.messageId;
-          if (!shouldDisplayPush(eventId)) return;
-          const playedSound = playForegroundNotificationSound();
-          const alertText = [payload.notification?.title, payload.notification?.body].filter(Boolean).join(' · ');
-          triggerNotification(alertText || 'Você recebeu uma nova notificação.', 'success');
-          void showForegroundPush(serviceWorkerRegistration, payload, playedSound);
-        });
-        const appleMobile = isAppleMobileDevice(navigator);
-        if (appleMobile) {
-          // O iOS exige um toque no sino para inicializar uma inscrição.
-          const subscription = await serviceWorkerRegistration.pushManager.getSubscription();
-          if (!subscription?.endpoint || !subscription.getKey('auth') || !subscription.getKey('p256dh')) return;
+    if ('Notification' in window) {
+      const configureWebMessaging = async () => {
+        if (Notification.permission !== 'granted' || !('serviceWorker' in navigator)) return;
+        try {
+          const messaging = getMessaging();
+          const serviceWorkerRegistration = await navigator.serviceWorker.ready;
+          const existingSubscription = await serviceWorkerRegistration.pushManager.getSubscription();
+          const subscriptionIsComplete = Boolean(
+            existingSubscription?.endpoint
+            && existingSubscription?.getKey?.('auth')
+            && existingSubscription?.getKey?.('p256dh')
+          );
+          // A restauração automática nunca cria uma inscrição. No Safari, a criação deve
+          // partir do toque no sino e não pode disputar o registro com outra tentativa.
+          if (subscriptionIsComplete) {
+            if (!webPushTokenRequestRef.current) {
+              webPushTokenRequestRef.current = getToken(messaging, {
+                vapidKey: import.meta.env.VITE_FIREBASE_VAPID_KEY,
+                serviceWorkerRegistration,
+              }).finally(() => { webPushTokenRequestRef.current = null; });
+            }
+            const currentToken = await webPushTokenRequestRef.current;
+            if (currentToken) setPushToken(currentToken);
+          }
+          unsubscribeWebMessage = onMessage(messaging, (payload) => {
+            const eventId = payload.data?.eventId || payload.messageId;
+            const isCareerNotification = payload.data?.type === 'career_application';
+            if (isPushEnabled(payload.data) && shouldDisplayPush(eventId)) {
+              const alertText = payload.data?.type === 'message'
+                ? [payload.notification?.title, payload.notification?.body].filter(Boolean).join(' · ')
+                : payload.notification?.title;
+              triggerNotification(alertText || 'Você recebeu uma nova notificação.', "success");
+              if ((isCareerNotification || payload.data?.type === 'sector_post' || ['message_deadline', 'service_request', 'activity_assignment', 'activity_update', 'activity_deadline', 'sales_lead'].includes(payload.data?.type)) && 'Notification' in window && Notification.permission === 'granted') {
+                const desktopNotification = new Notification(payload.notification?.title || 'Atualização no Comunica', {
+                  body: payload.notification?.body || 'Uma atividade exige sua atenção.',
+                  icon: '/pwa/icon-192.png',
+                  tag: eventId || `comunica-activity-${payload.data?.messageId || payload.data?.threadId || 'update'}`,
+                });
+                desktopNotification.onclick = () => {
+                  window.focus();
+                  if (payload.data?.type === 'sector_post') setPendingSectorPost(payload.data);
+                  else if (payload.data?.type === 'sales_lead') setPendingSalesLeadId(payload.data?.leadId || '');
+                  else if (isCareerNotification) setPendingCareerNavigation({ companyId: payload.data.companyId, vacancyId: payload.data.careerVacancyId });
+                  else setPendingMessageNavigation({companyId: payload.data?.companyId, threadId: payload.data?.threadId, messageId: payload.data?.messageId, activityId: payload.data?.threadId ? '' : payload.data?.messageId});
+                  desktopNotification.close();
+                };
+              }
+            }
+          });
+        } catch (error) {
+          console.error('Erro ao configurar notificações do navegador.', error);
         }
-        if (cancelled) return;
-        if (!webPushTokenRequestRef.current) {
-          const vapidKey = import.meta.env.VITE_FIREBASE_VAPID_KEY;
-          const tokenRequest = appleMobile
-            ? getToken(messaging, {vapidKey, serviceWorkerRegistration})
-            : getWebPushTokenWithRecovery({
-              messaging, registration: serviceWorkerRegistration, vapidKey, getToken, deleteToken,
-            });
-          webPushTokenRequestRef.current = tokenRequest.finally(() => { webPushTokenRequestRef.current = null; });
-        }
-        const currentToken = await webPushTokenRequestRef.current;
-        if (!cancelled && currentToken) {
-          setPushToken(currentToken);
-          lastRefresh = Date.now();
-        }
-      } catch (error) {
-        console.error('Erro ao configurar notificações do navegador.', error);
-      } finally {
-        refreshing = false;
+      };
+      configureWebMessaging();
       }
-    };
-    configureWebMessaging();
-    document.addEventListener('visibilitychange', configureWebMessaging);
-    window.addEventListener('online', configureWebMessaging);
     return () => {
-      cancelled = true;
       unsubscribeWebMessage();
-      document.removeEventListener('visibilitychange', configureWebMessaging);
-      window.removeEventListener('online', configureWebMessaging);
+      nativeListeners.forEach(listener => listener.remove());
     };
   }, [browserPushGranted]);
 
   useEffect(() => {
     if (!navigator.serviceWorker) return;
     const onWorkerMessage = event => {
-      if (event.data?.type === 'comunica-open-announcements') setActiveTab('announcements');
       if (event.data?.type === 'comunica-open-post') setPendingSectorPost(event.data);
       if (event.data?.type === 'comunica-open-message') {
         setPendingMessageNavigation({companyId: event.data.companyId, threadId: event.data.threadId, messageId: event.data.messageId, reply: event.data.reply === true});
@@ -10403,29 +10385,7 @@ const notificationsToShow = [...notificationItems]
       </div>
 
       <div className="max-h-[calc(100dvh-10rem)] overflow-y-auto overscroll-contain sm:max-h-80">
-        {!Capacitor.isNativePlatform() && (
-          <button type="button" onClick={handleEnablePushNotifications} className="flex w-full items-center gap-2 border-b border-blue-100 bg-blue-50 px-3 py-2.5 text-left text-xs font-semibold text-blue-800 transition hover:bg-blue-100">
-            <Bell className="h-4 w-4 shrink-0" aria-hidden="true" />
-            {pushToken && (currentUser.pushTokens || []).includes(pushToken) ? 'Reconectar notificações neste aparelho' : 'Ativar notificações neste aparelho'}
-          </button>
-        )}
-        {!Capacitor.isNativePlatform() && (
-          <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-3 py-2.5">
-            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-              <input type="checkbox" role="switch" checked={notificationSound.enabled}
-                onChange={event => notificationSound.setPreference(event.target.checked)}
-                className="h-4 w-4 shrink-0 accent-blue-700" />
-              Som das notificações
-            </label>
-            <button type="button" onClick={async () => {
-              if (!await notificationSound.preview()) {
-                triggerNotification('O navegador não conseguiu tocar o som da notificação.', 'error');
-              }
-            }} className="shrink-0 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50">
-              Testar som
-            </button>
-          </div>
-        )}
+        {!Capacitor.isNativePlatform() && <button type="button" onClick={handleEnablePushNotifications} className="flex w-full items-center gap-2 border-b border-blue-100 bg-blue-50 px-3 py-2.5 text-left text-xs font-semibold text-blue-800 transition hover:bg-blue-100" title="Ativar ou tentar novamente as notificações neste dispositivo"><Bell className="h-4 w-4 shrink-0" aria-hidden="true" /> {pushToken && (currentUser.pushTokens || []).includes(pushToken) ? 'Reconectar notificações neste aparelho' : 'Ativar notificações neste aparelho'}</button>}
         {showNotificationPreferences ? (
           <div className="space-y-2 p-3">
             {availableNotificationTabs.map(([tab, label]) => (
