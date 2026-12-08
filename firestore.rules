@@ -502,9 +502,25 @@ service cloud.firestore {
       return actor.get('isAdmin', false) == true || (permissions.get('canEdit', true) == true
         && permissions.get('canManageCalendar', true) == true
         && (scheduleManagerRole(actor.get('role', '')) || permissions.get('canPublishAbsenceForOthers', false) == true
-          || (dept in actor.get('scheduleDepartmentIds', [])
-            && (dept == employee.get('dept', '') || dept == employee.get('department', '')
-              || dept in employee.get('depts', []) || dept in employee.get('departments', [])))));
+          || (dept in actor.get('scheduleDepartmentIds', []) && employeeHasDepartment(employee, dept))
+          || managesEmployeeAttendance(app, company, actor, employee, dept)));
+    }
+    function employeeHasDepartment(employee, department) {
+      return department != '' && (department == employee.get('dept', '') || department == employee.get('department', '')
+        || department in employee.get('depts', []) || department in employee.get('departments', []));
+    }
+    function managesEmployeeAttendance(app, company, actor, employee, department) {
+      return actor.get('role', '').lower().matches('.*gerente.*')
+        && employeeHasDepartment(employee, department) && memberCanWriteSchedules(app, company, [department]);
+    }
+    function canRecordTeamPresence(app, company, id, data) {
+      let actor = get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data;
+      let employee = get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(data.userId)).data;
+      return data.keys().hasOnly(['id', 'date', 'userId', 'name', 'dept', 'status', 'notes'])
+        && data.id == id && id == 'pres-day-' + data.userId + '-' + data.date
+        && data.date is string && data.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+        && data.status in ['Presencial', 'Home Office', 'Folga'] && data.name is string && data.notes is string
+        && managesEmployeeAttendance(app, company, actor, employee, data.dept);
     }
     function validMissedWork(id, data) {
       return data.keys().hasOnly(['id', 'type', 'reason', 'userId', 'userName', 'dept', 'startDate', 'endDate', 'createdBy', 'createdByName'])
@@ -920,6 +936,8 @@ service cloud.firestore {
             || !existsAfter(salaryPlanPath(id)));
         allow delete: if kind == 'roles' && manages(app, company) && !existsAfter(salaryPlanPath(id));
         allow create, update, delete: if kind in ['departments', 'settings', 'events', 'presence'] && manages(app, company) && !(kind == 'settings' && id in ['integra-access','purchase-approval']) && !(kind == 'settings' && id == 'schedule-rules' && request.method == 'delete');
+        allow create, update: if kind == 'presence' && id.matches('pres-day-.+') && member(company)
+          && canRecordTeamPresence(app, company, id, request.resource.data);
         allow create, update: if kind == 'presence' && access(company) && (
           (scheduleManager(app, company) && canManageCalendar(app, company))
           || (canPublishAbsenceForOthers(app, company) && request.resource.data.get('status', '') == 'Férias'

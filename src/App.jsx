@@ -4,7 +4,7 @@ import TeamOverview from './TeamOverview.jsx';
 import { teamHeadcount } from './teamHeadcount.js';
 import TeamManagementNavigation from './TeamManagementNavigation.jsx';
 import EmployeeAbsenceReport from './EmployeeAbsenceReport.jsx';
-import { activeRecordedUnavailability, createMedicalAttendance, createMissedWorkRecord, isMissedWork, isRecordedUnavailability, MEDICAL_ATTENDANCE_LABELS } from './employeeAttendance.js';
+import { activeRecordedUnavailability, createMedicalAttendance, createMissedWorkRecord, isMissedWork, isRecordedUnavailability, MEDICAL_ATTENDANCE_LABELS, DAILY_PRESENCE_STATUSES, dayPresenceId } from './employeeAttendance.js';
 import { Managers } from './TeamInsights.jsx';
 import EmployeeChecklist from './EmployeeChecklist.jsx';
 import PurchaseSelect from './PurchaseSelect.jsx';
@@ -2656,6 +2656,10 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
     careerCandidateUpdateNoticeRef.current = noticeKey;
     triggerNotification(`${pending} candidatura(s) em análise foram atualizadas pelo candidato. Revise o Banco de Talentos.`, 'error');
   }, [activeCompany?.id, careerApplications, currentUser?.id, currentUser?.isAdmin, currentUser?.role, notificationPreferences]);
+const presenceForDate = (user, date) => presenceList.find(record => record.id === dayPresenceId(user.id, date));
+const legacyPresenceFor = user => presenceList.find(record => !record.date &&
+  (record.userId ? String(record.userId) === String(user.id) : normalizedText(record.name) === normalizedText(user.name)));
+
 const getStatusEmTempoReal = (colaborador) => {
   const unavailable = activeRecordedUnavailability(absences, colaborador.id, todayStr, attendanceTime);
   if (unavailable) return MEDICAL_ATTENDANCE_LABELS[medicalKinds.get(unavailable.id)] || unavailable.reason;
@@ -2687,6 +2691,9 @@ const getStatusEmTempoReal = (colaborador) => {
     }
   }
 
+  const dailyPresence = presenceForDate(colaborador, todayStr);
+  if (dailyPresence?.status) return dailyPresence.status;
+
   // 2. Escala planejada pelo gestor: vale somente dentro do período
   // indicado no calendário e não substitui férias vigentes.
   const plannedSchedule = workSchedules
@@ -2697,7 +2704,7 @@ const getStatusEmTempoReal = (colaborador) => {
 
   // 3. BUSCA O STATUS DO DIA A DIA (Presencial, Home Office, Folga)
   // É AQUI QUE ESTAVA O ERRO! Precisamos olhar para a lista 'presenceList', e não para o perfil.
-  const presencaDiaria = presenceList.find(p => String(p.name).toLowerCase() === String(colaborador.name).toLowerCase());
+  const presencaDiaria = legacyPresenceFor(colaborador);
 
   if (presencaDiaria && presencaDiaria.status) {
     // Se achou na lista diária e não for 'Férias', retorna o status (ex: Home Office)
@@ -4453,10 +4460,26 @@ const submitPresence = async (e) => {
       return;
     }
 
+    if (DAILY_PRESENCE_STATUSES.includes(newPresence.status)) {
+      const department = attendanceDepartmentFor(targetUser);
+      if (!canUpdateDailyPresence || newPresence.startDate !== todayStr || (scopedAttendanceManager && !department)) {
+        triggerNotification('Seu perfil não pode atualizar a presença deste colaborador.', 'error');
+        return;
+      }
+      const id = dayPresenceId(targetUser.id, todayStr);
+      const data = { id, date: todayStr, userId: targetUser.id, name: targetUser.name, dept: department, status: newPresence.status, notes: newPresence.notes || '' };
+      if (!await saveRelatedRecords([{ collection: 'presence', id, data, ...(presenceForDate(targetUser, todayStr) ? { operation: 'update' } : {}) }],
+        'Não foi possível salvar a presença. O formulário foi preservado.')) return;
+      setPresenceList(previous => [...previous.filter(record => record.id !== id), data]);
+      triggerNotification('Status diário de trabalho atualizado.');
+      setShowPresenceModal(false);
+      return;
+    }
+
     if (newPresence.status === 'Falta') {
-      const delegated = schedulePublicationDepartments(currentUser);
+      const delegated = schedulePublicationDepartments(scheduleUser);
       const departments = getUserDepts(targetUser);
-      const delegatedDepartment = departments.find(department => delegated.includes(department));
+      const delegatedDepartment = scopedAttendanceManager ? attendanceDepartmentFor(targetUser) : departments.find(department => delegated.includes(department));
       if (!canRegisterMissedWork || (!mayRegisterCompanyMissedWork && !delegatedDepartment)) {
         triggerNotification('Seu perfil não pode registrar faltas para este colaborador.', 'error');
         return;
@@ -4491,7 +4514,7 @@ const submitPresence = async (e) => {
       return;
     }
 
-    const existing = presenceList.find(p => p.userId ? String(p.userId) === String(targetUser.id) : normalizedText(p.name) === normalizedText(targetUser.name));
+    const existing = legacyPresenceFor(targetUser);
 
     let statusFinalDeHoje = newPresence?.status || 'Presencial';
     let isFeriasFuturas = false;
@@ -6462,15 +6485,6 @@ try {
     return () => clearInterval(timer);
   }, [hasTimedAttendance]);
   const teamStatus = employeesList.map(user => ({ ...user, currentStatus: getStatusEmTempoReal(user) }));
-  const teamPresenceList = teamStatus.map(user => {
-    const savedPresence = presenceList.find(presence => String(presence.name).toLowerCase() === String(user.name).toLowerCase());
-    return {
-      ...user,
-      dept: savedPresence?.dept || getUserDepts(user)[0] || 'rh',
-      notes: savedPresence?.notes || '',
-      status: ['Falta', 'Indisponível', ...Object.values(MEDICAL_ATTENDANCE_LABELS)].includes(user.currentStatus) ? user.currentStatus : savedPresence?.status || user.currentStatus
-    };
-  });
   const activeMembers = teamStatus.filter(user => user.currentStatus === 'Presencial' || user.currentStatus === 'Home Office');
   const offDutyMembers = teamStatus.filter(user => user.currentStatus === 'Folga');
   const vacationMembers = teamStatus.filter(user => user.currentStatus === 'Férias');
@@ -8219,7 +8233,38 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
     setShowPresenceModal(true);
   };
   const medicalStatusSelected = Object.hasOwn(MEDICAL_ATTENDANCE_LABELS, newPresence.status);
-  const canRegisterMissedWork = canEditAttendance && (mayRegisterCompanyMissedWork || schedulePublicationDepartments(currentUser).length > 0);
+  const scopedAttendanceManager = !isManager && !currentUser?.isDeveloper && /gerente/i.test(scheduleUser?.role || '');
+  const canEditTeamAttendance = canEditAttendance && accessProfileForUser(scheduleUser).canEdit !== false && accessProfileForUser(scheduleUser).canManageCalendar !== false;
+  const canUpdateDailyPresence = canEditTeamAttendance && Boolean(isManager || currentUser?.isDeveloper || (scopedAttendanceManager && scheduleScope.departmentIds.length));
+  const canRegisterMissedWork = canEditTeamAttendance && (mayRegisterCompanyMissedWork || scopedAttendanceManager || schedulePublicationDepartments(scheduleUser).length > 0);
+  const attendanceDepartmentFor = user => scopedAttendanceManager
+    ? scheduleDepartmentForEmployee(user, scheduleScope, getUserDepts)
+    : getUserDepts(user)[0] || '';
+  const attendanceEmployees = scopedAttendanceManager && !mayRegisterCompanyMissedWork && !canRegisterMedicalAttendance
+    ? scheduleScope.employees : employeesList;
+  const openPresenceForDate = date => {
+    const canRecordToday = date === todayStr && canUpdateDailyPresence;
+    const employee = scopedAttendanceManager && canRecordToday
+      ? attendanceEmployees.find(user => user.id === currentUser.id) || attendanceEmployees[0] || currentUser
+      : currentUser;
+    const existing = canRecordToday && presenceForDate(employee, date);
+    const currentStatus = canRecordToday && getStatusEmTempoReal(employee);
+    setNewPresence({
+      userId: employee.id, name: employee.name, dept: attendanceDepartmentFor(employee) || getUserDepts(employee)[0] || 'rh',
+      status: canRecordToday ? (DAILY_PRESENCE_STATUSES.includes(currentStatus) ? currentStatus : 'Presencial') : 'Férias',
+      notes: existing?.notes || '', startDate: date, endDate: date,
+    });
+    setShowPresenceModal(true);
+  };
+  const selectAttendanceEmployee = selectedId => {
+    const employee = attendanceEmployees.find(user => String(user.id) === selectedId);
+    if (!employee) return;
+    const existing = presenceForDate(employee, todayStr) || legacyPresenceFor(employee);
+    setNewPresence(previous => ({
+      ...previous, userId: employee.id, name: employee.name, dept: attendanceDepartmentFor(employee) || getUserDepts(employee)[0] || 'rh',
+      notes: existing?.notes || '',
+    }));
+  };
   const scheduleAccessProfile = accessProfileForUser(scheduleUser);
   const canConfigureScheduleRules = Boolean(currentUser?.isAdmin || currentUser?.isDeveloper || (isManager && effectiveAccessProfile.canManageScheduleRules !== false));
   const canManageActivities = Boolean(currentUser?.isAdmin || currentUser?.isDeveloper || (effectiveAccessProfile.canEdit !== false && effectiveAccessProfile.canManageActivities !== false));
@@ -11926,7 +11971,7 @@ const handleDownload = async (fileUrl, fileName) => {
               coverageRequirements={scheduleScopedCoverageRequirements}
               coverageReady={scheduleCoverageReady && scheduleCoverageSources.companyId === activeCompany?.id && ['users', 'departments', 'schedules', 'absences'].every(source => scheduleCoverageSources[source] === 'ready')} coverageError={scheduleCoverageError || (Object.values(scheduleCoverageSources).includes('error') ? 'Não foi possível carregar todos os dados da cobertura. Confira sua conexão e atualize a página.' : '')}
               canConfigureCoverage={Boolean(canConfigureScheduleRules)} onSaveCoverage={saveScheduleCoverageRequirements}
-              onPlan={openBulkSchedule} formatDuration={scheduleDurationToText} presence={teamPresenceList}
+              onPlan={openBulkSchedule} formatDuration={scheduleDurationToText} presence={teamStatus}
               modalOpen={showBulkScheduleModal || showAbsenceModal || showEventModal || showPresenceModal || Boolean(publishedScheduleEdit) || Boolean(publishedScheduleSwap) || Boolean(publishedScheduleSwapRequest) || Boolean(careerInterviewDraft)}
               onAbsence={() => {
                 setNewAbsence(previous => ({ ...previous, targetUserId: currentUser.id, startDate: selectedCalendarDay, endDate: selectedCalendarDay }));
@@ -11937,11 +11982,7 @@ const handleDownload = async (fileUrl, fileName) => {
                 else setNewEvent(previous => ({ ...previous, date: selectedCalendarDay }));
                 setShowEventModal(true);
               }}
-              onPresence={date => {
-                const existingPresence = presenceList.find(item => item.userId ? String(item.userId) === String(currentUser.id) : normalizedText(item.name) === normalizedText(currentUser.name));
-                setNewPresence({ userId: currentUser.id, name: currentUser.name, dept: getUserDepts(currentUser)[0] || 'rh', status: date !== todayStr || !(currentUser.isAdmin || currentUser.isDeveloper || isManager) ? 'Férias' : existingPresence?.status || 'Presencial', notes: existingPresence?.notes || '', startDate: date, endDate: date });
-                setShowPresenceModal(true);
-              }}
+              onPresence={openPresenceForDate}
             /></Suspense>
           )}
 
@@ -13255,8 +13296,8 @@ const handleDownload = async (fileUrl, fileName) => {
             <form onSubmit={submitPresence} className="p-6 flex flex-col gap-4">
               <div>
                 <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Colaborador</label>
-                {canRegisterMedicalAttendance || canRegisterMissedWork || isManager || currentUser.isDeveloper || effectiveAccessProfile.canPublishAbsenceForOthers === true ? (
-                  <PurchaseSelect searchPlaceholder="Buscar por nome" label="Colaborador" clearable={false} value={newPresence.userId} onChange={selectedId => { const selectedUser = employeesList.find(user => String(user.id) === selectedId); if (!selectedUser) return; const existingPres = presenceList.find(p => p.userId ? String(p.userId) === String(selectedUser.id) : normalizedText(p.name) === normalizedText(selectedUser.name)); const primaryDept = selectedUser && selectedUser.depts && selectedUser.depts.length > 0 ? selectedUser.depts[0] : selectedUser?.dept || 'rh'; setNewPresence(previous => ({ ...previous, userId: selectedUser.id, name: selectedUser.name, dept: primaryDept, notes: existingPres?.notes || '' })); }} options={employeesList.map(u => [u.id, u.name])} />
+                {canRegisterMedicalAttendance || canRegisterMissedWork || canUpdateDailyPresence || effectiveAccessProfile.canPublishAbsenceForOthers === true ? (
+                  <PurchaseSelect searchPlaceholder="Buscar por nome" label="Colaborador" clearable={false} value={newPresence.userId} onChange={selectAttendanceEmployee} options={attendanceEmployees.map(user => [user.id, user.name])} />
                 ) : (
                   <input
                     type="text"
@@ -13286,7 +13327,7 @@ const handleDownload = async (fileUrl, fileName) => {
                     onChange={(e) => setNewPresence({ ...newPresence, status: e.target.value })}
                     className="px-3.5 py-2.5 w-full rounded-xl border border-slate-200 text-xs focus:outline-none bg-white font-semibold text-slate-700"
                   >
-                    {selectedCalendarDay === todayStr && (currentUser.isAdmin || currentUser.isDeveloper || isManager) ? <>
+                    {selectedCalendarDay === todayStr && canUpdateDailyPresence ? <>
                       <option value="Presencial">Presencial (Sede)</option>
                       <option value="Home Office">Home Office (Remoto)</option>
                       <option value="Folga">Folga Escalonada</option>
