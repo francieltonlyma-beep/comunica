@@ -1,4 +1,4 @@
-import { payrollFields } from './payrollModel.js';
+import { payrollFields, payrollTotals } from './payrollModel.js';
 
 const normalize = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   .toLocaleLowerCase('pt-BR').replace(/[^a-z0-9]+/g, ' ').trim();
@@ -23,15 +23,35 @@ const aliases = {
   alimony: ['pensao alimenticia'],
   pharmacy: ['desconto farmacia'],
   advance: ['adiantamento salarial', 'adiantamento salario'],
-  inss: ['desconto inss', 'inss empregado'],
-  irrf: ['imposto renda retido', 'irrf folha'],
-  fgts: ['deposito fgts'],
+  inss: ['inss', 'desconto inss', 'inss empregado', 'inss folha', 'inss sobre salario'],
+  irrf: ['irrf', 'imposto renda retido', 'irrf folha', 'irrf sobre salario'],
+  fgts: ['deposito fgts', 'fgts do mes', 'fgts mes', 'valor do fgts', 'valor fgts', 'fgts a recolher'],
   employerInss: ['inss patronal', 'inss empresa'],
   thirteenth: ['provisao decimo terceiro', 'provisao 13'],
   vacation: ['provisao ferias'],
+  overtime50: ['hora extra 50', 'horas extras 50', 'he 50', 'he 50 por cento'],
+  overtime100: ['hora extra 100', 'horas extras 100', 'he 100', 'he 100 por cento'],
+  overtimeOther: ['horas extras', 'hora extra'],
+  weeklyRest: ['dsr', 'dsr sobre horas extras', 'repouso semanal remunerado'],
+  vacationPay: ['ferias', 'ferias gozadas', 'remuneracao de ferias'],
+  vacationThird: ['1 3 de ferias', '1 3 ferias', 'terco de ferias'],
+  thirteenthPay: ['13 salario', 'decimo terceiro salario', 'decimo terceiro'],
+  foodDeduction: ['desconto vale alimentacao', 'desconto vale refeicao', 'vale alimentacao', 'vale refeicao'],
+  inssBase: ['base inss', 'base calc inss', 'base de calculo inss', 'salario de contribuicao', 'salario contribuicao'],
+  fgtsBase: ['base fgts', 'base calc fgts', 'base de calculo fgts'],
+  irrfBase: ['base irrf', 'base calc irrf', 'base de calculo irrf'],
 };
 
-const labels = new Map(payrollFields.flatMap(([key, label]) => [label, ...(aliases[key] || [])].map(alias => [normalize(alias), key])));
+export const payrollTotalFields = [
+  ['gross', 'Total de proventos', ['bruto', 'salario bruto', 'total bruto', 'total proventos', 'total vencimentos', 'total de vencimentos']],
+  ['deductions', 'Total de descontos', ['total descontos']],
+  ['net', 'Líquido informado', ['liquido', 'liquido a receber', 'valor liquido', 'salario liquido']],
+  ['employer', 'Total de encargos', ['total encargos', 'encargos e provisoes']],
+  ['totalCost', 'Custo total', ['custo total da empresa', 'custo estimado']],
+];
+
+const labels = new Map([...payrollFields, ...payrollTotalFields].flatMap(([key, label, totalAliases]) =>
+  [label, ...(aliases[key] ?? (Array.isArray(totalAliases) ? totalAliases : []))].map(alias => [normalize(alias), key])));
 const excluded = /^(?:total|subtotal|liquido|base de calculo)(?:\s|$)|^(?:vencimentos|descontos|proventos|competencia|matricula|colaborador|funcionario|empregado|referencia|codigo|rubrica|descricao)$/;
 
 export function suggestPayrollField(label) {
@@ -63,7 +83,7 @@ export function suggestPayrollLines(rows) {
       .filter(({ value }) => value.length >= 3 && /[a-zà-ÿ]/i.test(value));
     const label = texts.find(({ value }) => suggestPayrollField(value)) || texts.find(({ value }) =>
       value.length <= 100 && !excluded.test(normalize(value)));
-    if (!label || excluded.test(normalize(label.value))) return [];
+    if (!label || (!suggestPayrollField(label.value) && excluded.test(normalize(label.value)))) return [];
     const amounts = cells.map((value, col) => ({ value: parsePayrollAmount(value), col }))
       .filter(({ value, col }) => value && col !== label.col &&
         !/^(codigo|referencia|horas|dias|quantidade|base de calculo)$/.test(headers[col] || ''));
@@ -75,7 +95,7 @@ export function suggestPayrollLines(rows) {
   });
 }
 
-export function comparePayroll(saved, mapped) {
+export function comparePayroll(saved, mapped, includeEmpty = false) {
   const cents = value => Math.round(Number(value || 0) * 100);
   const sums = new Map();
   for (const line of mapped) {
@@ -85,9 +105,23 @@ export function comparePayroll(saved, mapped) {
     const before = saved?.[key];
     const previous = before == null || before === '' ? null : cents(before);
     const received = sums.get(key) ?? null;
-    if (previous === null && received === null) return [];
+    if (previous === null && received === null) {
+      return includeEmpty ? [{ key, label, previous, received, difference: null, status: 'Em branco nos dois' }] : [];
+    }
     const difference = (received ?? 0) - (previous ?? 0);
     const status = previous === null ? 'Só na folha recebida' : received === null ? 'Só na apuração' : difference ? 'Valor divergente' : 'Igual';
     return [{ key, label, previous, received, difference, status }];
+  });
+}
+
+export function comparePayrollTotals(saved, mapped) {
+  const totals = saved && payrollTotals(saved);
+  return payrollTotalFields.flatMap(([key, label]) => {
+    const line = mapped.findLast(item => item.field === key);
+    if (!line) return [];
+    const received = Math.round(Number(line.amounts[line.amountIndex].value) * 100);
+    const previous = totals == null ? null : Math.round(totals[key] * 100);
+    return [{ key, label, previous, received, difference: received - (previous ?? 0),
+      status: previous == null ? 'Só na folha recebida' : previous === received ? 'Igual' : 'Valor divergente' }];
   });
 }

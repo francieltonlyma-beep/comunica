@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { collection, doc, onSnapshot, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
 import { batchColumns, buildBatch, compareBatchVersions, findBatchHeader, suggestBatchColumns, unmappedBatchColumns } from './payrollBatch.js';
-import { payrollLabelKey } from './payrollImport.js';
+import { payrollLabelKey, payrollTotalFields } from './payrollImport.js';
 import { buildPdfBatchSheet } from './payrollPdfRows.js';
 
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const amount = value => value == null ? '—' : money.format(value / 100);
 const control = 'rounded-lg border border-slate-400 bg-transparent px-3 py-2 dark:bg-slate-900';
 const action = control + ' font-semibold disabled:opacity-50';
-const totals = [['gross', 'Bruto'], ['deductions', 'Descontos'], ['net', 'Líquido']];
+const totals = payrollTotalFields;
 const decisionLabel = decision => ({ accepted: 'Diferença aceita', corrected: 'Correção registrada' }[decision] || 'Revisada');
 const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
   byte => byte.toString(16).padStart(2, '0')).join('');
@@ -29,6 +29,7 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
   const [selected, setSelected] = useState(-1);
   const [filter, setFilter] = useState('pending');
   const [search, setSearch] = useState('');
+  const [showMatched, setShowMatched] = useState(false);
   const [note, setNote] = useState('');
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
@@ -53,7 +54,7 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
   const sourceHeadings = data[header] ?? [];
   const width = data.slice(header).reduce((max, row) => Math.max(max, row.length), sourceHeadings.length);
   const headings = Array.from({ length: width }, (_, index) => sourceHeadings[index]);
-  const entries = buildBatch(data.slice(header + 1), mapping, employees, records, month, overrides);
+  const entries = buildBatch(data.slice(header + 1), mapping, employees, records, month, overrides, headings);
   const markKey = entry => JSON.stringify([fileKey, sheet, header, entry.index, entry.employee?.id, entry.revision, mapping]);
   const chronological = [...reviews].sort((a, b) => (a.updatedAt?.toMillis() ?? Infinity) - (b.updatedAt?.toMillis() ?? Infinity));
   const marks = new Map(chronological.map(review => [review.key, review]));
@@ -70,6 +71,7 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
     return { key, label, saved, received, linked: unique.size, reported: official.length };
   });
   const active = filtered.find(entry => entry.index === selected) || filtered[0];
+  const activeRubrics = active && (showMatched ? active.comparison : active.differences);
   const versionDiff = original && active ? compareBatchVersions(original.entries, active) : [];
   const missingFromUpload = original && original.key !== fileKey ? original.entries.filter(entry => entry.employee &&
     !entries.some(current => current.employee?.id === entry.employee.id)) : [];
@@ -309,9 +311,10 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
             <td>{active.saved ? money.format(active.saved[key]) : '—'}</td><td>{amount(active.official[key])}</td><td>{money.format(active.calculated[key])}</td></tr>)}</tbody>
         </table></div>
         {active.issues.length > 0 && <ul className="list-disc pl-5">{active.issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul>}
-        {active.differences.length > 0 && <div className="overflow-auto"><table className="w-full text-left text-sm">
+        <label className="flex items-center gap-2"><input type="checkbox" checked={showMatched} onChange={event => setShowMatched(event.target.checked)} /> Mostrar todas as rubricas, inclusive as que estão em branco</label>
+        {activeRubrics.length > 0 && <div className="overflow-auto"><table className="w-full text-left text-sm">
           <thead><tr>{['Rubrica', 'Apuração', 'Recebida', 'Diferença'].map(label => <th key={label} scope="col" className="p-2">{label}</th>)}</tr></thead>
-          <tbody>{active.differences.map(diff => <tr key={diff.key} className="border-t"><th scope="row" className="p-2">{diff.label}<span className="block font-normal">{diff.status}</span></th>
+          <tbody>{activeRubrics.map(diff => <tr key={diff.key} className="border-t"><th scope="row" className="p-2">{diff.label}<span className="block font-normal">{diff.status}</span></th>
             <td>{amount(diff.previous)}</td><td>{amount(diff.received)}</td><td>{amount(diff.difference)}</td></tr>)}</tbody>
         </table></div>}
         {original && original.key !== fileKey && <section className="space-y-2">

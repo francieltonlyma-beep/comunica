@@ -1261,52 +1261,31 @@ service cloud.firestore {
           && changeId == request.resource.data.person + '_' + request.resource.data.effective
           && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;
       }
-      function payrollMoney(value) {
-        return value is string && (value == '' ||
-          value.matches('^(0|[1-9][0-9]{0,7})([.][0-9]{1,2})?$'));
+      function payrollAmounts(a, b, c, d, e) {
+        // Cinco valores concatenados, cada um vazio ou com até duas casas decimais.
+        let amount = '((0|[1-9][0-9]{0,7})([.][0-9]{1,2})?)?';
+        return (a + '#' + b + '#' + c + '#' + d + '#' + e)
+          .matches('^(' + amount + '#){4}' + amount + '$');
       }
       function validPayrollCycle(d, employee, period) {
-        return d.keys().hasOnly(['person','month','values','note','revision','updatedBy','updatedAt'])
+        let values = d.values;
+        let changeReason = d.get('changeReason', '');
+        return d.keys().hasOnly(['person','month','values','note','changeReason','revision','updatedBy','updatedAt'])
           && d.person == employee && d.month == period
           && period.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')
           && exists(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(employee))
           && d.note is string && d.note.size() <= 1500
-          && d.values is map && d.values.keys().hasOnly(['base','functionBonus','cashBonus','hazard','night','sunday','workedDayOff','holiday','attendance','commission','salesBonus','award','supplement','unregisteredDays','otherEarning','absence','cashDifference','transport','union','health','alimony','purchases','pharmacy','credit','advance','advanceOutside','inss','irrf','otherDeduction','fgts','employerInss','thirteenth','vacation','otherEmployer'])
-          && d.values.keys().hasAll(['base','functionBonus','cashBonus','hazard','night','sunday','workedDayOff','holiday','attendance','commission','salesBonus','award','supplement','unregisteredDays','otherEarning','absence','cashDifference','transport','union','health','alimony','purchases','pharmacy','credit','advance','advanceOutside','inss','irrf','otherDeduction','fgts','employerInss','thirteenth','vacation','otherEmployer'])
-          && payrollMoney(d.values.base)
-          && payrollMoney(d.values.functionBonus)
-          && payrollMoney(d.values.cashBonus)
-          && payrollMoney(d.values.hazard)
-          && payrollMoney(d.values.night)
-          && payrollMoney(d.values.sunday)
-          && payrollMoney(d.values.workedDayOff)
-          && payrollMoney(d.values.holiday)
-          && payrollMoney(d.values.attendance)
-          && payrollMoney(d.values.commission)
-          && payrollMoney(d.values.salesBonus)
-          && payrollMoney(d.values.award)
-          && payrollMoney(d.values.supplement)
-          && payrollMoney(d.values.unregisteredDays)
-          && payrollMoney(d.values.otherEarning)
-          && payrollMoney(d.values.absence)
-          && payrollMoney(d.values.cashDifference)
-          && payrollMoney(d.values.transport)
-          && payrollMoney(d.values.union)
-          && payrollMoney(d.values.health)
-          && payrollMoney(d.values.alimony)
-          && payrollMoney(d.values.purchases)
-          && payrollMoney(d.values.pharmacy)
-          && payrollMoney(d.values.credit)
-          && payrollMoney(d.values.advance)
-          && payrollMoney(d.values.advanceOutside)
-          && payrollMoney(d.values.inss)
-          && payrollMoney(d.values.irrf)
-          && payrollMoney(d.values.otherDeduction)
-          && payrollMoney(d.values.fgts)
-          && payrollMoney(d.values.employerInss)
-          && payrollMoney(d.values.thirteenth)
-          && payrollMoney(d.values.vacation)
-          && payrollMoney(d.values.otherEmployer)
+          && changeReason is string && changeReason.size() <= 1500
+          && values is map && values.keys().hasOnly(['base','functionBonus','cashBonus','hazard','night','sunday','workedDayOff','holiday','attendance','commission','salesBonus','award','supplement','unregisteredDays','otherEarning','absence','cashDifference','transport','union','health','alimony','purchases','pharmacy','credit','advance','advanceOutside','inss','irrf','otherDeduction','fgts','employerInss','thirteenth','vacation','otherEmployer','overtime50','overtime100','overtimeOther','weeklyRest','vacationPay','vacationThird','thirteenthPay','foodDeduction','inssBase','fgtsBase','irrfBase'])
+          && payrollAmounts(values.base, values.functionBonus, values.cashBonus, values.hazard, values.night)
+          && payrollAmounts(values.sunday, values.workedDayOff, values.holiday, values.attendance, values.commission)
+          && payrollAmounts(values.salesBonus, values.award, values.supplement, values.unregisteredDays, values.otherEarning)
+          && payrollAmounts(values.absence, values.cashDifference, values.transport, values.union, values.health)
+          && payrollAmounts(values.alimony, values.purchases, values.pharmacy, values.credit, values.advance)
+          && payrollAmounts(values.advanceOutside, values.inss, values.irrf, values.otherDeduction, values.fgts)
+          && payrollAmounts(values.employerInss, values.thirteenth, values.vacation, values.otherEmployer, values.get('overtime50', ''))
+          && payrollAmounts(values.get('overtime100', ''), values.get('overtimeOther', ''), values.get('weeklyRest', ''), values.get('vacationPay', ''), values.get('vacationThird', ''))
+          && payrollAmounts(values.get('thirteenthPay', ''), values.get('foodDeduction', ''), values.get('inssBase', ''), values.get('fgtsBase', ''), values.get('irrfBase', ''))
           && d.updatedBy == request.auth.uid && d.updatedAt == request.time
           && d.revision is int && d.revision == (resource == null ? 1 : resource.data.revision + 1);
       }

@@ -22,8 +22,8 @@ export function payrollWorkbook(month, employees, records) {
           currency(totals.employer), currency(totals.totalCost), record.revision, record.note || ''];
       })),
     sheet('Rubricas', ['Colaborador', 'ID do colaborador', 'Competência', 'Grupo', 'Rubrica', 'Valor'],
-      saved.flatMap(({ employee, record }) => payrollFields.filter(([key]) => Number(record.values?.[key]) !== 0).map(([key, label, group]) => [
-        employee.name, employee.id, month, group === 'earning' ? 'Provento' : group === 'deduction' ? 'Desconto' : 'Encargo da empresa',
+      saved.flatMap(({ employee, record }) => payrollFields.filter(([key]) => record.values?.[key] != null && record.values[key] !== '').map(([key, label, group]) => [
+        employee.name, employee.id, month, group === 'earning' ? 'Provento' : group === 'deduction' ? 'Desconto' : group === 'reference' ? 'Base de cálculo' : 'Encargo da empresa',
         label, currency(record.values[key]),
       ]))),
   ];

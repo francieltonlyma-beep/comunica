@@ -162,9 +162,10 @@ try {
   await assertFails(updateDoc(ref(client('hr'), reviewPath + '/history/1'), { note: 'Editar histórico' }));
   const salaryPath = role => 'salaryPlans/' + role;
   const payrollPath = 'payrollCycles/person_2026-10';
-  function savePayroll(uid, revision, values = { ...emptyPayroll, base: '2000' }, writeHistory = true) {
+  function savePayroll(uid, revision, values = { ...emptyPayroll, base: '2000' }, writeHistory = true, changeReason) {
     const db = client(uid), batch = writeBatch(db);
     const data = { person: 'person', month: '2026-10', values, note: 'Fechamento', revision,
+      ...(changeReason === undefined ? {} : { changeReason }),
       updatedBy: uid, updatedAt: serverTimestamp() };
     batch.set(ref(db, payrollPath), data);
     if (writeHistory) batch.set(ref(db, payrollPath + '/history/' + revision), data);
@@ -173,9 +174,20 @@ try {
   await assertFails(savePayroll('general', 1));
   await assertFails(savePayroll('hr', 1, { ...emptyPayroll, base: '-1' }));
   await assertFails(savePayroll('hr', 1, { ...emptyPayroll, base: '2000' }, false));
-  await assertSucceeds(savePayroll('hr', 1));
-  await assertSucceeds(savePayroll('admin', 2));
+  await assertFails(savePayroll('hr', 1, { ...emptyPayroll, base: '2000#0' }));
+  await assertFails(savePayroll('hr', 1, { ...emptyPayroll, base: 2000 }));
+  const legacyPayroll = Object.fromEntries(Object.entries({ ...emptyPayroll, base: '2000' }).slice(0, 34));
+  await assertSucceeds(savePayroll('hr', 1, legacyPayroll));
+  await assertSucceeds(savePayroll('admin', 2, legacyPayroll));
   await assertFails(savePayroll('hr', 2));
+  const updatedPayroll = { ...emptyPayroll, base: '2100', fgts: '168', fgtsBase: '2100' };
+  await assertSucceeds(savePayroll('hr', 3, updatedPayroll));
+  const correction = { ...updatedPayroll, fgts: '167' };
+  await assertFails(savePayroll('hr', 4, correction, true, 'a'.repeat(1501)));
+  const reason = 'Ajuste após retorno contábil';
+  await assertSucceeds(savePayroll('hr', 4, correction, true, reason));
+  const correctionHistory = await assertSucceeds(getDoc(ref(client('hr'), payrollPath + '/history/4')));
+  assert.equal(correctionHistory.data().changeReason, reason);
   await assertFails(updateDoc(ref(client('hr'), payrollPath + '/history/1'), { note: 'Alterado' }));
   await assertFails(getDoc(ref(client('general'), payrollPath)));
   await assertFails(getDoc(ref(client('hr', 'other'), payrollPath)));
