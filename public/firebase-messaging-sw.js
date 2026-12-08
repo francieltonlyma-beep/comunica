@@ -61,12 +61,10 @@ firebase.initializeApp({
 
 // Handle message clicks before the Firebase SDK consumes the click event.
 self.addEventListener('notificationclick', (event) => {
-  const foregroundData = event.notification?.data?.comunicaMessage;
-  const data = foregroundData ?? event.notification?.data?.FCM_MSG?.data;
+  const data = event.notification?.data?.FCM_MSG?.data;
   const reply = data?.type === 'message' && event.action === 'reply';
   const isCareerNotification = data?.type === 'career_application';
-  const isRoutedNotification = isCareerNotification || data?.type === 'sector_post' || ['message', 'message_deadline', 'service_request', 'activity_assignment', 'activity_update', 'activity_deadline', 'sales_lead'].includes(data?.type);
-  if (!foregroundData && !isRoutedNotification) return;
+  if (!isCareerNotification && data?.type !== 'sector_post' && !['message', 'message_deadline', 'service_request', 'activity_assignment', 'activity_update', 'activity_deadline', 'sales_lead'].includes(data?.type)) return;
   event.stopImmediatePropagation();
   event.notification.close();
   event.waitUntil((async () => {
@@ -74,11 +72,6 @@ self.addEventListener('notificationclick', (event) => {
     const existing = windows.find(client => new URL(client.url).origin === self.location.origin);
     if (existing) {
       await existing.focus();
-      if (data.type === 'announcement') {
-        existing.postMessage({type: 'comunica-open-announcements'});
-        return;
-      }
-      if (!isRoutedNotification) return;
       existing.postMessage(data.type === 'sector_post'
         ? {type: 'comunica-open-post', companyId: data.companyId, postId: data.postId}
         : data.type === 'sales_lead'
@@ -98,12 +91,12 @@ self.addEventListener('notificationclick', (event) => {
       } else if (isCareerNotification) {
         url.searchParams.set('careerCompany', data.companyId || '');
         url.searchParams.set('careerVacancy', data.careerVacancyId || '');
-      } else if (isRoutedNotification && data.threadId) {
+      } else if (data.threadId) {
         url.searchParams.set('messageCompany', data.companyId || '');
         url.searchParams.set('messageThread', data.threadId || '');
         if (data.messageId) url.searchParams.set('messageId', data.messageId);
         if (reply) url.searchParams.set('messageReply', '1');
-      } else if (isRoutedNotification) {
+      } else {
         url.searchParams.set('activityCompany', data.companyId || '');
         if (data.messageId) url.searchParams.set('activityId', data.messageId);
       }
