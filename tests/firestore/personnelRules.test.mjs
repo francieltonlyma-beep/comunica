@@ -174,8 +174,11 @@ try {
   await assertFails(savePayroll('general', 1));
   await assertFails(savePayroll('hr', 1, { ...emptyPayroll, base: '-1' }));
   await assertFails(savePayroll('hr', 1, { ...emptyPayroll, base: '2000' }, false));
-  await assertSucceeds(savePayroll('hr', 1));
-  await assertSucceeds(savePayroll('admin', 2));
+  await assertFails(savePayroll('hr', 1, { ...emptyPayroll, base: '2000#0' }));
+  await assertFails(savePayroll('hr', 1, { ...emptyPayroll, base: 2000 }));
+  const legacyPayroll = Object.fromEntries(Object.entries({ ...emptyPayroll, base: '2000' }).slice(0, 34));
+  await assertSucceeds(savePayroll('hr', 1, legacyPayroll));
+  await assertSucceeds(savePayroll('admin', 2, legacyPayroll));
   await assertFails(savePayroll('hr', 2));
   const updatedPayroll = { ...emptyPayroll, base: '2100', fgts: '168', fgtsBase: '2100' };
   await assertSucceeds(savePayroll('hr', 3, updatedPayroll));
