@@ -1,4 +1,4 @@
-import { Users } from 'lucide-react';
+import { Users, ChevronRight } from 'lucide-react';
 
 const sections = [
   { id: 'dpi', label: 'PDI e desempenho', views: ['dpi', 'development'] },
@@ -33,14 +33,14 @@ export default function TeamManagementNavigation({ view, salaryView, admin, conf
       ] : [];
   const selectedView = view === 'salary' ? salaryView : ['hr-action', 'hr-file'].includes(view) ? 'hr-pending' : view;
   return (
-    <header data-tour="management" className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-      <h2 className="flex items-center gap-2 text-lg font-extrabold text-slate-900"><Users aria-hidden="true" className="h-5 w-5 text-blue-700" /> Gestão de Equipes</h2>
-      <nav aria-label="Gestão de Equipes" className="flex flex-wrap gap-1">
+    <header data-tour="management" className="space-y-4 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
+      <div className="flex items-center gap-3"><span className="rounded-2xl bg-blue-700 p-3 text-white"><Users aria-hidden="true" className="h-6 w-6" /></span><div><h2 className="text-xl font-extrabold tracking-tight text-slate-900">Gestão de Equipes</h2><p className="text-sm text-slate-600">Pessoas, desenvolvimento e rotinas em um só lugar.</p></div></div>
+      <nav aria-label="Gestão de Equipes" className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
         {items.map(item => {
           const selected = item.views?.includes(view) || item.id === view;
           return <button key={item.id} type="button" aria-current={selected ? 'page' : undefined}
-            className={`min-h-10 rounded-lg px-3 text-xs font-bold ${selected ? 'bg-blue-700 text-white' : 'text-slate-700 hover:bg-slate-100'}`}
-            onClick={() => onNavigate(item.id)}>{item.label}</button>;
+            className={`flex min-h-12 items-center justify-between gap-2 rounded-xl border border-slate-200 px-3 py-2 text-left text-sm font-bold ${selected ? 'bg-blue-700 text-white' : 'text-slate-700 hover:bg-slate-100'}`}
+            onClick={() => onNavigate(item.id)}><span>{item.label}</span><ChevronRight size={14} className="shrink-0" aria-hidden="true" /></button>;
         })}
       </nav>
       {subitems.length > 0 && <nav aria-label="Ferramentas da seção" className="flex flex-wrap gap-1 border-t border-slate-100 pt-2">
