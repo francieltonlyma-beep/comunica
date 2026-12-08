@@ -12,9 +12,20 @@ test('o toque no sino conclui o token antes de liberar a restauração automáti
   assert.ok(handler.indexOf('const token = await webPushTokenRequestRef.current') < handler.indexOf('setBrowserPushGranted(true)'));
 });
 
-test('a abertura da tela não cria uma nova inscrição sem gesto do usuário', () => {
-  assert.match(source, /if \(subscriptionIsComplete\) \{/);
-  assert.doesNotMatch(source, /Não foi possível ativar notificações do navegador\. Confira a permissão do site\./);
+test('a restauração recupera inscrições perdidas no Android com permissão concedida', () => {
+  const refresh = source.slice(
+    source.indexOf('const refreshWebPushToken'),
+    source.indexOf('const configureWebMessaging'),
+  );
+  assert.match(refresh, /Notification.permission !== 'granted'/);
+  assert.match(refresh, /document.visibilityState !== 'visible'/);
+  assert.match(refresh, /const canRestoreSubscription = \/Android\/i.test\(navigator.userAgent\)/);
+  assert.match(refresh, /!subscriptionIsComplete && !canRestoreSubscription/);
+  assert.doesNotMatch(refresh, /requestPermission\(/);
+  assert.match(source, /addEventListener\('visibilitychange', refreshWebPushToken\)/);
+  assert.match(source, /removeEventListener\('visibilitychange', refreshWebPushToken\)/);
+  assert.match(source, /addEventListener\('pageshow', refreshWebPushToken\)/);
+  assert.match(source, /removeEventListener\('pageshow', refreshWebPushToken\)/);
 });
 
 test('falhas explícitas exibem um código curto para diagnóstico', () => {
