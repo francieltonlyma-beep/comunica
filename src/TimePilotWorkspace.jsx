@@ -78,6 +78,8 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
   const now = new Date(nowMs);
   const [view, setView] = useState(canReview && initialEmployee && initialEmployee !== uid ? 'team' : 'self');
   const [policy, setPolicy] = useState(null);
+  const [selfTab, setSelfTab] = useState('today');
+  const punchDialog = useRef(null);
   const [employee, setEmployee] = useState(initialEmployee || '');
   const [filter, setFilter] = useState('all');
   const [month, setMonth] = useState(() => calendar.format(new Date()).slice(0, 7));
@@ -233,7 +235,8 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
   }
 
   function registerPunch() {
-    if (!window.confirm('Registrar agora a batida de teste?')) return;
+    if (locked.current) return;
+    punchDialog.current?.close();
     void save(async () => {
       pendingPunch.current ??= doc(recordsFor(uid)).id;
       const call = httpsCallable(functionsClient, 'timeDeviceVerification');
@@ -277,13 +280,16 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
   }
 
   function startAdjustment(date, mark) {
+    setSelfTab('adjustment');
     setLinkedDay(date);
     setAdjustmentType(mark?.type || '');
     setAdjustmentDate(mark ? calendar.format(mark.at) : date);
     setAdjustmentHour('');
     setReason('');
-    adjustmentForm.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    adjustmentForm.current?.querySelector('input[type=time]')?.focus({ preventScroll: true });
+    window.requestAnimationFrame(() => {
+      adjustmentForm.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      adjustmentForm.current?.querySelector('input[type=time]')?.focus({ preventScroll: true });
+    });
   }
 
   async function submitDecision(event) {
@@ -390,7 +396,8 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
             <button type="button" className={isTeam ? primary : button} aria-pressed={isTeam} onClick={() => selectView('team')}>Painel da equipe</button>
           </div>
         )}
-        {person && <section className={panel}>
+        {!isTeam && <nav aria-label="Meu ponto" className="grid grid-cols-3 gap-1 rounded-2xl border border-slate-200 bg-white p-1.5">{[['today', 'Hoje'], ['history', 'Espelho'], ['adjustment', 'Ajustes']].map(([id, label]) => <button key={id} type="button" aria-pressed={selfTab === id} onClick={() => { setSelfTab(id); if (id === 'today') setMonth(currentMonth); }} className={`min-h-11 rounded-xl px-2 text-sm font-bold ${selfTab === id ? 'bg-blue-700 text-white' : 'text-slate-700 hover:bg-slate-100'}`}>{label}</button>)}</nav>}
+        {person && (isTeam || selfTab === 'today') && <details className="rounded-2xl border border-slate-200 bg-white p-4" open={isTeam || undefined}><summary className="cursor-pointer text-sm font-bold">{isTeam ? 'Jornada e escala' : 'Minha jornada e escala'} · {person.name}</summary><section className="mt-3 space-y-1">
           <h2 className="font-bold">{person.name}</h2>
           <p>{[person.role, ...departments.filter(d => getDepartments(person).includes(d.id)).map(d => d.name)].filter(Boolean).join(' · ')}</p>
           <h3 className="mt-3 font-semibold">Jornada de hoje · {day.format(now)}</h3>
@@ -401,15 +408,16 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
             {onCalendar && <button className={button} onClick={() => onCalendar(today)}>Abrir escalas e calendário</button>}
             {onEmployee && <button className={button} onClick={() => onEmployee(person)}>Abrir ficha na Gestão de Equipes</button>}
           </div>
-        </section>}
+        </section></details>}
         {!isTeam && (
-          <div className="grid gap-4 lg:grid-cols-2">
-            <div className={`${panel} flex flex-col items-center text-center`}>
+          <div className="grid gap-4">
+            {selfTab === 'today' && <div className={`${panel} flex flex-col items-center text-center`}>
               <h2 className="flex items-center gap-2 font-bold"><Clock size={19} aria-hidden="true" /> Registrar batida</h2>
               <PointClock />
               <p className="mt-1 text-sm text-slate-600">{day.format(now)} · Horário de Brasília</p>
               <p className="mt-3 text-sm text-slate-600">O tipo de batida é definido automaticamente ao registrar.</p>
-              <button className={`${primary} mt-5 min-h-14 w-full rounded-2xl text-lg shadow-md`} disabled={saving} onClick={registerPunch} type="button">{saving ? 'Processando…' : 'Bater ponto de teste'}</button>
+              <button className={`${primary} mt-5 min-h-14 w-full rounded-2xl text-lg shadow-md`} disabled={saving} onClick={() => punchDialog.current?.showModal()} type="button">{saving ? 'Processando…' : 'Bater ponto de teste'}</button>
+              <dialog ref={punchDialog} aria-labelledby="punch-confirm-title" className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-sm rounded-3xl border border-slate-200 bg-white p-6 text-slate-900 shadow-2xl backdrop:bg-slate-950/60"><div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-700 text-white"><Clock size={28} aria-hidden="true" /></div><h2 id="punch-confirm-title" className="text-xl font-extrabold">Confirmar batida?</h2><PointClock /><p className="my-3 text-sm text-slate-600">O horário será confirmado pelo servidor. Este registro faz parte do piloto.</p><div className="grid gap-2"><button type="button" className={`${primary} min-h-12`} disabled={saving} onClick={registerPunch}>Confirmar registro</button><button autoFocus type="button" className={button} onClick={() => punchDialog.current?.close()}>Cancelar</button></div></dialog>
               {policy?.deviceVerification && <TimeDeviceButton functionsClient={functionsClient} company={company} busy={saving} save={save} onPunch={showPunch} />}
               <p className="mt-2 text-xs text-slate-600">A batida salva usa o horário confirmado pelo servidor.</p>
               <div className="mt-5 w-full border-t border-slate-200 pt-4 text-left">
@@ -419,8 +427,8 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
                   {!days.some(date => date.records.some(row => row.kind === 'punch' && calendar.format(row.occurredAt.toDate()) === today)) && <li className="text-sm text-slate-600">Nenhuma batida de hoje nesta competência.</li>}
                 </ol>}
               </div>
-            </div>
-            <form ref={adjustmentForm} className={`${panel} grid scroll-mt-4 content-start gap-3`} onSubmit={requestAdjustment}>
+            </div>}
+            {selfTab === 'adjustment' && <form ref={adjustmentForm} className={`${panel} grid scroll-mt-4 content-start gap-3`} onSubmit={requestAdjustment}>
               <h2 className="font-bold">Pedir ajuste de batida faltante</h2>
               {linkedDay && <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                 <span>Jornada de {day.format(new Date(linkedDay + 'T12:00:00-03:00'))}</span>
@@ -448,10 +456,10 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
                 <textarea className={field} required minLength={policy?.reasonLength || 4} maxLength="500" rows="2" value={reason} onChange={event => setReason(event.target.value)} />
               </label>
               <button className={`${button} justify-self-start`} disabled={saving || !policy} type="submit">Enviar ajuste</button>
-            </form>
+            </form>}
           </div>
         )}
-        <div className={panel}>
+        {(isTeam || selfTab === 'history') && <div className={panel}>
           <div className="mb-4 flex flex-wrap justify-between gap-3">
             <div>
               <h2 className="flex items-center gap-2 font-bold"><CalendarDays size={19} aria-hidden="true" /> Conferência mensal</h2>
@@ -595,7 +603,7 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
                 </div>
               </section>)}
             </>}
-        </div>
+        </div>}
       </>}
     </section>
   );
