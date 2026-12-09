@@ -31,9 +31,32 @@ const additionalPayrollFields = [
   ['outsidePay', 'Complemento fora do contracheque', 'outside'],
   ['outsideAdvance', 'Adiantamento do complemento', 'outside'],
   ['outsideDeduction', 'Descontos sobre o complemento', 'outside'],
+  ['advanceBank', 'Adiantamento em banco/Pix (folha)', 'payment'],
+  ['advanceCash', 'Adiantamento em mãos (folha)', 'payment'],
+  ['advanceOutsideBank', 'Adiantamento em banco/Pix (fora da folha)', 'payment'],
+  ['advanceOutsideCash', 'Adiantamento em mãos (fora da folha)', 'payment'],
+  ['paymentBank', 'Pagamento em banco/Pix (folha)', 'payment'],
+  ['paymentCash', 'Pagamento em mãos (folha)', 'payment'],
+  ['paymentOutsideBank', 'Pagamento em banco/Pix (fora da folha)', 'payment'],
+  ['paymentOutsideCash', 'Pagamento em mãos (fora da folha)', 'payment'],
 ];
 
 export const payrollFields = [...originalPayrollFields, ...additionalPayrollFields];
+
+export const payrollPaymentFields = additionalPayrollFields.filter(([, , group]) => group === 'payment');
+
+export function payrollNature(key, group) {
+  if (group === 'earning' || group === 'payment' || key === 'outsidePay') return 'C';
+  if (group === 'deduction' || key === 'outsideAdvance' || key === 'outsideDeduction') return 'D';
+  return '';
+}
+
+export function payrollDisplayLabel(key, label, group) {
+  const nature = payrollNature(key, group);
+  const natureLabel = nature === 'C' ? 'Crédito (C)' : nature === 'D' ? 'Débito (D)' : '';
+  const name = group === 'payment' ? `Rateio · ${label}` : label;
+  return natureLabel ? `${name} · ${natureLabel}` : name;
+}
 
 export const emptyPayroll = Object.fromEntries(payrollFields.map(([key]) => [key, '']));
 
@@ -57,6 +80,29 @@ export function payrollOutsideTotals(values, official = payrollTotals(values)) {
     balance: balance / 100, totalPayable: (cents(official.net) + balance) / 100,
     costWithComplement: (cents(official.totalCost) + complement) / 100,
   };
+}
+
+export function payrollPaymentTotals(values) {
+  const official = payrollTotals(values);
+  const outside = payrollOutsideTotals(values, official);
+  const amount = value => {
+    const cents = payrollCents(value);
+    return Number.isFinite(cents) ? cents : null;
+  };
+  const sections = [
+    ['advanceInside', 'Adiantamento da folha', values.advance, ['advanceBank', 'advanceCash']],
+    ['advanceOutside', 'Adiantamento fora da folha', values.outsideAdvance, ['advanceOutsideBank', 'advanceOutsideCash']],
+    ['paymentInside', 'Líquido da folha', official.net, ['paymentBank', 'paymentCash']],
+    ['paymentOutside', 'Saldo fora da folha', outside.balance, ['paymentOutsideBank', 'paymentOutsideCash']],
+  ].map(([key, label, due, [bankKey, cashKey]]) => {
+    const bank = amount(values[bankKey]);
+    const cash = amount(values[cashKey]);
+    const dueCents = amount(due == null || due === '' ? 0 : due);
+    const allocated = (bank ?? 0) + (cash ?? 0);
+    return { key, label, bank, cash, allocated, due: dueCents, difference: dueCents == null ? null : dueCents - allocated };
+  });
+  const total = sections.reduce((sum, item) => sum + item.allocated, 0);
+  return { sections, total };
 }
 
 export function validPayroll(values) {

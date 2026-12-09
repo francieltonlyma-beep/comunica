@@ -193,7 +193,7 @@ try {
   await assertFails(getDoc(ref(client('general'), payrollPath)));
   await assertFails(getDoc(ref(client('hr', 'other'), payrollPath)));
   await assertSucceeds(getDoc(ref(client('admin'), payrollPath + '/history/1')));
-  const importValues = { ...correction, pharmacy: '25', outsidePay: '1000', outsideAdvance: '300' };
+  const importValues = { ...correction, pharmacy: '25', outsidePay: '1000', outsideAdvance: '300', paymentBank: '1900', paymentOutsideCash: '700', advanceOutsideCash: '300' };
   const importCycle = uid => ({ db: client(uid), company, uid, person: 'person', month: '2026-10',
     baseRevision: 4, values: importValues, changeReason: 'Importação de rubricas por planilha' });
   await assertFails(savePayrollRevision(importCycle('general')));
@@ -205,6 +205,8 @@ try {
   assert.equal(importedRevision.values.fgts, '167');
   assert.equal(importedRevision.values.outsidePay, '1000');
   assert.equal(importedRevision.values.outsideAdvance, '300');
+  assert.equal(importedRevision.values.paymentBank, '1900');
+  assert.equal(importedRevision.values.advanceOutsideCash, '300');
   assert.equal(importedRevision.changeReason, 'Importação de rubricas por planilha');
   await assertFails(savePayrollRevision({ ...importCycle('hr'), baseRevision: 5,
     values: { ...importValues, outsidePay: '1000#0' } }));

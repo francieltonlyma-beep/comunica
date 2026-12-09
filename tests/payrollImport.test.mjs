@@ -272,3 +272,27 @@ test('recalcula as diferenças entre o total recebido e as rubricas corrigidas n
   assert.deepEqual(plan.totalsDifferences.map(item => [item.key, item.received, item.projected]), [['net', 200000, 210000]]);
   assert.deepEqual(planPayrollImport(entry, undefined, { inss: '200,00' }).totalsDifferences, []);
 });
+
+test('colunas de pagamento do Excel alimentam o rateio sem duplicar os descontos da folha', async () => {
+  const { buildBatch, suggestBatchColumns } = await import('../src/payrollBatch.js');
+  const { payrollTotals, payrollOutsideTotals, payrollPaymentTotals, payrollNature } = await import('../src/payrollModel.js');
+  const headers = ['Nome', 'Salário-base (C)', 'ADTO SALARIAL', 'ADTO FORA', 'ITAU ADIANTAMENTO',
+    'EM MÃOS ADIANTAMENTO (FOLHA)', 'EM MÃOS ADIANTAMENTO (FORA)', 'ITAU FOLHA2', 'EM MÃOS (FOLHA)', 'EM MÃOS (FORA)2',
+    'COMPLEMENTO DE SALARIO QUE NÃO CONSTA NO CONTRACHEQUE'];
+  const columns = suggestBatchColumns(headers);
+  const [entry] = buildBatch([['Ana', 2400, 700, 300, 500, 200, 300, 1500, 200, 700, 1000]],
+    columns, [{ id: 'ana', name: 'Ana' }], {}, '2026-12', {}, headers, true);
+  assert.equal(payrollTotals(entry.values).net, 1700);
+  assert.equal(payrollOutsideTotals(entry.values).totalPayable, 2400);
+  assert.equal(payrollPaymentTotals(entry.values).total, 340000);
+  assert.deepEqual(payrollPaymentTotals(entry.values).sections.map(item => item.difference), [0, 0, 0, 0]);
+  assert.equal(payrollNature('paymentBank', 'payment'), 'C');
+  assert.equal(payrollNature('advance', 'deduction'), 'D');
+});
+
+test('rateio salvo fica fora da comparação com o contracheque', async () => {
+  const { comparePayroll } = await import('../src/payrollImport.js');
+  const payment = { field: 'paymentBank', amounts: [{ value: '1700' }], amountIndex: 0 };
+  assert.deepEqual(comparePayroll({ paymentBank: '1600' }, []), []);
+  assert.deepEqual(comparePayroll({ paymentBank: '1600' }, [payment], false, true).map(row => row.difference), [10000]);
+});

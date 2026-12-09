@@ -40,6 +40,14 @@ const aliases = {
   outsideBase: ['salario base por fora'],
   outsidePay: ['complemento de salario que nao consta no contracheque', 'complemento salarial por fora'],
   outsideAdvance: ['adto fora', 'adiantamento por fora'],
+  advanceBank: ['itau adiantamento', 'itau adiantamento folha', 'pix adiantamento folha'],
+  advanceCash: ['em maos adiantamento folha', 'em maos adiantamento folha2'],
+  advanceOutsideBank: ['itau adiantamento fora', 'pix adiantamento fora'],
+  advanceOutsideCash: ['em maos adiantamento fora', 'em maos adiantamento fora2', 'em maos adiantamento fora 2'],
+  paymentBank: ['itau folha', 'itau folha2', 'itau folha 2', 'pix folha', 'banco folha'],
+  paymentCash: ['em maos folha', 'em maos folha2', 'em maos folha 2'],
+  paymentOutsideBank: ['itau fora', 'itau fora2', 'pix fora da folha', 'banco fora da folha'],
+  paymentOutsideCash: ['em maos fora', 'em maos fora2', 'em maos fora 2'],
   inssBase: ['base inss', 'base calc inss', 'base de calculo inss', 'salario de contribuicao', 'salario contribuicao'],
   fgtsBase: ['base fgts', 'base calc fgts', 'base de calculo fgts'],
   irrfBase: ['base irrf', 'base calc irrf', 'base de calculo irrf'],
@@ -98,13 +106,14 @@ export function suggestPayrollLines(rows) {
   });
 }
 
-export function comparePayroll(saved, mapped, includeEmpty = false) {
+export function comparePayroll(saved, mapped, includeEmpty = false, includePayment = false) {
   const cents = value => Math.round(Number(value || 0) * 100);
   const sums = new Map();
   for (const line of mapped) {
     sums.set(line.field, (sums.get(line.field) || 0) + cents(line.amounts[line.amountIndex].value));
   }
-  return payrollFields.flatMap(([key, label]) => {
+  return payrollFields.flatMap(([key, label, group]) => {
+    if (!includePayment && group === 'payment') return [];
     const before = saved?.[key];
     const previous = before == null || before === '' ? null : cents(before);
     const received = sums.get(key) ?? null;
