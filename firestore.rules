@@ -1299,7 +1299,7 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(employee))
           && d.note is string && d.note.size() <= 1500
           && changeReason is string && changeReason.size() <= 1500
-          && values is map && values.keys().hasOnly(['base','functionBonus','cashBonus','hazard','night','sunday','workedDayOff','holiday','attendance','commission','salesBonus','award','supplement','unregisteredDays','otherEarning','absence','cashDifference','transport','union','health','alimony','purchases','pharmacy','credit','advance','advanceOutside','inss','irrf','otherDeduction','fgts','employerInss','thirteenth','vacation','otherEmployer','overtime50','overtime100','overtimeOther','weeklyRest','vacationPay','vacationThird','thirteenthPay','foodDeduction','inssBase','fgtsBase','irrfBase'])
+          && values is map && values.keys().hasOnly(['base','functionBonus','cashBonus','hazard','night','sunday','workedDayOff','holiday','attendance','commission','salesBonus','award','supplement','unregisteredDays','otherEarning','absence','cashDifference','transport','union','health','alimony','purchases','pharmacy','credit','advance','advanceOutside','inss','irrf','otherDeduction','fgts','employerInss','thirteenth','vacation','otherEmployer','overtime50','overtime100','overtimeOther','weeklyRest','vacationPay','vacationThird','thirteenthPay','foodDeduction','inssBase','fgtsBase','irrfBase','outsideBase','outsidePay','outsideAdvance','outsideDeduction'])
           && payrollAmounts(values.base, values.functionBonus, values.cashBonus, values.hazard, values.night)
           && payrollAmounts(values.sunday, values.workedDayOff, values.holiday, values.attendance, values.commission)
           && payrollAmounts(values.salesBonus, values.award, values.supplement, values.unregisteredDays, values.otherEarning)
@@ -1309,6 +1309,7 @@ service cloud.firestore {
           && payrollAmounts(values.employerInss, values.thirteenth, values.vacation, values.otherEmployer, values.get('overtime50', ''))
           && payrollAmounts(values.get('overtime100', ''), values.get('overtimeOther', ''), values.get('weeklyRest', ''), values.get('vacationPay', ''), values.get('vacationThird', ''))
           && payrollAmounts(values.get('thirteenthPay', ''), values.get('foodDeduction', ''), values.get('inssBase', ''), values.get('fgtsBase', ''), values.get('irrfBase', ''))
+          && payrollAmounts(values.get('outsideBase', ''), values.get('outsidePay', ''), values.get('outsideAdvance', ''), values.get('outsideDeduction', ''), '')
           && d.updatedBy == request.auth.uid && d.updatedAt == request.time
           && d.revision is int && d.revision == (resource == null ? 1 : resource.data.revision + 1);
       }
