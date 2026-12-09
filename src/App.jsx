@@ -5114,6 +5114,9 @@ const submitPresence = async (e) => {
       return triggerNotification(configurationAudit.errors[0].message, 'error');
     }
     const breakMinutes = scheduleIntervalMinutes(automaticScheduleRules.breakStart, automaticScheduleRules.breakEnd);
+    if (useCompanyDefault && (breakMinutes <= 0 || breakMinutes > 360)) {
+      return triggerNotification('Defina um intervalo válido na regra padrão, com horário de início e fim.', 'error');
+    }
     const allowedWeekdays = new Set(automaticScheduleRules.allowedWeekdays || []);
     const allDays = Array.from({ length: dayCount }, (_, index) => civilDateShift(bulkSchedule.startDate, { days: index }));
     const holidayDates = new Set(calendarEvents.filter(event => normalizedText(`${event.type || ''} ${event.title || ''}`).includes('feriado')).map(event => event.date));
