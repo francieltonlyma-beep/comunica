@@ -1,16 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { collection, doc, onSnapshot, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
-import { batchColumns, buildBatch, compareBatchVersions, findBatchHeader, hasPendingBatchEntry, suggestBatchColumns, unmappedBatchColumns } from './payrollBatch.js';
+import { batchColumns, buildBatch, compareBatchVersions, findBatchHeader, hasPendingBatchEntry, paymentColumnKeys, suggestBatchColumns, unmappedBatchColumns } from './payrollBatch.js';
 import { payrollLabelKey, payrollTotalFields } from './payrollImport.js';
 import PayrollBatchImport from './PayrollBatchImport.jsx';
 import { buildPdfBatchSheet } from './payrollPdfRows.js';
 import { reportCurrency, reportTable, saveReportWorkbook } from './reportWorkbook.js';
+import { payrollDisplayLabel, payrollFields } from './payrollModel.js';
+import PurchaseSelect from './PurchaseSelect.jsx';
+import PayrollPaymentBreakdown from './PayrollPaymentBreakdown.jsx';
 
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const amount = value => value == null ? '—' : money.format(value / 100);
 const control = 'rounded-lg border border-slate-400 bg-transparent px-3 py-2 dark:bg-slate-900';
 const action = control + ' font-semibold disabled:opacity-50';
 const totals = payrollTotalFields;
+const rubrics = new Map(payrollFields.map(([key, label, group]) => [key, payrollDisplayLabel(key, label, group)]));
+const mappingOptions = [['', 'Ignorar coluna'], ...batchColumns.map(([key, label]) => [key, rubrics.get(key) || label])];
 const decisionLabel = decision => ({ accepted: 'Diferença aceita', corrected: 'Correção registrada' }[decision] || 'Revisada');
 const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
   byte => byte.toString(16).padStart(2, '0')).join('');
@@ -31,6 +36,7 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
   const [selected, setSelected] = useState(-1);
   const [filter, setFilter] = useState('pending');
   const [search, setSearch] = useState('');
+  const [mappingSearch, setMappingSearch] = useState('');
   const [showMatched, setShowMatched] = useState(false);
   const [note, setNote] = useState('');
   const [status, setStatus] = useState('');
@@ -87,6 +93,7 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
     const width = rows.slice(nextHeader).reduce((max, row) => Math.max(max, row.length), 0);
     setMapping(suggestBatchColumns(Array.from({ length: width }, (_, index) => rows[nextHeader]?.[index])));
     setOverrides({});
+    setMappingSearch('');
     setSelected(-1);
     setNote('');
   }
@@ -158,17 +165,27 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
     try {
       const next = headings.map(() => '');
       let missing = 0;
+      let migrated = 0;
       for (const [oldIndex, label, key] of JSON.parse(template.columns)) {
         if (!batchColumns.some(([valid]) => valid === key)) continue;
         const matches = headings.map(payrollLabelKey).flatMap((value, index) => value === label ? [index] : []);
-        if (label && matches.length === 1) next[matches[0]] = key;
-        else if (label && matches.includes(oldIndex)) next[oldIndex] = key;
-        else missing++;
+        const found = label && matches.length === 1 ? matches[0] : label && matches.includes(oldIndex) ? oldIndex : -1;
+        if (found < 0) { missing++; continue; }
+        const suggested = suggestBatchColumns([headings[found]])[0];
+        const oldAdvance = ['advance', 'advanceOutside', 'outsideAdvance'].includes(key);
+        if (oldAdvance && paymentColumnKeys.has(suggested)) {
+          next[found] = suggested;
+          migrated++;
+        } else next[found] = key;
       }
       setMapping(next);
       setOverrides({});
       setNote('');
-      setStatus(missing ? `${missing} colunas do modelo mudaram ou estão ausentes. Revise o mapeamento.` : 'Modelo aplicado. Confira as colunas na prévia.');
+      setStatus([
+        'Modelo aplicado. Confira as colunas na prévia.',
+        missing ? `${missing} colunas mudaram ou estão ausentes.` : '',
+        migrated ? `${migrated} colunas de forma de pagamento foram identificadas como rateio.` : '',
+      ].filter(Boolean).join(' '));
     } catch { setStatus('Não foi possível aplicar o modelo.'); }
   }
 
@@ -201,7 +218,7 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
       const rows = entries.filter(pending).flatMap(entry => {
         const name = entry.employee?.name || entry.name || entry.code;
         return [
-          ...entry.differences.map(diff => [name, diff.label, diff.status, diff.previous == null ? null : reportCurrency(diff.previous / 100),
+          ...entry.differences.map(diff => [name, rubrics.get(diff.key) || diff.label, diff.status, diff.previous == null ? null : reportCurrency(diff.previous / 100),
             diff.received == null ? null : reportCurrency(diff.received / 100), reportCurrency(diff.difference / 100)]),
           ...entry.issues.map(issue => [name, '', issue, null, null, null]),
         ];
@@ -292,19 +309,30 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
         <button type="button" className={action} onClick={() => {
           if (!mappingRef.current) return;
           mappingRef.current.open = true;
-          mappingRef.current.querySelector('select')?.focus();
+          mappingRef.current.querySelector('input[type="search"]')?.focus();
         }}>Corrigir vínculos</button>
       </details>}
       <details ref={mappingRef} className="rounded-lg border p-3"><summary className="cursor-pointer font-semibold">Revisar mapeamento · {signatures.length} {fromPdf ? 'campos vinculados' : 'colunas vinculadas'}</summary>
+        <label className="my-2 block">Buscar coluna no arquivo
+          <input type="search" value={mappingSearch} onChange={event => setMappingSearch(event.target.value)}
+            placeholder="Ex.: Itaú, desconto, em mãos" className={control + ' block w-full'} />
+        </label>
         <div className="my-2 grid max-h-72 gap-2 overflow-auto sm:grid-cols-2 lg:grid-cols-3">
-          {headings.map((label, index) => (label == null || label === '') && !unmapped.some(col => col.index === index) ? null : <label key={index} className="min-w-0">
-            <span className="block break-words">{String(label || `Coluna ${index + 1}`)}</span><select className={control + ' w-full'} value={mapping[index] ?? ''} onChange={event => {
-              const value = event.target.value;
-              setMapping(current => current.map((key, i) => index === i ? value : key));
-              setOverrides({});
-              setNote('');
-            }}><option value="">Ignorar</option>{batchColumns.map(([key, title]) => <option key={key} value={key}>{title}</option>)}</select>
-          </label>)}
+          {headings.map((raw, index) => {
+            if ((raw == null || raw === '') && !unmapped.some(col => col.index === index)) return null;
+            const label = String(raw || `Coluna ${index + 1}`);
+            if (!payrollLabelKey(label).includes(payrollLabelKey(mappingSearch))) return null;
+            return <div key={index} className="min-w-0">
+              <span className="block break-words text-sm font-semibold">{label}</span>
+              <PurchaseSelect label={`Destino da coluna ${label}`} searchPlaceholder="Buscar rubrica, rateio, crédito ou débito"
+                placeholder="Ignorar coluna" options={mappingOptions} sort={false} value={mapping[index] ?? ''} disabled={busy}
+                onChange={value => {
+                  setMapping(current => current.map((key, i) => index === i ? value : key));
+                  setOverrides({});
+                  setNote('');
+                }} />
+            </div>;
+          })}
         </div>
       </details>
       {importing
@@ -350,11 +378,12 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
           <tbody>{totals.map(([key, label]) => <tr key={key} className="border-t"><th scope="row" className="p-2">{label}</th>
             <td>{active.saved ? money.format(active.saved[key]) : '—'}</td><td>{amount(active.official[key])}</td><td>{money.format(active.calculated[key])}</td></tr>)}</tbody>
         </table></div>
+        {Object.keys(active.values).some(key => paymentColumnKeys.has(key)) && <PayrollPaymentBreakdown values={active.values} />}
         {active.issues.length > 0 && <ul className="list-disc pl-5">{active.issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul>}
         <label className="flex items-center gap-2"><input type="checkbox" checked={showMatched} onChange={event => setShowMatched(event.target.checked)} /> Mostrar todas as rubricas, inclusive as que estão em branco</label>
         {activeRubrics.length > 0 && <div className="overflow-auto"><table className="w-full text-left text-sm">
           <thead><tr>{['Rubrica', 'Apuração', 'Recebida', 'Diferença'].map(label => <th key={label} scope="col" className="p-2">{label}</th>)}</tr></thead>
-          <tbody>{activeRubrics.map(diff => <tr key={diff.key} className="border-t"><th scope="row" className="p-2">{diff.label}<span className="block font-normal">{diff.status}</span></th>
+          <tbody>{activeRubrics.map(diff => <tr key={diff.key} className="border-t"><th scope="row" className="p-2">{rubrics.get(diff.key) || diff.label}<span className="block font-normal">{diff.status}</span></th>
             <td>{amount(diff.previous)}</td><td>{amount(diff.received)}</td><td>{amount(diff.difference)}</td></tr>)}</tbody>
         </table></div>}
         {original && original.key !== fileKey && <section className="space-y-2">

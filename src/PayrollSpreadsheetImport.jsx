@@ -1,12 +1,14 @@
 import { useState } from 'react';
-import { payrollFields, validPayroll, emptyPayroll } from './payrollModel.js';
+import { payrollDisplayLabel, payrollFields, validPayroll, emptyPayroll } from './payrollModel.js';
 import { comparePayroll, comparePayrollTotals, payrollLabelKey, payrollTotalFields } from './payrollImport.js';
 import { suggestSpreadsheetRubrics } from './payrollBatch.js';
 import { payrollImportTemplate } from './payrollExcel.js';
 import { saveReportWorkbook } from './reportWorkbook.js';
 import { suggestPdfPayrollLines } from './payrollPdfRows.js';
+import PurchaseSelect from './PurchaseSelect.jsx';
 
 const importFields = [...payrollFields, ...payrollTotalFields];
+const mappingOptions = [['', 'Ignorar linha'], ...importFields.map(([key, label, group]) => [key, payrollDisplayLabel(key, label, group)])];
 const writableFields = new Set(payrollFields.map(([key]) => key));
 const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 
@@ -110,7 +112,7 @@ export default function PayrollSpreadsheetImport({ company, employee, employees,
   }
 
   const mapped = lines.filter(line => line.field);
-  const rubricComparison = comparePayroll(savedValues, mapped, !onlyDifferences);
+  const rubricComparison = comparePayroll(savedValues, mapped, !onlyDifferences, !isPdf);
   const comparison = [...rubricComparison, ...comparePayrollTotals(savedValues, mapped)];
   const writable = mapped.filter(line => writableFields.has(line.field));
   const imported = Object.fromEntries(rubricComparison.filter(row => row.received !== null)
@@ -163,9 +165,10 @@ export default function PayrollSpreadsheetImport({ company, employee, employees,
         <label className="block font-medium">Buscar rubrica no arquivo<input type="search" value={query} onChange={event => setQuery(event.target.value)} className="block w-full rounded-lg border bg-transparent p-2" /></label>
         <div className="max-h-80 space-y-2 overflow-auto">{lines.filter(line => payrollLabelKey(line.label).includes(payrollLabelKey(query))).map(line => <div key={line.row} className="grid gap-2 rounded-lg border border-slate-200 p-2 dark:border-slate-700 sm:grid-cols-[1fr_1fr_8rem] sm:items-center">
           <span title={line.label}>{line.label}</span>
-          <label>Rubrica<select value={line.field} onChange={event => edit(line.row, { field: event.target.value })} className="block w-full rounded-lg border bg-white p-2 text-slate-900 dark:bg-slate-800 dark:text-white">
-            <option value="">Ignorar esta linha</option>{importFields.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-          </select></label>
+          <div><span className="block">Rubrica</span>
+            <PurchaseSelect label={`Rubrica de ${line.label}`} options={mappingOptions} value={line.field} sort={false}
+              searchPlaceholder="Buscar rubrica, crédito ou débito" onChange={field => edit(line.row, { field })} />
+          </div>
           <label>Valor<select value={line.amountIndex} onChange={event => edit(line.row, { amountIndex: Number(event.target.value) })} className="block w-full rounded-lg border bg-white p-2 text-slate-900 dark:bg-slate-800 dark:text-white">
             {line.amounts.map((amount, index) => <option key={index} value={index}>{Number(amount.value).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}{!isPdf && ` · col. ${amount.col + 1}`}</option>)}
           </select></label>

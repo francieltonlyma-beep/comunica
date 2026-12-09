@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { planPayrollImport } from './payrollBatch.js';
-import { payrollFields } from './payrollModel.js';
+import { paymentColumnKeys, planPayrollImport } from './payrollBatch.js';
+import { payrollDisplayLabel, payrollFields } from './payrollModel.js';
 import { savePayrollRevision } from './payrollPersistence.js';
+import PayrollPaymentBreakdown from './PayrollPaymentBreakdown.jsx';
 
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const display = cents => cents == null ? 'Em branco' : money.format(cents / 100);
@@ -134,12 +135,12 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
                   </li>)}
                 </ul>}
                 {entry.net < 0 && <p className="mt-2 text-amber-800 dark:text-amber-200">Descontos excedem os proventos.</p>}
-                <div className="mt-2 grid gap-2 sm:grid-cols-2">{editable.map(([key, label]) => {
+                <div className="mt-2 grid gap-2 sm:grid-cols-2">{editable.map(([key, label, group]) => {
                   const previous = records[`${entry.employee?.id}_${month}`]?.values?.[key];
                   const original = entry.valuesFromFile[key];
                   const unresolved = entry.pendingFields.has(key);
                   return <label key={key} className="block min-w-0 space-y-1">
-                    <span className="block font-medium">{label}</span>
+                    <span className="block font-medium">{payrollDisplayLabel(key, label, group)}</span>
                     <span className="block text-xs">Salvo {previous || 'em branco'} · Arquivo {original ?? (unresolved ? 'inválido' : 'em branco')}</span>
                     <input className={`${control} block w-full`} inputMode="decimal" aria-label={`${label} para ${name}`}
                       value={draft[key] ?? (unresolved ? '' : original ?? '')} disabled={busy || waitingForRevision(entry)} aria-invalid={unresolved}
@@ -150,6 +151,7 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
                     {unresolved && <span className="block text-xs text-amber-800 dark:text-amber-200">Pendente. Informe um valor válido para incluir esta rubrica.</span>}
                   </label>;
                 })}</div>
+                {editable.some(([key]) => paymentColumnKeys.has(key)) && <PayrollPaymentBreakdown values={entry.values} />}
                 <label className="mt-2 block">Incluir outra rubrica
                   <select value="" className={`${control} block max-w-full`} disabled={busy || waitingForRevision(entry)}
                     onChange={event => {
@@ -158,7 +160,7 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
                     }}>
                     <option value="">Selecione a rubrica</option>
                     {payrollFields.filter(([key]) => !editable.some(([field]) => key === field))
-                      .map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                      .map(([key, label, group]) => <option key={key} value={key}>{payrollDisplayLabel(key, label, group)}</option>)}
                   </select>
                 </label>
               </details>

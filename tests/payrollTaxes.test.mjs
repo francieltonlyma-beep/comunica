@@ -41,7 +41,7 @@ test('lê o complemento efetivo da planilha sem somar a referência ou o espelho
     'EM MÃOS ADIANTAMENTO (FORA)', 'BRUTO2', 'COMPLEMENTO DE SALARIO QUE NÃO CONSTA NO CONTRACHEQUE'];
   const [entry] = buildBatch([header, ['Ana', 1100, 2200, 300, 300, 3200, 1000]], suggestBatchColumns(header),
     [{ id: 'ana', name: 'Ana' }], {}, '2026-11', {}, header, true);
-  assert.deepEqual(entry.values, { outsideBase: '1100.00', base: '2200.00', outsideAdvance: '300.00', outsidePay: '1000.00' });
+  assert.deepEqual(entry.values, { outsideBase: '1100.00', base: '2200.00', outsideAdvance: '300.00', advanceOutsideCash: '300.00', outsidePay: '1000.00' });
   assert.equal(payrollTotals(entry.values).net, 2200);
   assert.deepEqual(payrollOutsideTotals(entry.values), {
     complement: 1000, advance: 300, deduction: 0, balance: 700, totalPayable: 2900, costWithComplement: 3200,

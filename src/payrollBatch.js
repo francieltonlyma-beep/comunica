@@ -1,5 +1,5 @@
 import { comparePayroll, parsePayrollAmount, payrollLabelKey, payrollTotalFields, suggestPayrollField, suggestPayrollLines } from './payrollImport.js';
-import { emptyPayroll, payrollFields, payrollRevisionChanges, payrollTotals, validPayroll } from './payrollModel.js';
+import { emptyPayroll, payrollFields, payrollPaymentFields, payrollPaymentTotals, payrollRevisionChanges, payrollTotals, validPayroll } from './payrollModel.js';
 
 export const batchColumns = [
   ['name', 'Nome do colaborador'], ['code', 'Matrícula'],
@@ -21,7 +21,10 @@ const headers = new Map([
   ['meta vendas lojas', 'salesBonus'], ['liquido', 'net'], ['liquido a receber', 'net'], ['valor liquido', 'net'],
 ]);
 export function suggestBatchColumns(row) {
-  return row.map(cell => headers.get(payrollLabelKey(cell)) || suggestPayrollField(cell));
+  return row.map(cell => {
+    const label = String(cell ?? '').replace(/\s*\([cd]\)\s*$/i, '');
+    return headers.get(payrollLabelKey(label)) || suggestPayrollField(label);
+  });
 }
 export function findBatchHeader(rows) {
   const candidates = rows.slice(0, 60).map((row, index) => {
@@ -31,6 +34,7 @@ export function findBatchHeader(rows) {
   return candidates.sort((a, b) => b.score - a.score)[0]?.index ?? 0;
 }
 const rubrics = new Set(payrollFields.map(([key]) => key));
+export const paymentColumnKeys = new Set(payrollPaymentFields.map(([key]) => key));
 const nameKey = payrollLabelKey;
 const codeKey = value => String(value ?? '').trim().replace(/^0+(?=\d)/, '');
 const unique = matches => matches.length === 1 ? matches[0] : undefined;
@@ -121,7 +125,7 @@ export function buildBatch(rows, columns, employees, records, month, overrides, 
     if (!Object.keys(values).length) issues.push('Nenhuma rubrica com valor lido');
     const comparison = comparePayroll(record?.values, Object.entries(values).map(([field, value]) => ({
       field, amounts: [{ value }], amountIndex: 0,
-    })), true);
+    })), true, columns.some(key => paymentColumnKeys.has(key)));
     const differences = comparison.filter(item => item.status !== 'Igual' && item.status !== 'Em branco nos dois');
     if (!employee) issues.push('Confirme o vínculo com o colaborador');
     else if (!record) issues.push('Sem apuração salva nesta competência');
@@ -184,6 +188,11 @@ export function planPayrollImport(entry, previous, edits = {}) {
     return `${label}: valor pendente de revisão`;
   });
   for (const total of totalsDifferences) warnings.push(`${total.label}: divergência com o arquivo`);
+  if (Object.keys(fields).some(key => paymentColumnKeys.has(key))) {
+    for (const part of payrollPaymentTotals(values).sections) {
+      if ((part.bank != null || part.cash != null) && part.difference) warnings.push(`Rateio divergente: ${part.label}`);
+    }
+  }
   if (calculated.net < 0) warnings.push('Descontos excedem os proventos');
   let blocked = '';
   if (entry.wrongPeriod) blocked = 'Competência da linha diferente ou ausente';

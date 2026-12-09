@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { collection, onSnapshot } from 'firebase/firestore';
 import PurchaseSelect from './PurchaseSelect.jsx';
-import { emptyPayroll, payrollFields, payrollOutsideTotals, payrollRevisionChanges, payrollTotals, validPayroll } from './payrollModel.js';
+import { emptyPayroll, payrollDisplayLabel, payrollFields, payrollOutsideTotals, payrollPaymentFields, payrollRevisionChanges, payrollTotals, validPayroll } from './payrollModel.js';
 import { savePayrollRevision } from './payrollPersistence.js';
 import { payrollWorkbook } from './payrollExcel.js';
 import { saveReportWorkbook } from './reportWorkbook.js';
 import PayrollBatchReview from './PayrollBatchReview.jsx';
 import PayrollSpreadsheetImport from './PayrollSpreadsheetImport.jsx';
 import PayrollTaxEstimate from './PayrollTaxEstimate.jsx';
+import PayrollPaymentBreakdown from './PayrollPaymentBreakdown.jsx';
 
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
-const groups = [['earning', 'Proventos'], ['deduction', 'Descontos'], ['employer', 'Encargos'], ['reference', 'Bases de cálculo'], ['outside', 'Fora do contracheque']];
+const groups = [['earning', 'Proventos'], ['deduction', 'Descontos'], ['employer', 'Encargos'], ['reference', 'Bases de cálculo'], ['outside', 'Fora do contracheque'], ['payment', 'Rateio do pagamento']];
 const views = [
   ['edit', 'Lançar rubricas'],
   ['team-import', 'Importar equipe (.xlsx)'],
@@ -19,7 +20,7 @@ const views = [
   ['batch', 'Conferir folha da equipe'],
 ];
 const secondaryButton = 'rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-800 disabled:opacity-50 dark:border-slate-600 dark:text-slate-100';
-const primary = { earning: ['base', 'functionBonus', 'commission', 'award'], deduction: ['absence', 'transport', 'advance', 'inss', 'irrf'], employer: ['fgts', 'employerInss'], reference: ['inssBase', 'fgtsBase', 'irrfBase'], outside: ['outsideBase', 'outsidePay', 'outsideAdvance', 'outsideDeduction'] };
+const primary = { earning: ['base', 'functionBonus', 'commission', 'award'], deduction: ['absence', 'transport', 'advance', 'inss', 'irrf'], employer: ['fgts', 'employerInss'], reference: ['inssBase', 'fgtsBase', 'irrfBase'], outside: ['outsideBase', 'outsidePay', 'outsideAdvance', 'outsideDeduction'], payment: payrollPaymentFields.map(([key]) => key) };
 const fieldClass = 'block w-full rounded-xl border border-slate-300 bg-white p-2 text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-white';
 const validField = (key, value) => validPayroll({ ...emptyPayroll, [key]: value });
 const normalizeAmount = input => {
@@ -111,11 +112,12 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
   const teamView = view === 'team-import' || view === 'batch';
   const importing = view === 'spreadsheet' || view === 'pdf';
   const savedCount = recordsReady ? employees.filter(employee => records[`${employee.id}_${month}`]).length : 0;
-  async function exportExcel() {
+  async function exportExcel(accountingOnly = false) {
     if (!recordsReady || !savedCount || exporting) return;
     setExporting(true);
     try {
-      await saveReportWorkbook(payrollWorkbook(month, employees, records, { companyName }), `comunica-apuracao-folha-${month}.xlsx`);
+      const filename = accountingOnly ? 'comunica-folha-contabilidade' : 'comunica-apuracao-folha';
+      await saveReportWorkbook(payrollWorkbook(month, employees, records, { companyName, accountingOnly }), `${filename}-${month}.xlsx`);
       setStatus(`Excel gerado com ${savedCount} apurações salvas de ${month.split('-').reverse().join('/')}.`);
     } catch { setStatus('Não foi possível gerar o Excel. Tente novamente.'); }
     finally { setExporting(false); }
@@ -147,9 +149,14 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
         <h3 className="text-xl font-bold">Apuração mensal da folha</h3>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{savedCount} de {employees.length} apurações salvas na competência</p>
       </div>
-      <button type="button" onClick={exportExcel} disabled={!validMonth || !savedCount || exporting} className={secondaryButton}>
-        {exporting ? 'Gerando Excel…' : 'Exportar apurações'}
-      </button>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={() => exportExcel()} disabled={!validMonth || !savedCount || exporting} className={secondaryButton}>
+          {exporting ? 'Gerando Excel…' : 'Exportar apurações'}
+        </button>
+        <button type="button" onClick={() => exportExcel(true)} disabled={!validMonth || !savedCount || exporting} className={secondaryButton}>
+          Exportar folha para contabilidade
+        </button>
+      </div>
     </header>
     <div className="grid gap-3 sm:grid-cols-[minmax(10rem,1fr)_2fr]">
       <label className="text-sm font-semibold">Competência
@@ -198,14 +205,14 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
           onClick={() => { setValues(current => ({ ...current, base: Number(salary.amount).toFixed(2) })); setDirty(true); setStep(0); }}>
           Preencher salário vigente · {money.format(salary.amount)}
         </button>}</div>
-      <nav aria-label="Grupos de rubricas" className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 sm:grid-cols-5 p-1 dark:bg-slate-800">
+      <nav aria-label="Grupos de rubricas" className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 sm:grid-cols-3 xl:grid-cols-6 p-1 dark:bg-slate-800">
         {groups.map(([, title], index) => <button key={title} type="button" aria-pressed={step === index} onClick={() => { setStep(index); setShowAll(false); }}
           className={`rounded-lg px-1 py-2 text-xs font-semibold sm:text-sm ${step === index ? 'bg-blue-800 text-white' : 'text-slate-700 dark:text-slate-200'}`}>{title}</button>)}
       </nav>
       <fieldset className="rounded-xl border border-slate-200 p-3 dark:border-slate-700"><legend className="px-2 font-semibold">{groups[step][1]}</legend>
         <p className="mb-3 text-sm text-slate-600 dark:text-slate-300">Valores em reais. Deixe em branco o que não se aplica.</p>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {visibleFields.map(([key, label]) => <label key={key} className="block text-sm font-medium">{label}
+          {visibleFields.map(([key, label, type]) => <label key={key} className="block text-sm font-medium">{payrollDisplayLabel(key, label, type)}
             <input type="text" inputMode="decimal" autoComplete="off" placeholder="0,00" value={values[key] ?? ''}
               aria-invalid={!validField(key, values[key])} onChange={e => {
                 setValues(current => ({ ...current, [key]: normalizeAmount(e.target.value) }));
@@ -225,6 +232,7 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
           ['Custo estimado com complemento', outside.costWithComplement],
         ].map(([label, amount]) => <div key={label}><dt>{label}</dt><dd className="font-bold tabular-nums">{money.format(amount)}</dd></div>)}</dl>
       </div>}
+      {group === 'payment' && <PayrollPaymentBreakdown values={values} />}
       <PayrollTaxEstimate key={`${company}_${month}_${person}`} month={month} values={values} gross={totals.gross}
         onApply={estimated => {
           setValues(current => ({ ...current, ...estimated }));
