@@ -250,10 +250,14 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
         {original && <button type="button" className={action} onClick={() => { setOriginal(null); setFilter('pending'); }}>Limpar comparação de versões</button>}
       </div>
       {original && <p>Original: {original.name} · Atual: {fileName}</p>}
+      {original && original.key === fileKey && <p className="text-amber-700 dark:text-amber-300">
+        O PDF ou Excel selecionado é o mesmo arquivo guardado como original. Para ver alterações entre versões, selecione o arquivo devolvido pela contabilidade. Para conferir este arquivo com a apuração, use a fila abaixo.
+      </p>}
       {missingFromUpload.length > 0 && <details><summary>{missingFromUpload.length} linhas vinculadas da original sem par no arquivo atual</summary>
         <ul className="list-disc pl-5">{missingFromUpload.map(entry => <li key={entry.index}>{entry.employee.name}</li>)}</ul></details>}
       {unmapped.length > 0 && <details className="rounded-lg border p-3">
         <summary className="cursor-pointer font-semibold">{unmapped.length} {fromPdf ? 'rubricas' : 'colunas'} com valores sem vínculo</summary>
+        {fromPdf && <p className="my-2">Os valores abaixo foram lidos do PDF, mas ainda não entram na comparação. Revise os vínculos antes de aceitar a conferência.</p>}
         <ul className="my-2 list-disc pl-5">{unmapped.map(col => <li key={col.index}>{col.label} · {col.count} linhas com valor</li>)}</ul>
         <button type="button" className={action} onClick={() => {
           if (!mappingRef.current) return;
