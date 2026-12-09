@@ -1,7 +1,10 @@
 import { useState } from 'react';
 import CareerInterviewDetails from './CareerInterviewDetails.jsx';
 import CareerInterviewReview from './CareerInterviewReview.jsx';
+import { careerUpcomingInterview } from './careerInterview.js';
 import { CAREER_STAGES, careerDateMs, careerFitScore, careerStageNote } from './careerTriage.js';
+
+const stageDate = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Sao_Paulo' });
 
 const actionClass = 'rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-blue-800 hover:bg-slate-50 disabled:opacity-50';
 
@@ -9,6 +12,7 @@ export default function CareerCandidateCard({
   application, title, retentionLabel, expiring, expired, comparisonSelected, comparisonFull, onCompare,
   refreshingFit, analyzing, vacancy, onRefreshFit, onDownload, onAssessment, onAcknowledge,
   onExtend, onStageChange, onAdvance, onInterview, onInterviewReview, onReject, onAdmission, stageAge,
+  now, inProfile, onOpenProfile,
 }) {
   const [stageDraft, setStageDraft] = useState(null);
   const [savingStage, setSavingStage] = useState(false);
@@ -30,6 +34,9 @@ export default function CareerCandidateCard({
       setSavingStage(false);
     }
   };
+  const upcomingInterview = inProfile && careerUpcomingInterview(application, now);
+  const stageStartedAt = application.stageStart?.status === stage.id ? careerDateMs(application.stageStart.at) : 0;
+  const hasStageDate = stageStartedAt > 0 && Number.isFinite(new Date(stageStartedAt).getTime());
   const fit = careerFitScore(application.fit?.percentage);
   const isRejected = stage.id === 'rejected';
   const endedEarly = isRejected || ['withdrawn', 'no_show'].includes(stage.id);
@@ -61,12 +68,19 @@ export default function CareerCandidateCard({
         {expired ? 'Retenção encerrada em' : 'Currículo disponível até'} {retentionLabel}{application.retentionExtendedCount ? ' · prazo prorrogado' : ''}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
+        {onOpenProfile && <button type="button" onClick={onOpenProfile} className={actionClass} aria-label={`Abrir perfil de ${application.name}`}>Abrir perfil</button>}
         <button type="button" onClick={onDownload} className="rounded-lg bg-blue-700 px-3 py-2 text-xs font-bold text-white">Baixar currículo</button>
         {onAdmission && stage.id === 'hired' && <button type="button" onClick={onAdmission} className={actionClass}>Preparar admissão</button>}
         {application.candidateUpdatePending && <button type="button" onClick={onAcknowledge} className={actionClass}>Marcar atualização como revisada</button>}
         {!endedEarly && expiring && !application.retentionExtendedCount &&
           <button type="button" onClick={onExtend} className={actionClass}>Prorrogar 90 dias</button>}
       </div>
+      {inProfile && <section aria-label="Próxima entrevista" className="mt-3 rounded-xl border border-blue-100 bg-blue-50 p-3 text-xs text-slate-800">
+        <h6 className="mb-2 font-extrabold text-blue-900">Próxima entrevista</h6>
+        {upcomingInterview
+          ? <><CareerInterviewDetails interview={upcomingInterview} /><p className="mt-1 text-slate-700">Horário de Brasília</p></>
+          : <p>Nenhuma entrevista futura agendada.</p>}
+      </section>}
       <details className="mt-3 border-t border-slate-100 pt-3 text-xs text-slate-700">
         <summary className="cursor-pointer font-bold text-blue-800">Currículo, quiz e compatibilidade</summary>
         <div className="mt-3 space-y-2">
@@ -103,7 +117,7 @@ export default function CareerCandidateCard({
           {analyzing === application.id ? 'Gerando parecer…' : application.aiAssessment ? 'Atualizar parecer' : 'Gerar parecer'}
         </button>}
       </details>}
-      {application.interview && (
+      {application.interview && !upcomingInterview && (
         <section aria-label="Pré-entrevista" className="mt-3 rounded-xl border border-blue-100 bg-blue-50 p-3 text-xs text-slate-800">
           <h6 className="mb-2 font-extrabold text-blue-900">Pré-entrevista registrada</h6>
           <CareerInterviewDetails interview={application.interview} />
@@ -113,12 +127,15 @@ export default function CareerCandidateCard({
         <CareerInterviewReview key={application.interviewReview?.updatedAt?.toMillis?.() || 'new'} review={application.interviewReview}
           onSave={stage.id === 'interview' ? onInterviewReview : undefined} />}
       <section aria-label="Classificação da candidatura" className="mt-3 space-y-3 border-t border-slate-100 pt-3">
-        {currentNote && <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-700">
+        {(inProfile || currentNote) && <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-700">
           <h6 className="font-bold">Informação adicional da etapa atual</h6>
-          <p className="mt-1 whitespace-pre-wrap break-words">{currentNote}</p>
+          <p className="mt-1 whitespace-pre-wrap break-words">{currentNote || 'Nenhum motivo registrado para esta etapa.'}</p>
+          {inProfile && hasStageDate && <p className="mt-1 text-slate-600">
+            Etapa iniciada em {stageDate.format(stageStartedAt)} (horário de Brasília){application.stageStart.actorName ? ` · ${application.stageStart.actorName}` : ''}
+          </p>}
         </div>}
         {pastNotes.length > 0 && <details className="text-xs text-slate-700">
-          <summary className="cursor-pointer font-bold text-blue-800">Informações de outras etapas</summary>
+          <summary className="cursor-pointer font-bold text-blue-800">{inProfile ? 'Histórico de observações por etapa' : 'Informações de outras etapas'}</summary>
           <dl className="mt-2 space-y-2">
             {pastNotes.map(item => <div key={item.id} className="rounded-lg bg-slate-50 p-3">
               <dt className="font-bold">{item.labelSingular || item.label}</dt>

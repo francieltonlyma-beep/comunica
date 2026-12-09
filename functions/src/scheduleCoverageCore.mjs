@@ -59,9 +59,10 @@ export function coverageRequirementsForDate(date, requirements, department = 'al
 }
 
 // Coverage uses full sector data, independently of visual employee/status filters.
-export function coverageForDay(date, requirements, { schedules = [], absences = [], employees = [], getDepartments = user => user?.depts || [], holidays = [], events = [] }, department = 'all') {
+export function coverageForDay(date, requirements, { schedules = [], absences = [], employees = [], getDepartments = user => user?.depts || [], holidays = [], events = [], dailyPresence = [] }, department = 'all') {
   const yesterday = previousDate(date);
   const employeeById = new Map(employees.map(person => [String(person.id), person]));
+  const presenceByShift = dailyPresence.length ? new Map(dailyPresence.map(row => [JSON.stringify([String(row.userId), row.date, String(row.dept)]), row.status])) : null;
   const results = [];
   for (const rule of coverageRequirementsForDate(date, requirements, department, { holidays, events })) {
     if (rule.configurationMissing || rule.closed) {
@@ -95,19 +96,23 @@ export function coverageForDay(date, requirements, { schedules = [], absences = 
     // A leave or day off must not be overridden by a stale overlapping working entry.
     for (const item of schedules.filter(item => active(item, date) && !working(item))) addBlock(String(item.userId || item.userName), 0, 1440);
     for (const item of schedules) {
-      if (!working(item) || (item.status === 'Home Office' && !rule.includeRemote) || (!active(item, date) && !active(item, yesterday))) continue;
+      if (!working(item) || (!active(item, date) && !active(item, yesterday))) continue;
       const user = employeeById.get(String(item.userId));
       // A saved shift assignment takes precedence; fallback to the primary sector only.
       const assignedDepartment = item.dept || (user ? getDepartments(user)[0] : '');
       if (assignedDepartment !== rule.department) continue;
       const id = String(item.userId || item.userName);
+      const eligible = shiftDate => {
+        const status = presenceByShift?.get(JSON.stringify([id, shiftDate, String(assignedDepartment)])) || item.status;
+        return status === 'Presencial' || (status === 'Home Office' && rule.includeRemote);
+      };
       const start = minutes(item.shiftStart), end = minutes(item.shiftEnd);
       if (start == null || end == null || start === end) {
-        if (active(item, date)) unknown.add(id);
+        if (active(item, date) && eligible(date)) unknown.add(id);
         continue;
       }
       for (const [shiftDate, offset] of [[date, 0], [yesterday, -1440]]) {
-        if (!active(item, shiftDate) || (offset < 0 && end > start)) continue;
+        if (!active(item, shiftDate) || !eligible(shiftDate) || (offset < 0 && end > start)) continue;
         const a = start + offset, b = end + offset + (end < start ? 1440 : 0);
         if (b <= from || a >= to) continue;
         const rests = [];

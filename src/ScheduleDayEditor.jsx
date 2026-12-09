@@ -3,6 +3,7 @@ import { CalendarDays, LockKeyhole, Search } from 'lucide-react';
 import { isFixedProposalRow, isProtectedProposalRow } from './scheduleOptimizer.js';
 import { isWorking } from './scheduleDayRules.js';
 import './ScheduleDayEditor.css';
+import { rowsForCoverageFocus } from './scheduleDayFocus.js';
 import ScheduleExplanation from './ScheduleExplanation.jsx';
 
 const normalize = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR');
@@ -11,7 +12,7 @@ const statuses = ['Presencial', 'Home Office', 'Folga', 'Feriado'];
 export default function ScheduleDayEditor({
   problem, issues = [], onClearProblem, onOptimize, sectionRef, rows, date, departments = [], disabled, canConfigureRules, onChange, onStatusChange,
   onToggleLock, onRepeatOvertime, onCreateRule, onCorrect, onReviewRule, getHours, formatDuration, parseHours,
-  intervalMinutes, renderTable,
+  intervalMinutes, renderTable, coverageFocus, onClearCoverageFocus,
 }) {
   const [view, setView] = useState('cards');
   const [search, setSearch] = useState('');
@@ -37,13 +38,19 @@ export default function ScheduleDayEditor({
   const departmentName = row => departments.find(department => department.id === row.dept)?.name || 'Sem setor';
   const filtered = rows.filter(row => row.key === activeProblem?.rowKey || (normalize(`${row.userName} ${departmentName(row)}`).includes(normalize(search).trim())
     && (status === 'all' || (status === 'work' ? isWorking(row) : status === 'off' ? ['Folga', 'Feriado'].includes(row.status) : !isWorking(row) && !['Folga', 'Feriado'].includes(row.status)))));
+  const scope = coverageFocus?.date === date ? coverageFocus : null;
+  const inScope = rowsForCoverageFocus(rows, scope, row => getHours(row).actualEnd || row.shiftEnd);
+  const scopedKeys = new Set(inScope.map(row => row.key));
+  const visibleRows = filtered.filter(row => scopedKeys.has(row.key) || row.key === activeProblem?.rowKey);
+  const scopeName = departments.find(item => String(item.id) === String(scope?.department))?.name || 'Setor da escala';
   const heading = date ? new Date(`${date}T12:00:00`).toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', weekday: 'long' }) : 'Dia selecionado';
   return <section ref={sectionRef} tabIndex={-1} className="sde" aria-label="Editar dia da simulação">
     <header className="sde-header"><div><span className="sde-eyebrow"><CalendarDays size={14} /> Ajustes do dia</span><h4>{heading}</h4><p>As alterações ficam na prévia até você salvar e publicar.</p></div><div className="sde-views" aria-label="Formato de edição"><button type="button" disabled={disabled} aria-pressed={view === 'cards' || Boolean(activeProblem)} onClick={() => setView('cards')}>Por colaborador</button><button type="button" disabled={disabled} aria-pressed={view === 'table' && !activeProblem} onClick={() => { onClearProblem?.(); setView('table'); }}>Ver em tabela</button></div></header>
-    {view === 'table' && !activeProblem ? renderTable() : <>
-      <div className="sde-filters"><label><span><Search size={13} />Buscar neste dia</span><input type="search" placeholder="Nome ou setor" value={search} disabled={disabled} onChange={event => setSearch(event.target.value)} /></label><label><span>Situação</span><select value={status} disabled={disabled} onChange={event => setStatus(event.target.value)}><option value="all">Todas as situações</option><option value="work">Em trabalho</option><option value="off">Folgas e feriados</option><option value="absent">Ausências e férias</option></select></label><span className="sde-result" role="status">{filtered.length} de {rows.length} colaborador(es)</span></div>
-      {!filtered.length && <div className="sde-empty"><p>Nenhum colaborador encontrado neste dia com esses filtros.</p><button type="button" disabled={disabled} onClick={() => { setSearch(''); setStatus('all'); }}>Limpar filtros</button></div>}
-      <div className="sde-cards">{filtered.map(row => {
+    {scope && <div className="sde-filters" role="status"><strong>Cobertura: {scopeName}{scope.start && scope.end ? ` · ${scope.start}–${scope.end}` : ''}</strong><button type="button" onClick={onClearCoverageFocus}>Ver todo o dia</button></div>}
+    {view === 'table' && !activeProblem ? renderTable(inScope) : <>
+      <div className="sde-filters"><label><span><Search size={13} />Buscar neste dia</span><input type="search" placeholder="Nome ou setor" value={search} disabled={disabled} onChange={event => setSearch(event.target.value)} /></label><label><span>Situação</span><select value={status} disabled={disabled} onChange={event => setStatus(event.target.value)}><option value="all">Todas as situações</option><option value="work">Em trabalho</option><option value="off">Folgas e feriados</option><option value="absent">Ausências e férias</option></select></label><span className="sde-result" role="status">{visibleRows.length} de {rows.length} colaborador(es)</span></div>
+      {!visibleRows.length && <div className="sde-empty"><p>Nenhum colaborador encontrado neste dia com esses filtros.</p><button type="button" disabled={disabled} onClick={() => { setSearch(''); setStatus('all'); }}>Limpar filtros</button></div>}
+      <div className="sde-cards">{visibleRows.map(row => {
         const working = isWorking(row), preserved = isProtectedProposalRow(row), fixed = isFixedProposalRow(row);
         const hardFixed = preserved || row.pinned || row.ruleApplied || row.constraintLocked;
         const hours = getHours(row);

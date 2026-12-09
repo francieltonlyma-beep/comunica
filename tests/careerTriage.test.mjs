@@ -88,17 +88,28 @@ test('board cards open only the selected application and return without changing
   const detail = app.slice(detailStart, openStart);
   const open = app.slice(openStart, backStart);
   const back = app.slice(backStart, renderStart);
-  assert.match(detail, /careerApplications\.find\(application => application\.id === careerApplicationSelection\.applicationId\)/);
+  assert.match(detail, /careerApplications\.find\(application => application\.id === careerApplicationSelection\.applicationId[\s\S]*application\.vacancyId === careerApplicationSelection\.vacancyId/);
   assert.match(open, /setCareerApplicationSelection\(\{ companyId: activeCompany\.id, applicationId \}\)/);
   assert.match(back, /setCareerApplicationSelection\(null\)/);
-  assert.match(back, /setCareerScrollTarget\(\{ applicationId: careerApplicationDetail\.id \}\)/);
+  assert.match(back, /setCareerScrollTarget\(\{ applicationId: careerApplicationSelection\.applicationId \}\)/);
   assert.doesNotMatch(open + back, /setCareer(?:ViewMode|\w*Filter)\(/);
 
-  const triage = app.indexOf("{careerWorkspace === 'triage' && (careerApplicationDetail ?");
+  const triage = app.indexOf("{careerWorkspace === 'triage' && (careerDetailSelected ?");
   const board = app.indexOf("{careerViewMode === 'pipeline' &&", triage);
   const list = app.indexOf("{careerViewMode === 'list' &&", board);
   assert.ok(triage >= 0 && board > triage && list > board);
-  assert.match(app.slice(triage, board), /onClick=\{returnToCareerBoard\}[\s\S]*renderCareerCandidateCard\(careerApplicationDetail\)/);
+  assert.match(app.slice(triage, board), /onClick=\{returnToCareerBoard\}[\s\S]*renderCareerCandidateCard\(careerApplicationDetail, true\)/);
   assert.match(app.slice(board, list), /onClick=\{\(\) => openCareerApplicationDetail\(application\.id\)\}/);
   assert.doesNotMatch(app.slice(board, list), /setCareerViewMode|openCareerApplications\(/);
+});
+
+test('notification and HR profile entry branches before resetting the return filters', () => {
+  const app = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
+  const link = app.slice(app.indexOf('  const openCareerApplications ='), app.indexOf('  const sectorsReleased ='));
+  const detailBranch = link.slice(0, link.indexOf('    setCareerApplicationSelection(null);'));
+  assert.match(detailBranch, /if \(applicationId && careerApplicationCompanyId\)[\s\S]*companyId: careerApplicationCompanyId, applicationId, vacancyId[\s\S]*return;/);
+  assert.doesNotMatch(detailBranch, /setCareer(?:ViewMode|\w*Filter|CandidateSearch)\(/);
+  assert.doesNotMatch(link, /setCareerViewMode\(/);
+  assert.match(app, /onOpenProfile=\{inProfile \? undefined : \(\) => openCareerApplicationDetail\(application\.id\)\}/);
+  assert.match(app, /'Voltar ao quadro' : 'Voltar à lista'/);
 });

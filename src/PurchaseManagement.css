@@ -153,3 +153,12 @@ html.comunica-dark .pm{--pm-surface:#111c2e;--pm-raised:#18283c;--pm-border:#344
 .pm :is(.pm-manual-quote, .pm-next-step) button:disabled { opacity: .55; cursor: not-allowed; }
 .pm-modal > footer { position: sticky; bottom: 0; z-index: 1; background: var(--pm-surface, #fff); }
 .pm-modal footer .pm-request-error { flex-basis: 100%; margin: 0; }
+
+.pm-card-handoff > p:not(.pm-next-action) { margin: 5px 0 0; color: #48636d; overflow-wrap: anywhere; }
+.pm-handoff { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(140px,100%),1fr)); gap: 10px; margin: 0; padding: 12px 18px; }
+.pm-handoff > div { border: 1px solid #dae9ea; border-radius: 10px; padding: 8px 10px; overflow-wrap: anywhere; }
+.pm-handoff dt { color: #536e76; font-size: 11px; }
+.pm-handoff dd { margin: 3px 0 0; font-weight: 700; font-size: 13px; color: #174e5b; }
+html.comunica-dark .pm .pm-handoff > div { border-color: #395861; }
+html.comunica-dark .pm :is(.pm-handoff dt,.pm-card-handoff > p:not(.pm-next-action)) { color: var(--pm-muted); }
+html.comunica-dark .pm .pm-handoff dd { color: #edf7fa; }

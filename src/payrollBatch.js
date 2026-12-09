@@ -95,23 +95,39 @@ export function buildBatch(rows, columns, employees, records, month, overrides, 
     if (id) counts.set(id, (counts.get(id) || 0) + 1);
   }
   for (const entry of entries) {
-    if (counts.get(entry.employee?.id) > 1) entry.issues.push('Colaborador vinculado a mais de uma linha');
+    entry.duplicateEmployee = counts.get(entry.employee?.id) > 1;
+    if (entry.duplicateEmployee) entry.issues.push('Colaborador vinculado a mais de uma linha');
   }
   return entries;
 }
 
+export function hasPendingBatchEntry(entry, decision) {
+  return entry.duplicateEmployee || ((entry.issues.length > 0 || entry.differences.length > 0) && decision !== 'accepted');
+}
+
 export function compareBatchVersions(original, current) {
-  const matches = original?.filter(entry => entry.employee?.id && entry.employee.id === current.employee?.id) ?? [];
-  if (matches.length !== 1) return [];
-  const before = matches[0];
-  return payrollFields.flatMap(([key, label]) => {
-    const originalValue = before.values[key] == null ? null : cents(before.values[key]);
-    const currentValue = current.values[key] == null ? null : cents(current.values[key]);
-    const wasPending = before.differences.some(item => item.key === key);
-    const isPending = current.differences.some(item => item.key === key);
-    if (originalValue === currentValue && !wasPending && !isPending) return [];
-    const status = wasPending ? (isPending ? 'Continua divergente' : 'Corrigida')
-      : isPending ? 'Nova divergência' : 'Valor atualizado';
+  const id = current.employee?.id;
+  if (!id || current.duplicateEmployee) return [];
+  const before = unique((original ?? []).filter(entry => entry.employee?.id === id));
+  if (!before || before.duplicateEmployee) return [];
+
+  // Both accounting files are judged against the apuração saved when the original was selected.
+  const originalRubrics = new Map(before.comparison.map(row => [row.key, row.previous]));
+  return [
+    ...payrollFields.map(([key, label]) => [key, label, originalRubrics.get(key) ?? null, true]),
+    ...payrollTotalFields.map(([key, label]) => [key, label, before.saved ? cents(before.saved[key]) : null, false]),
+  ].flatMap(([key, label, target, rubric]) => {
+    const received = entry => rubric
+      ? (entry.values[key] == null ? null : cents(entry.values[key]))
+      : entry.official[key] ?? null;
+    const originalValue = received(before);
+    const currentValue = received(current);
+    if (originalValue === currentValue) return [];
+
+    const status = currentValue == null ? 'Ausente no arquivo atual'
+      : target == null ? 'Valor atualizado'
+      : currentValue === target ? 'Corrigida'
+      : originalValue === target ? 'Nova divergência' : 'Continua divergente';
     return [{ key, label, originalValue, currentValue, status }];
   });
 }
