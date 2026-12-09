@@ -21,7 +21,7 @@ export default function PurchaseOrderExport({records,companyName,onError}) {
         setTimeout(() => {frame.remove(); URL.revokeObjectURL(url);},300000);
       } else {
         const a = document.createElement('a'); a.href = url;
-        a.download = `pedido-${filters.quote || 'compras'}.html`.replace(/[^a-zA-Z0-9_.-]/g,'_');
+        a.download = `comunica-pedido-${filters.quote || 'compras'}.html`.replace(/[^a-zA-Z0-9_.-]/g,'_');
         a.click(); setTimeout(() => URL.revokeObjectURL(url),10000);
       }
     } catch (problem) {onError(problem.message);}

@@ -12325,7 +12325,7 @@ const handleDownload = async (fileUrl, fileName) => {
           {activeTab === 'management' && ['dpi', 'salary', 'managers'].includes(managementView) && confidentialPersonnel && dbUser && activeCompany?.id && (
             <Suspense fallback={<p>Carregando ferramentas da equipe…</p>}>
               <DpiWorkspace key={JSON.stringify([activeCompany.id, dbUser.uid, managementView, salaryRoleId])}
-                db={db} company={activeCompany.id} uid={dbUser.uid}
+                db={db} company={activeCompany.id} companyName={activeCompany.name} uid={dbUser.uid}
                 view={managementView === 'salary' ? 'salary' : managementView === 'managers' ? 'management' : 'performance'}
                 initialRoleId={managementView === 'salary' ? salaryRoleId : ''} salaryView={teamSalaryView} setSalaryView={setTeamSalaryView} suggestRaise={suggestedRaisePerson}
                 roles={rolesList} employees={employeesList} activeEmployees={activeEmployees} today={employeeStatusDay}

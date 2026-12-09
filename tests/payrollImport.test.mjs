@@ -205,12 +205,12 @@ test('lê o modelo de rubricas e restringe a aba exportada à pessoa e ao mês',
   const employees = [ana, bia];
   const fromCells = sheet => sheet.data.map(row => row.map(cell => cell?.value ?? null));
   const template = fromCells(payrollImportTemplate()[0]);
-  template[1][1] = 1500;
+  template[6][1] = 1500;
   assert.deepEqual(suggestSpreadsheetRubrics(template, ana, employees, '2026-10').lines.map(line => line.field), ['base']);
-  const [, rubrics] = payrollWorkbook('2026-10', employees, {
+  const sheets = payrollWorkbook('2026-10', employees, {
     'ana_2026-10': { values: { inss: '200' }, revision: 1 }, 'bia_2026-10': { values: { inss: '300' }, revision: 1 },
   });
-  const { lines } = suggestSpreadsheetRubrics(fromCells(rubrics), ana, employees, '2026-10');
+  const { lines } = suggestSpreadsheetRubrics(fromCells(sheets.find(sheet => sheet.sheet === 'Rubricas')), ana, employees, '2026-10');
   assert.deepEqual(lines.map(line => [line.field, line.amounts[0].value]), [['inss', '200.00']]);
 });
 

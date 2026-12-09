@@ -298,7 +298,7 @@ function Compensation({ db, company, uid, employees, roles, records, today, empl
     {person && <ul>{entries.filter(e => e.person === person).map(e => <li key={e.effective}>{e.effective.split('-').reverse().join('/')} · {money.format(e.amount)}</li>)}</ul>}<p role="status">{status}</p></section>;
 }
 
-export default function DpiWorkspace({ db, company, uid, roles, employees, activities, departments, getDepartments, openActivity, view, initialRoleId = '', salaryView, setSalaryView, employeeId = '', selectEmployee, openEmployee, activeEmployees, today, suggestRaise }) {
+export default function DpiWorkspace({ db, company, companyName, uid, roles, employees, activities, departments, getDepartments, openActivity, view, initialRoleId = '', salaryView, setSalaryView, employeeId = '', selectEmployee, openEmployee, activeEmployees, today, suggestRaise }) {
   const [records, setRecords] = useState(null);
   const [error, setError] = useState(false);
   const [roleId, setRoleId] = useState(initialRoleId);
@@ -503,7 +503,7 @@ export default function DpiWorkspace({ db, company, uid, roles, employees, activ
     {view === 'management' && <Managers {...{db,company,departments,today}} active={sortedEmployees} />}
     {view === 'salary' && <section className="space-y-3">
       {error ? <p role="alert">Não foi possível carregar os planos salariais.</p> : records === null ? <p role="status">Consultando os planos…</p> : <>
-      <SalaryExcelExport {...{ db, company, employees, standard, today }} roles={ordered} initialScope={salaryView} />
+      <SalaryExcelExport {...{ db, company, companyName, employees, standard, today }} roles={ordered} initialScope={salaryView} />
       <div hidden={salaryView !== 'hierarchy'}>
         <SalaryHierarchy key={roleId} roles={ordered} records={records} initialRoleId={roleId} openEditor={openSalaryEditor} saveReports={saveReports} />
       </div>
@@ -542,7 +542,7 @@ export default function DpiWorkspace({ db, company, uid, roles, employees, activ
         <Compensation {...{db, company, uid, roles, records, today, employeeId, selectEmployee, openEmployee}}
           employees={sortedEmployees} openPlan={openSalaryEditor} visible={salaryView === 'compensation'} suggestRaise={suggestRaise === employeeId} />
       </div>
-      {salaryView === 'payroll' && <PayrollWorkspace {...{ db, company, uid, today }} employees={sortedEmployees} />}
+      {salaryView === 'payroll' && <PayrollWorkspace {...{ db, company, companyName, uid, today }} employees={sortedEmployees} />}
       </>}
     </section>}
   </section>;

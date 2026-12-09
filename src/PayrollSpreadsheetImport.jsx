@@ -3,6 +3,7 @@ import { payrollFields, validPayroll, emptyPayroll } from './payrollModel.js';
 import { comparePayroll, comparePayrollTotals, payrollLabelKey, payrollTotalFields } from './payrollImport.js';
 import { suggestSpreadsheetRubrics } from './payrollBatch.js';
 import { payrollImportTemplate } from './payrollExcel.js';
+import { saveReportWorkbook } from './reportWorkbook.js';
 import { suggestPdfPayrollLines } from './payrollPdfRows.js';
 
 const importFields = [...payrollFields, ...payrollTotalFields];
@@ -34,8 +35,7 @@ export default function PayrollSpreadsheetImport({ company, employee, employees,
   async function downloadTemplate() {
     setDownloading(true);
     try {
-      const { default: writeExcel } = await import('write-excel-file/browser');
-      await writeExcel(payrollImportTemplate()).toFile('modelo-rubricas.xlsx');
+      await saveReportWorkbook(payrollImportTemplate(), 'comunica-modelo-rubricas.xlsx');
     } catch {
       setMessage('Não foi possível baixar o modelo. Tente novamente.');
     } finally {
@@ -80,8 +80,9 @@ export default function PayrollSpreadsheetImport({ company, employee, employees,
         setSheetIndex(-1);
         setMessage('Selecione a página do colaborador para comparar as rubricas.');
       } else {
-        const recognized = isPdf ? 0 : available.findIndex(sheet => sheet.lines.some(line => writableFields.has(line.field)));
-        const index = Math.max(0, recognized);
+        const hasRubrics = sheet => sheet.lines.some(line => writableFields.has(line.field));
+        const detail = isPdf ? 0 : available.findIndex(sheet => sheet.sheet === 'Rubricas' && hasRubrics(sheet));
+        const index = detail >= 0 ? detail : Math.max(0, available.findIndex(hasRubrics));
         showSheet(available[index], index);
       }
     } catch (error) {
