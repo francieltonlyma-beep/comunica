@@ -11,7 +11,7 @@ test('caixa de entrada é um módulo próprio da navegação e das permissões',
   assert.match(navigation, /id:'inbox',label:'Caixa de entrada',description:'Conversas, demandas e prazos'/);
   assert.match(navigation, /badge:unreadCount \|\| null/);
   assert.match(app, /unreadCount: unreadThreadCount/);
-  assert.match(app, /activeTab === 'inbox' && inboxSurface/);
+  assert.match(app, /activeTab === 'inbox' && \(isFirebaseAvailable[\s\S]*?: inboxSurface\)/);
 });
 
 test('atalhos abrem a aba sem depender de uma janela sobreposta', () => {
@@ -65,7 +65,8 @@ test('painel da conversa reúne resumo, arquivos, histórico e gestão em massa'
 });
 
 test('indicadores compartilham a contagem de conversas não arquivadas com mensagens pendentes', () => {
-  assert.match(app, /unreadThreadCount = \[\.\.\.new Set\(unreadMessages\.map\(message => message\.threadId\)\)\]\s*\.filter\(threadId => !isThreadArchived\(threadId\)\)\.length/);
+  assert.match(app, /detailedUnreadThreadCount = \[\.\.\.new Set\(unreadMessages\.map\(message => message\.threadId\)\)\]\s*\.filter\(threadId => !isThreadArchived\(threadId\)\)\.length/);
+  assert.match(app, /\? detailedUnreadThreadCount : startupInboxResult\.value\.unread/);
   assert.match(app, /id: 'unread', label: 'Não lidas', value: unreadThreadCount/);
   assert.match(app, /\{unreadThreadCount > 9 \? '9\+' : unreadThreadCount\}/);
 });

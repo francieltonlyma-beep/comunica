@@ -23,7 +23,7 @@ export default function ScheduleCalendar({
   companyName, today, selectedDate, onSelectDate, schedules, absences, events, employees, departments, getDepartments,
   currentUser, canManage, canManageSwapRequests = canManage, canWrite, deletingScheduleId, onDeleteSchedule, onEditSchedule, onSwapSchedule, onRequestSwap, swapRequests = [], swapRequestBusy = false, onSwapRequestAction, onReviewSwapRequest, onDeleteAbsence, canDeleteRecordedUnavailability, onDeleteEvent,
   careerAgenda, activityAgenda, onPlan, onAbsence, onEvent, onPresence, presence = [], modalOpen, formatDuration, onReviewRule,
-  dailyPresence = [], presenceReady, onReviewAttendance, coverageHistory = null, coverageRequirements = [], coverageReady = true, coverageError = '', canConfigureCoverage = false, onSaveCoverage,
+  dailyPresence = [], presenceReady, schedulesLoading = false, onReviewAttendance, coverageHistory = null, coverageRequirements = [], coverageReady = true, coverageError = '', canConfigureCoverage = false, onSaveCoverage,
 }) {
   const [agendaOpen, setAgendaOpen] = useState(false);
   const [agendaDate, setAgendaDate] = useState(selectedDate || today);
@@ -175,6 +175,7 @@ export default function ScheduleCalendar({
           <button type="button" aria-pressed={showAgenda} onClick={() => setAgendaOpen(true)}>Agenda do RH</button>
         </div>
       </div>}
+      {schedulesLoading && !showAgenda && <p role="status" className="sc-notice">Atualizando escalas do período…</p>}
       {showAgenda ? <CareerInterviewAgenda agenda={careerAgenda} date={agendaDate} today={today} onSelectDate={setAgendaDate} /> : <>
       {needsOpen && <CoverageRequirementEditor requirements={coverageRequirements} departments={departments} canConfigure={canConfigureCoverage && canWrite} onSave={onSaveCoverage} defaultDepartment={department} ready={coverageReady} error={coverageError} />}
       {coverageHistory}

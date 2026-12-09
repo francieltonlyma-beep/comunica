@@ -36,6 +36,7 @@ import {isServiceOpeningMessage, isServiceRequestRecipient, canSeeSectorPost, no
 import {buildPendingReminders} from './pendingReminders.mjs';
 import {conversationGuests} from './conversationGuests';
 import {approvePurchaseQuoteGroup} from './purchaseQuoteApproval';
+import {loadStartupInbox} from './startupInbox';
 
 // Start writing functions
 // https://firebase.google.com/docs/functions/typescript
@@ -173,6 +174,9 @@ export const submitPlatformSalesContact = onCall({invoker: 'public', maxInstance
   }
   return result;
 });
+
+export const getStartupInbox = onCall({invoker: 'public', timeoutSeconds: 15}, request =>
+  loadStartupInbox(getFirestore(), request.auth));
 
 export const manageConversationGuests = onCall({invoker: 'public', maxInstances: 3}, async request =>
   conversationGuests(getFirestore(), request.auth, request.data || {}));
