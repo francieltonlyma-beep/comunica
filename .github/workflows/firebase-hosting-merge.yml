@@ -56,21 +56,21 @@ jobs:
         run: |
           npm --prefix functions ci
           npm --prefix functions run build
-          node --test functions/tests/scheduleCoverage.test.cjs functions/tests/purchaseQuoteApproval.test.cjs
+          node --test functions/tests/scheduleCoverage.test.cjs functions/tests/purchaseQuoteApproval.test.cjs functions/tests/startupInbox.test.cjs
           npx --yes firebase-tools@15.35.0 emulators:exec --only firestore --project demo-comunica-procurement --config firebase.json "node --test functions/tests/purchaseWorkspace.test.cjs functions/tests/surveyWorkspace.test.cjs functions/tests/conversationGuests.test.cjs"
           npx --yes firebase-tools@15.35.0 emulators:exec --only firestore --project demo-comunica --config firebase.purchase-test.json "node --test functions/tests/platformRecordMaintenance.test.cjs"
           npx --yes firebase-tools@15.35.0 emulators:exec --only auth,firestore,storage --project demo-comunica-lab "node --test functions/tests/platformLab.test.cjs"
       - name: Validate access rules before publishing
         run: npm run test:purchases:rules
       - name: Publish compatible employee and purchase endpoints
-        run: npx --yes firebase-tools deploy --only functions:createEmployee,functions:bulkImportEmployees,functions:registerCompany,functions:removeEmployee,functions:recordEmployeeAccess,functions:notifyNewAnnouncement,functions:notifyNewSectorPost,functions:notifyNewMessage,functions:manageConversationGuests,functions:notifyMessageActivityChange,functions:authorizeActivityAttachmentRead,functions:notifyStandaloneActivityCreated,functions:notifyStandaloneActivityChange,functions:notifyConversationDeadlines,functions:notifyPendingReminders,functions:notifyPurchaseAssignment,functions:notifyPendingPurchases,functions:approvePurchaseQuote,functions:purchaseWorkspace,functions:surveyWorkspace,functions:listCareerVacancies,functions:uploadCareerResume,functions:submitCareerApplication,functions:refreshCareerFit,functions:notifyNewCareerApplication,functions:platformRecordMaintenance,functions:platformLab,functions:timeDeviceVerification --project comunica-salvador --non-interactive
+        run: npx --yes firebase-tools deploy --only functions:createEmployee,functions:bulkImportEmployees,functions:registerCompany,functions:removeEmployee,functions:recordEmployeeAccess,functions:notifyNewAnnouncement,functions:notifyNewSectorPost,functions:notifyNewMessage,functions:manageConversationGuests,functions:getStartupInbox,functions:notifyMessageActivityChange,functions:authorizeActivityAttachmentRead,functions:notifyStandaloneActivityCreated,functions:notifyStandaloneActivityChange,functions:notifyConversationDeadlines,functions:notifyPendingReminders,functions:notifyPurchaseAssignment,functions:notifyPendingPurchases,functions:approvePurchaseQuote,functions:purchaseWorkspace,functions:surveyWorkspace,functions:listCareerVacancies,functions:uploadCareerResume,functions:submitCareerApplication,functions:refreshCareerFit,functions:notifyNewCareerApplication,functions:platformRecordMaintenance,functions:platformLab,functions:timeDeviceVerification --project comunica-salvador --non-interactive
       - name: Prepare public employee directory
         working-directory: functions
         env:
           GCLOUD_PROJECT: comunica-salvador
         run: node scripts/backfill-user-directory.cjs
-      - name: Deploy Firestore rules
-        run: npx --yes firebase-tools deploy --only firestore:rules --project comunica-salvador --non-interactive
+      - name: Deploy Firestore rules and indexes
+        run: npx --yes firebase-tools deploy --only firestore:rules,firestore:indexes --project comunica-salvador --non-interactive
       - name: Deploy Firebase Storage rules
         working-directory: functions
         run: |

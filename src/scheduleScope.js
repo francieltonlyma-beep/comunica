@@ -11,11 +11,17 @@ export function scheduleDepartmentScope(user, getDepartments) {
   return delegated.length && canEdit ? delegated : ids(getDepartments(user));
 }
 
-export function scopedScheduleSources(collection, scope, { query, where }) {
-  if (scope.allDepartments) return [collection];
-  const { departmentIds } = scope;
-  return Array.from({ length: Math.ceil(departmentIds.length / 30) }, (_, index) =>
-    query(collection, where('dept', 'in', departmentIds.slice(index * 30, (index + 1) * 30))));
+export function scopedScheduleSources(collection, scope, { query, where }, range = null) {
+  const scopedFilters = scope.allDepartments ? [[]] : Array.from({ length: Math.ceil(scope.departmentIds.length / 30) }, (_, index) =>
+    [where('dept', 'in', scope.departmentIds.slice(index * 30, (index + 1) * 30))]);
+  return scopedFilters.flatMap(filters => {
+    if (!range) return [filters.length ? query(collection, ...filters) : collection];
+    return [
+      query(collection, ...filters, where('endDate', '>=', range.start), where('startDate', '<=', range.end)),
+      query(collection, ...filters, where('date', '>=', range.start), where('date', '<=', range.end)),
+      query(collection, ...filters, where('startDate', '>=', range.start), where('startDate', '<=', range.end)),
+    ];
+  });
 }
 
 export function scheduleScopeForUser(currentUser, employees, departments, getDepartments) {

@@ -132,6 +132,7 @@ import { deleteToken, getMessaging, getToken, isSupported as isMessagingSupporte
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { appHistoryState, appNavigationKey, readAppNavigation } from './appNavigationHistory.js';
 import { observeSessionStartup } from './sessionStartup.js';
+import { afterStartupPaint, recordStartupTiming, scheduleStartupRange, startupSources, startupStatus } from './startupSync.js';
 import { clearLegacyCompanyCache, readSessionIdentity, sessionIdentity } from './sessionPrivacy.js';
 import { accountKey, clearSavedAccounts, employeeAccount, readSavedAccounts, rememberAccounts, signInToSavedAccount } from './savedAccounts.js';
 import SwitchUserDialog from './SwitchUserDialog.jsx';
@@ -1524,6 +1525,11 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
   const dbLoading = isFirebaseAvailable && !authReady && !sessionStartupError;
   const [liveDataStatus, setLiveDataStatus] = useState({ companyId: '', users: 'loading', messages: 'loading', activities: 'loading' });
   const [liveDataAttempt, setLiveDataAttempt] = useState(0);
+  const [startupInbox, setStartupInbox] = useState(null);
+  const [startupInboxRevision, setStartupInboxRevision] = useState(0);
+  const [paintedSession, setPaintedSession] = useState('');
+  const startupClock = useRef({ start: 0, tab: '', painted: false, synced: false });
+  const tenantSubscriptions = useRef(null);
 
   const integraEnabled = useIntegraAccess(db, appId, activeCompany?.id, Boolean(dbUser));
 
@@ -1945,6 +1951,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
             // No Android, a própria mensagem FCM já é exibida pelo sistema.
             // Não criamos uma segunda notificação dentro do aplicativo.
             const eventId = notification?.data?.eventId;
+            if (['message', 'service_request', 'activity_assignment', 'activity_update'].includes(notification?.data?.type)) setStartupInboxRevision(revision => revision + 1);
             if (!isPushEnabled(notification?.data) || !shouldDisplayPush(eventId)) return;
             if (notification?.data?.type === 'message') {
               triggerNotification([notification.title, notification.body].filter(Boolean).join(' · ') || 'Nova mensagem no Comunica');
@@ -2010,6 +2017,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
             if (currentToken) setPushToken(currentToken);
           }
           unsubscribeWebMessage = onMessage(messaging, (payload) => {
+            if (['message', 'service_request', 'activity_assignment', 'activity_update'].includes(payload.data?.type)) setStartupInboxRevision(revision => revision + 1);
             const eventId = payload.data?.eventId || payload.messageId;
             const isCareerNotification = payload.data?.type === 'career_application';
             if (isPushEnabled(payload.data) && shouldDisplayPush(eventId)) {
@@ -2190,6 +2198,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
         setDbUser(usr);
         setSessionStartupError('');
         setAuthReady(true);
+        if (usr) recordStartupTiming('sessao-validada', startupClock.current.start);
         if (anonymous) signOut(auth).catch(error => console.error('Falha ao encerrar sessão anônima', error));
       },
       onTimeout: () => {
@@ -2318,23 +2327,84 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
   }, [activeCompany, authReady, authScope.companyId, currentUser, dbUser, publicComputer]);
 
   const liveCompanyId = activeCompany?.id || '';
+  const liveSessionKey = authReady && dbUser?.uid === currentUser?.id && dbUser?.uid && liveCompanyId &&
+    (authScope.isDeveloper || authScope.companyId === liveCompanyId) ? `${liveCompanyId}|${dbUser.uid}` : '';
+  const liveTenantStatus = liveDataStatus.companyId === liveCompanyId ? liveDataStatus : {};
+  const startupInboxResult = startupInbox?.session === liveSessionKey ? startupInbox : null;
+  const needsMessageHistory = showMessagesModal || showNotificationsDropdown || Boolean(pendingMessageNavigation) ||
+    currentUser?.isDeveloper || appId !== 'comunica-salvador' || !functionsClient || startupInboxResult?.error === true;
+  const requestedSources = startupSources(activeTab, {
+    notifications: showNotificationsDropdown || startupInboxResult?.error === true,
+    messageDetails: needsMessageHistory,
+    sectorLink: Boolean(pendingSectorPost),
+  }).join('|');
+
+  useEffect(() => {
+    if (!liveSessionKey || activeTab === 'tab-unavailable' || paintedSession === liveSessionKey) return;
+    return afterStartupPaint(() => {
+      const clock = startupClock.current;
+      if (!clock.painted) {
+        clock.tab = activeTab;
+        clock.painted = true;
+        recordStartupTiming('primeira-tela', clock.start);
+      }
+      setPaintedSession(liveSessionKey);
+    });
+  }, [activeTab, liveSessionKey, paintedSession]);
+
+  useEffect(() => {
+    if (!functionsClient || appId !== 'comunica-salvador' || supportSession || !liveSessionKey ||
+      activeTab === 'tab-unavailable' || paintedSession !== liveSessionKey ||
+      (activeTab !== 'dashboard' && requestedSources.split('|').includes('messages')) ||
+      (liveTenantStatus.messages === 'ready' && liveTenantStatus.activities === 'ready') || startupInboxResult?.error) return;
+    let current = true;
+    let pending = false;
+    let refreshQueued = false;
+    const refresh = async () => {
+      if (pending) {
+        refreshQueued = true;
+        return;
+      }
+      pending = true;
+      try {
+        const { data } = await httpsCallable(functionsClient, 'getStartupInbox', { timeout: 8000 })();
+        if (current) setStartupInbox({ session: liveSessionKey, value: data });
+      } catch {
+        if (current) setStartupInbox({ session: liveSessionKey, error: true });
+      } finally {
+        pending = false;
+        if (current && refreshQueued) {
+          refreshQueued = false;
+          void refresh();
+        }
+      }
+    };
+    const refreshVisible = () => { if (document.visibilityState === 'visible') void refresh(); };
+    void refresh();
+    document.addEventListener('visibilitychange', refreshVisible);
+    window.addEventListener('online', refreshVisible);
+    return () => {
+      current = false;
+      document.removeEventListener('visibilitychange', refreshVisible);
+      window.removeEventListener('online', refreshVisible);
+    };
+  }, [activeTab, liveSessionKey, liveTenantStatus.messages, liveTenantStatus.activities, paintedSession, requestedSources,
+    startupInboxResult?.error, startupInboxRevision, supportSession]);
+
   useEffect(() => {
     const isMatchingSession = dbUser && currentUser?.id === dbUser.uid && liveCompanyId && (authScope.isDeveloper || authScope.companyId === liveCompanyId);
     setPresenceSync(null);
+    setDepartmentsList([]); setUsersList([]); setRolesList([]); setAnnouncements([]);
+    setOpenPostId(null); setSectorPosts([]); setPrivateMessages([]);
+    setStandaloneActivities([]); setPresenceList([]);
+    setCalendarEvents([]); setAbsences([]); setPollsList([]);
+    setLiveDataStatus({ companyId: liveCompanyId });
     if (!isFirebaseAvailable || !authReady || !isMatchingSession) {
-      setDepartmentsList([]); setUsersList([]); setRolesList([]); setAnnouncements([]);
-      setOpenPostId(null); setSectorPosts([]); setProductivityLogs([]); setPrivateMessages([]);
-      setStandaloneActivities([]); setActivityTemplates([]); setPresenceList([]);
-      setCalendarEvents([]); setAbsences([]); setWorkSchedules([]);
-      setScheduleSwapRequests([]); setPollsList([]);
-      setLiveDataStatus({ companyId: liveCompanyId, users: 'loading', messages: 'loading', activities: 'loading' });
+      setProductivityLogs([]); setActivityTemplates([]); setScheduleSwapRequests([]);
       return;
     }
 
-    setLiveDataStatus({ companyId: liveCompanyId, users: 'loading', messages: 'loading', activities: 'loading' });
-    const requiredSources = new Set(['users', 'messages', 'activities', 'posts']);
     const markSource = (name, status) => {
-      if (!requiredSources.has(name)) return;
       setLiveDataStatus(previous => previous.companyId === liveCompanyId && previous[name] === status
         ? previous : { ...previous, companyId: liveCompanyId, [name]: status });
     };
@@ -2355,8 +2425,9 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
         : colRef;
       const affectsCoverage = ['users', 'departments', 'absences'].includes(collectionName);
       const isPresence = collectionName === 'presence';
+      markSource(collectionName, 'loading');
       let receivedRecords = false;
-      return onSnapshot(source, { includeMetadataChanges: affectsCoverage || isPresence || requiredSources.has(collectionName) }, (snapshot) => {
+      return onSnapshot(source, { includeMetadataChanges: true }, (snapshot) => {
         markSource(collectionName, snapshot.metadata.fromCache ? 'cache' : 'ready');
         if (isPresence) {
           const ready = !snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites;
@@ -2394,74 +2465,71 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
 
     };
 
-    const unsubDepts = setupSync('departments', setDepartmentsList);
-    const unsubUsers = setupSync('users', setUsersList);
-    const unsubRoles = setupSync('roles', setRolesList);
-    const unsubAnn = setupSync('announcements', setAnnouncements);
+    const startActivities = () => {
+      markSource('activities', 'loading');
+      const activityRef = getCollectionPath('activities');
+      const activitySources = currentUser.isAdmin || currentUser.isDeveloper ? [activityRef] : [
+        query(activityRef, where('createdBy', '==', dbUser.uid)),
+        query(activityRef, where('assigneeIds', 'array-contains', dbUser.uid)),
+        query(activityRef, where(new FieldPath('collaborators', dbUser.uid, 'status'), 'in', ['invited', 'accepted'])),
+      ];
+      const activitySnapshots = new Map();
+      let activitySyncFailed = false;
+      let activityRecordsChanged = true;
+      let showingActivities = false;
+      const stopActivities = activitySources.map((source, index) => onSnapshot(source, { includeMetadataChanges: true }, snapshot => {
+        if (activitySyncFailed) return;
+        activityRecordsChanged ||= snapshot.docChanges().length > 0;
+        activitySnapshots.set(index, snapshot);
+        if (activitySnapshots.size < activitySources.length) return;
+        const snapshots = [...activitySnapshots.values()];
+        const cached = snapshots.some(item => item.metadata.fromCache);
+        markSource('activities', cached ? 'cache' : 'ready');
+        if (cached) {
+          if (showingActivities) setStandaloneActivities([]);
+          showingActivities = false;
+          return;
+        }
+        if (!showingActivities || activityRecordsChanged) {
+          const records = snapshots.flatMap(item => item.docs.map(record => ({ ...record.data(), id: record.id })));
+          setStandaloneActivities(sortCollectionRecords([...new Map(records.map(record => [record.id, record])).values()]));
+          activityRecordsChanged = false;
+          showingActivities = true;
+        }
+      }, error => {
+        activitySyncFailed = true;
+        setStandaloneActivities([]);
+        markSource('activities', 'error');
+        console.error('Falha ao sincronizar atividades', error);
+      }));
+      return () => stopActivities.forEach(stop => stop());
+    };
+    const subscriptions = new Map();
+    const setters = {
+      departments: setDepartmentsList, users: setUsersList, roles: setRolesList,
+      announcements: setAnnouncements, posts: setSectorPosts, messages: setPrivateMessages,
+      events: setCalendarEvents, absences: setAbsences, presence: setPresenceList, polls: setPollsList,
+    };
+    const start = name => {
+      if (subscriptions.has(name)) return;
+      subscriptions.set(name, name === 'activities' ? startActivities() : setupSync(name, setters[name]));
+    };
     const unsubSectorProfile = currentUser.isDeveloper ? () => {} : onSnapshot(doc(getCollectionPath('users'), dbUser.uid), snapshot => {
       setSectorProfile({companyId: liveCompanyId, uid: dbUser.uid, profile: snapshot.data() || null});
     }, () => setSectorProfile({companyId: liveCompanyId, uid: dbUser.uid, profile: null}));
-    const unsubPosts = setupSync('posts', setSectorPosts);
-    const unsubMessages = setupSync('messages', setPrivateMessages);
-    setStandaloneActivities([]);
-    const activityRef = getCollectionPath('activities');
-    const activitySources = currentUser.isAdmin || currentUser.isDeveloper ? [activityRef] : [
-      query(activityRef, where('createdBy', '==', dbUser.uid)),
-      query(activityRef, where('assigneeIds', 'array-contains', dbUser.uid)),
-      query(activityRef, where(new FieldPath('collaborators', dbUser.uid, 'status'), 'in', ['invited', 'accepted'])),
-    ];
-    const activitySnapshots = new Map();
-    let activitySyncFailed = false;
-    let activityRecordsChanged = true;
-    let showingActivities = false;
-    const stopActivities = activitySources.map((source, index) => onSnapshot(source, { includeMetadataChanges: true }, snapshot => {
-      if (activitySyncFailed) return;
-      activityRecordsChanged ||= snapshot.docChanges().length > 0;
-      activitySnapshots.set(index, snapshot);
-      if (activitySnapshots.size < activitySources.length) return;
-      const snapshots = [...activitySnapshots.values()];
-      const cached = snapshots.some(item => item.metadata.fromCache);
-      markSource('activities', cached ? 'cache' : 'ready');
-      if (cached) {
-        if (showingActivities) setStandaloneActivities([]);
-        showingActivities = false;
-        return;
-      }
-      if (!showingActivities || activityRecordsChanged) {
-        const records = snapshots.flatMap(item => item.docs.map(record => ({ ...record.data(), id: record.id })));
-        setStandaloneActivities(sortCollectionRecords([...new Map(records.map(record => [record.id, record])).values()]));
-        activityRecordsChanged = false;
-        showingActivities = true;
-      }
-    }, error => {
-      activitySyncFailed = true;
-      setStandaloneActivities([]);
-      markSource('activities', 'error');
-      console.error('Falha ao sincronizar atividades', error);
-    }));
-    const unsubActivities = () => stopActivities.forEach(stop => stop());
-    const unsubEvents = setupSync('events', setCalendarEvents);
-    const unsubAbsences = setupSync('absences', setAbsences);
-    const unsubPresence = setupSync('presence', setPresenceList);
-    const unsubDocuments = () => {};
-    const unsubPolls = setupSync('polls', setPollsList);
-
+    ['users', 'departments', 'roles'].forEach(start);
+    tenantSubscriptions.current = { start };
     return () => {
-      unsubDepts();
-      unsubUsers();
-      unsubRoles();
-      unsubAnn();
       unsubSectorProfile();
-      unsubPosts();
-      unsubMessages();
-      unsubActivities();
-      unsubEvents();
-      unsubAbsences();
-      unsubPresence();
-      unsubDocuments();
-      unsubPolls();
+      subscriptions.forEach(stop => stop());
+      tenantSubscriptions.current = null;
     };
   }, [authReady, authScope.companyId, authScope.isDeveloper, dbUser, liveCompanyId, currentUser?.id, currentUser?.isAdmin, currentUser?.isDeveloper, liveDataAttempt]);
+
+  useEffect(() => {
+    if (!liveSessionKey || activeTab === 'tab-unavailable' || paintedSession !== liveSessionKey) return;
+    requestedSources.split('|').filter(Boolean).forEach(name => tenantSubscriptions.current?.start(name));
+  }, [activeTab, liveSessionKey, paintedSession, requestedSources, liveDataAttempt, currentUser?.isAdmin, currentUser?.isDeveloper, dbUser]);
 
   const liveSectorProfile = sectorProfile?.companyId === activeCompany?.id && sectorProfile?.uid === currentUser?.id ? sectorProfile?.profile : undefined;
   const scheduleUser = currentUser?.isDeveloper ? currentUser : liveSectorProfile === undefined ? currentUser : liveSectorProfile;
@@ -2469,44 +2537,68 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
   const scheduleAllDepartments = Boolean(scheduleUser?.isAdmin || scheduleUser?.isDeveloper);
   const scheduleCompanyId = activeCompany?.id || '';
   const scheduleUserId = currentUser?.id;
+  const showScheduleData = paintedSession === liveSessionKey && ['dashboard', 'management', 'scale', 'time-pilot'].includes(activeTab);
+  const needsScheduleHistory = scheduleAllDepartments || schedulePublicationDepartments(scheduleUser).length > 0 ||
+    /gerente|coordenador|encarregado|supervis|diretor|rh|gest/i.test(scheduleUser?.role || '');
+  const [scheduleStart, scheduleEnd] = scheduleStartupRange(activeTab, todayStr, selectedCalendarDay, needsScheduleHistory);
+  const scheduleRangeKey = `${scheduleStart}|${scheduleEnd}`;
   useEffect(() => {
     setWorkSchedules([]);
-    if (!isFirebaseAvailable || !authReady || !scheduleCompanyId || !dbUser || scheduleUserId !== dbUser.uid ||
+    if (!showScheduleData || !isFirebaseAvailable || !authReady || !scheduleCompanyId || !dbUser || scheduleUserId !== dbUser.uid ||
       (!authScope.isDeveloper && authScope.companyId !== scheduleCompanyId)) return;
 
     const scope = { allDepartments: scheduleAllDepartments, departmentIds: JSON.parse(scheduleDepartmentKey) };
     const reference = collection(db, 'artifacts', appId, 'public', 'data', 'companies', scheduleCompanyId, 'schedules');
-    const sources = scopedScheduleSources(reference, scope, { query, where });
-    const snapshots = new Map();
-    let failed = false;
-    let recordsChanged = true;
+    const range = scheduleStart ? { start: scheduleStart, end: scheduleEnd } : null;
     const markStatus = status => setScheduleCoverageSources(previous => {
       const sameCompany = previous.companyId === scheduleCompanyId;
-      if (sameCompany && previous.schedules === status) return previous;
-      return { ...(sameCompany ? previous : {}), companyId: scheduleCompanyId, schedules: status };
+      if (sameCompany && previous.schedules === status && previous.range === scheduleRangeKey) return previous;
+      return { ...(sameCompany ? previous : {}), companyId: scheduleCompanyId, schedules: status, range: scheduleRangeKey };
     });
-    markStatus(sources.length ? 'loading' : 'ready');
-    const unsubscribe = sources.map((source, index) => onSnapshot(source, { includeMetadataChanges: true }, snapshot => {
-      if (failed) return;
-      recordsChanged ||= snapshot.docChanges().length > 0;
-      snapshots.set(index, snapshot);
-      if (snapshots.size !== sources.length) return;
-      const received = [...snapshots.values()];
-      markStatus(received.some(part => part.metadata.fromCache) ? 'loading' : 'ready');
-      if (recordsChanged) {
-        setWorkSchedules(sortCollectionRecords(received.flatMap(part => part.docs.map(item => ({ id: item.id, ...item.data() })))));
-        recordsChanged = false;
-      }
-    }, error => {
-      if (failed) return;
-      failed = true;
-      setWorkSchedules([]);
-      markStatus('error');
-      console.error('Falha ao sincronizar escalas', error);
-      triggerNotification('Não foi possível carregar as escalas. Confira sua conexão e permissão.', 'error');
-    }));
-    return () => unsubscribe.forEach(stop => stop());
-  }, [authReady, authScope.companyId, authScope.isDeveloper, dbUser, scheduleAllDepartments, scheduleCompanyId, scheduleDepartmentKey, scheduleUserId]);
+    let stop = () => {};
+    const subscribe = (filter, allowFallback) => {
+      const sources = scopedScheduleSources(reference, scope, { query, where }, filter);
+      const snapshots = new Map();
+      let failed = false;
+      let recordsChanged = true;
+      markStatus(sources.length ? 'loading' : 'ready');
+      const unsubscribers = sources.map((source, index) => onSnapshot(source, { includeMetadataChanges: true }, snapshot => {
+        if (failed) return;
+        recordsChanged ||= snapshot.docChanges().length > 0;
+        snapshots.set(index, snapshot);
+        if (snapshots.size !== sources.length) return;
+        const received = [...snapshots.values()];
+        markStatus(received.some(part => part.metadata.fromCache) ? 'loading' : 'ready');
+        if (recordsChanged) {
+          const records = received.flatMap(part => part.docs.map(item => ({ id: item.id, ...item.data() })));
+          const byId = new Map(records.map(item => [item.id, item]));
+          setWorkSchedules(sortCollectionRecords([...byId.values()].filter(item => {
+            if (!range) return true;
+            const start = item.startDate || item.date;
+            const end = item.endDate || item.date || start;
+            return end >= range.start && start <= range.end;
+          })));
+          recordsChanged = false;
+        }
+      }, error => {
+        if (failed) return;
+        failed = true;
+        if (allowFallback && error.code === 'failed-precondition') {
+          stop();
+          stop = subscribe(null, false);
+          return;
+        }
+        setWorkSchedules([]);
+        markStatus('error');
+        console.error('Falha ao sincronizar escalas', error);
+        triggerNotification('Não foi possível carregar as escalas. Confira sua conexão e permissão.', 'error');
+      }));
+      return () => unsubscribers.forEach(unsubscribe => unsubscribe());
+    };
+    stop = subscribe(range, Boolean(range));
+    return () => stop();
+  }, [authReady, authScope.companyId, authScope.isDeveloper, dbUser, scheduleAllDepartments, scheduleCompanyId, scheduleDepartmentKey,
+    scheduleEnd, scheduleRangeKey, scheduleStart, scheduleUserId, showScheduleData, liveDataAttempt]);
 
   const loadCurrentSchedules = async reference => {
     const sources = scopedScheduleSources(reference, scheduleScope, { query, where });
@@ -3214,6 +3306,7 @@ const getStatusEmTempoReal = (colaborador) => {
   const handleUserLoginSubmit = async (e) => {
     e.preventDefault();
     if (loginSubmitInFlight.current || companyLookupLoading) return;
+    startupClock.current = { start: performance.now(), tab: '', painted: false, synced: false };
 
     let company = activeCompany;
     let companyUsers = loginUsers;
@@ -6310,6 +6403,21 @@ const handleAICopilot = async (type) => {
   const handleGenerateWeeklySummary = async () => {
     setIsSummaryLoading(true);
     setShowSummaryModal(true);
+    let summaryRecords;
+    try {
+      summaryRecords = isFirebaseAvailable ? await Promise.all(
+        ['announcements', 'posts', 'events', 'absences'].map(async name => {
+          const snapshot = await getDocsFromServer(getTenantCollection(name));
+          return snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
+        }),
+      ) : [announcements, sectorPosts, calendarEvents, absences];
+    } catch (error) {
+      console.error('Falha ao consultar dados para o boletim semanal', error);
+      setSummaryContent('Não foi possível consultar os dados atuais para gerar o boletim. Tente novamente.');
+      setIsSummaryLoading(false);
+      return;
+    }
+    const [summaryAnnouncements, summaryPosts, summaryEvents, summaryAbsences] = summaryRecords;
 
     const userAllowedDepts = currentUser?.isAdmin ? departmentsList.map(d => d.id) : getUserDepts(currentUser);
 
@@ -6337,19 +6445,19 @@ const handleAICopilot = async (type) => {
 Use somente os dados recebidos. Nunca apresente datas passadas como futuras e não invente informações.
 Não use Markdown, asteriscos, hashtags, tabelas ou códigos. Use título curto, subtítulos com emoji, parágrafos breves e listas com o marcador •. Separe os blocos com uma linha em branco.`;
 
-    const allAnnouncementsStr = announcements
+    const allAnnouncementsStr = summaryAnnouncements
       .filter(isRecentPublication)
       .map(a => `• ${a.title}: ${a.content}`).join('\n') || '• Nenhum comunicado recente.';
 
-    const allPostsStr = sectorPosts
+    const allPostsStr = summaryPosts
       .filter(p => userAllowedDepts.includes(p.dept) && isRecentPublication(p))
       .map(p => `• [Setor: ${p.dept}] ${p.title}: ${p.content}`).join('\n') || '• Nenhuma novidade recente nos setores permitidos.';
 
-    const allEventsStr = calendarEvents
+    const allEventsStr = summaryEvents
       .filter(event => event.date >= todayStr && event.date <= weekEndStr)
       .sort((a, b) => a.date.localeCompare(b.date))
       .map(e => `• Dia ${formatCalendarDate(e.date)}: ${e.title} em ${e.location || 'local a confirmar'}`).join('\n') || '• Nenhum evento previsto para os próximos sete dias.';
-    const allAbsencesStr = absences.filter(ab => {
+    const allAbsencesStr = summaryAbsences.filter(ab => {
       const s = ab.startDate || ab.date;
       const e = ab.endDate || ab.date || s;
       return s && e && s <= weekEndStr && e >= todayStr;
@@ -6812,8 +6920,11 @@ try {
   const isThreadPinned = (threadId) => hasThreadPreference(threadId, 'pinnedBy');
   const isThreadMuted = (threadId) => hasThreadPreference(threadId, 'mutedBy');
 
-  const unreadThreadCount = [...new Set(unreadMessages.map(message => message.threadId))]
+  const detailedUnreadThreadCount = [...new Set(unreadMessages.map(message => message.threadId))]
     .filter(threadId => !isThreadArchived(threadId)).length;
+  const unreadSummaryReady = !isFirebaseAvailable || liveTenantStatus.messages === 'ready' || Boolean(startupInboxResult?.value);
+  const unreadThreadCount = liveTenantStatus.messages === 'ready' || !startupInboxResult?.value
+    ? detailedUnreadThreadCount : startupInboxResult.value.unread;
 
   const companyServiceCatalog = mergeServiceCatalogSettings(serviceCatalogSettings);
   const activeServiceCatalog = companyServiceCatalog.filter(category => category.active);
@@ -9074,7 +9185,32 @@ const notificationsToShow = [...notificationItems]
     .filter(event => event.date && event.date >= todayStr)
     .sort((a, b) => String(a.date).localeCompare(String(b.date)));
   const dashboardOpenConversations = conversationAuditRows.filter(row => !row.completedAt && row.participantIds.includes(currentUser?.id));
-  const dashboardOverdueConversations = dashboardOpenConversations.filter(row => row.statusKey === 'overdue').length;
+  const inboxOverview = liveTenantStatus.messages === 'ready' ? null : startupInboxResult?.value;
+  const dashboardOverdueConversations = inboxOverview?.overdue ?? dashboardOpenConversations.filter(row => row.statusKey === 'overdue').length;
+  const dashboardConversationCount = inboxOverview?.open ?? dashboardOpenConversations.length;
+  const dashboardEventsState = startupStatus(liveTenantStatus, ['events']);
+  const dashboardAttendanceState = startupStatus({
+    ...liveTenantStatus,
+    schedules: scheduleCoverageSources.companyId === liveCompanyId && scheduleCoverageSources.range === scheduleRangeKey
+      ? scheduleCoverageSources.schedules : 'loading',
+  }, ['users', 'presence', 'absences', 'schedules']);
+  const dashboardAlertsState = startupStatus({
+    ...liveTenantStatus,
+    inbox: unreadSummaryReady ? 'ready' : liveTenantStatus.messages,
+    activities: startupInboxResult?.value ? 'ready' : liveTenantStatus.activities,
+  }, ['inbox', 'activities', 'polls']);
+  const firstScreenSources = ['users', ...startupSources(activeTab)];
+  const firstScreenReady = startupStatus(liveTenantStatus, firstScreenSources) === 'ready' &&
+    (activeTab !== 'dashboard' || (dashboardAlertsState === 'ready' && dashboardAttendanceState === 'ready')) &&
+    (activeTab !== 'scale' || dashboardAttendanceState === 'ready');
+  useEffect(() => {
+    const clock = startupClock.current;
+    if (!clock.painted || clock.synced || clock.tab !== activeTab || !firstScreenReady) return;
+    clock.synced = true;
+    recordStartupTiming('dados-confirmados', clock.start);
+  }, [activeTab, firstScreenReady]);
+  const startupCounter = (state, count) => !isFirebaseAvailable || state === 'ready' ? count
+    : state === 'error' ? 'Indisponível' : 'Carregando…';
   const supportTickets = buildSupportTickets(companies, supportRequests, currentUser?.id, todayStr);
   const visibleSupportTickets = filterSupportTickets(supportTickets, supportTicketSearch, supportTicketFilter);
   const supportMetrics = supportDashboardMetrics(companies, supportTickets);
@@ -9142,15 +9278,19 @@ const notificationsToShow = [...notificationItems]
     setInboxStatusFilter(status);
     setActiveTab('inbox');
   };
+  const dashboardActivityMetrics = startupInboxResult?.value &&
+    (liveTenantStatus.activities !== 'ready' || liveTenantStatus.messages !== 'ready')
+    ? startupInboxResult.value.activities : serviceActivityMetrics;
+  const dashboardServiceMetrics = inboxOverview?.services ?? serviceMetrics;
   const dashboardAttentionItems = [
     unreadThreadCount > 0 ? { id: 'unread-messages', label: 'Mensagens não lidas', detail: `${unreadThreadCount} conversa(s) com mensagens não lidas`, tone: 'blue', icon: MessageSquare, action: () => { openDashboardInbox('unread'); } } : null,
     pendingDocumentReads > 0 ? { id: 'document-reads', label: 'Leituras obrigatórias', detail: `${pendingDocumentReads} documento(s) aguardando confirmação`, tone: 'amber', icon: FileText, action: () => { setDocumentReadingFilter('Pendentes'); setActiveTab('documents'); } } : null,
     pendingPollResponses > 0 ? { id: 'poll-responses', label: 'Enquetes pendentes', detail: pendingPollResponses === 1 ? '1 pergunta para responder' : `${pendingPollResponses} perguntas para responder`, tone: 'cyan', icon: Activity, action: () => { setPollSearch(''); setPollViewFilter('Pendentes'); setActiveTab('polls'); } } : null,
     dashboardOverdueConversations > 0 ? { id: 'overdue-conversations', label: 'Conversas vencidas', detail: dashboardOverdueConversations === 1 ? '1 conversa fora do prazo' : `${dashboardOverdueConversations} conversas fora do prazo`, tone: 'rose', icon: Clock, action: () => openDashboardInbox('overdue') } : null,
-    serviceMetrics.overdue > 0 ? { id: 'overdue-services', label: 'Serviços em atraso', detail: `${serviceMetrics.overdue} chamado(s) fora do prazo`, tone: 'rose', icon: CheckCircle2, action: () => { setServiceWorkspace('requests'); setServiceStatusFilter('overdue'); setActiveTab('services'); } } : null,
-    serviceActivityMetrics.today > 0 ? { id: 'today-activities', label: 'Atividades para hoje', detail: `${serviceActivityMetrics.today} atividade(s) vencem hoje`, tone: 'amber', icon: ListChecks, action: () => { setServiceWorkspace('activities'); setServiceActivityStatusFilter('active'); setServiceActivityAssigneeFilter('all'); setServiceActivityPeriodFilter('today'); setActiveTab('services'); } } : null,
-    serviceActivityMetrics.overdue > 0 ? { id: 'overdue-activities', label: 'Atividades em atraso', detail: `${serviceActivityMetrics.overdue} atividade(s) com prazo ultrapassado`, tone: 'rose', icon: ListChecks, action: () => { setServiceWorkspace('activities'); setServiceActivityStatusFilter('active'); setServiceActivityAssigneeFilter('all'); setServiceActivityPeriodFilter('overdue'); setActiveTab('services'); } } : null,
-    (currentUser?.isAdmin || currentUser?.isDeveloper) && serviceMetrics.unassigned > 0 ? { id: 'unassigned-services', label: 'Chamados sem responsável', detail: `${serviceMetrics.unassigned} solicitação(ões) precisam de atribuição`, tone: 'violet', icon: UserPlus, action: () => { setServiceWorkspace('requests'); setServiceAssigneeFilter('unassigned'); setServiceStatusFilter('active'); setActiveTab('services'); } } : null,
+    dashboardServiceMetrics.overdue > 0 ? { id: 'overdue-services', label: 'Serviços em atraso', detail: `${dashboardServiceMetrics.overdue} chamado(s) fora do prazo`, tone: 'rose', icon: CheckCircle2, action: () => { setServiceWorkspace('requests'); setServiceStatusFilter('overdue'); setActiveTab('services'); } } : null,
+    dashboardActivityMetrics.today > 0 ? { id: 'today-activities', label: 'Atividades para hoje', detail: `${dashboardActivityMetrics.today} atividade(s) vencem hoje`, tone: 'amber', icon: ListChecks, action: () => { setServiceWorkspace('activities'); setServiceActivityStatusFilter('active'); setServiceActivityAssigneeFilter('all'); setServiceActivityPeriodFilter('today'); setActiveTab('services'); } } : null,
+    dashboardActivityMetrics.overdue > 0 ? { id: 'overdue-activities', label: 'Atividades em atraso', detail: `${dashboardActivityMetrics.overdue} atividade(s) com prazo ultrapassado`, tone: 'rose', icon: ListChecks, action: () => { setServiceWorkspace('activities'); setServiceActivityStatusFilter('active'); setServiceActivityAssigneeFilter('all'); setServiceActivityPeriodFilter('overdue'); setActiveTab('services'); } } : null,
+    (currentUser?.isAdmin || currentUser?.isDeveloper) && dashboardServiceMetrics.unassigned > 0 ? { id: 'unassigned-services', label: 'Chamados sem responsável', detail: `${dashboardServiceMetrics.unassigned} solicitação(ões) precisam de atribuição`, tone: 'violet', icon: UserPlus, action: () => { setServiceWorkspace('requests'); setServiceAssigneeFilter('unassigned'); setServiceStatusFilter('active'); setActiveTab('services'); } } : null,
     canOpenModule('careers') && careerPendingCandidateUpdates > 0 ? { id: 'candidate-updates', label: 'Currículos atualizados', detail: `${careerPendingCandidateUpdates} candidatura(s) precisam de nova análise`, tone: 'fuchsia', icon: Briefcase, action: () => { setActiveTab('careers'); openCareerApplications('all', '', {queue: 'updated'}); } } : null,
   ].filter(Boolean).sort((first, second) => Number(second.tone === 'rose') - Number(first.tone === 'rose'));
   const dashboardAttentionTone = {
@@ -9170,8 +9310,8 @@ const notificationsToShow = [...notificationItems]
       icon: Activity, action: () => setActiveTab('my-development'),
     } : null,
     canOpenModule('services') && activeServiceCatalog.length ? { id: 'new-service', label: 'Abrir solicitação', detail: 'Novo chamado interno', icon: Plus, action: () => openServiceRequestForm(activeServiceCatalog[0].id) } : null,
-    canOpenModule('services') && serviceActivityMetrics.active ? { id: 'activities', label: 'Atividades pendentes', detail: `${serviceActivityMetrics.active} atividade(s) pendente(s)`, icon: ListChecks, action: () => { setServiceWorkspace('activities'); setServiceActivityStatusFilter('active'); setServiceActivityPeriodFilter('all'); setActiveTab('services'); } } : null,
-    { id: 'inbox', label: 'Caixa de entrada', detail: `${dashboardOpenConversations.length} conversa(s) em andamento`, icon: MessageSquare, action: () => setActiveTab('inbox') },
+    canOpenModule('services') && dashboardActivityMetrics.active ? { id: 'activities', label: 'Atividades pendentes', detail: `${dashboardActivityMetrics.active} atividade(s) pendente(s)`, icon: ListChecks, action: () => { setServiceWorkspace('activities'); setServiceActivityStatusFilter('active'); setServiceActivityPeriodFilter('all'); setActiveTab('services'); } } : null,
+    { id: 'inbox', label: 'Caixa de entrada', detail: unreadSummaryReady ? `${dashboardConversationCount} conversa(s) em andamento` : 'Consultar conversas', icon: MessageSquare, action: () => setActiveTab('inbox') },
     canOpenModule('documents') ? { id: 'documents', label: 'Documentos', detail: pendingDocumentReads ? `${pendingDocumentReads} leitura(s) pendente(s)` : 'Consultar arquivos', icon: FileText, action: () => setActiveTab('documents') } : null,
     canOpenModule('scale') ? { id: 'calendar', label: 'Calendário', detail: `${dashboardUpcomingEvents.length} evento(s) futuro(s)`, icon: Calendar, action: () => setActiveTab('scale') } : null,
     canOpenModule('careers') ? { id: 'careers', label: 'Recrutamento', detail: `${receivedCareerCount} candidatura(s) recebida(s)`, icon: Briefcase, action: () => { setActiveTab('careers'); openCareerApplications('all', '', {stage: 'received'}); } } : null,
@@ -10255,7 +10395,7 @@ const notificationsToShow = [...notificationItems]
     unreadCount: unreadThreadCount,
     unreadUpdates: platformUpdates.filter(item => !platformUpdateReadIds.has(item.id)).length,
     pendingPollResponses,
-    activeServices: serviceMetrics.active + serviceActivityMetrics.active,
+    activeServices: dashboardServiceMetrics.active + dashboardActivityMetrics.active,
     pendingDocumentReads,
     canAccessProductivity,
     canUsePersonnel,
@@ -10333,7 +10473,7 @@ const notificationsToShow = [...notificationItems]
         <span>Laboratório · Empresa fictícia · Use os botões Gestão e Integra para testar</span>
         {!currentUser.isDeveloper && <button type="button" className="rounded-lg border border-white/50 px-3 py-1.5" onClick={handleUserLogout}>Sair da sessão de testes</button>}
       </div>}
-      {activeTab !== 'tab-unavailable' && authReady && currentUser && activeCompany && (!dbUser || liveDataStatus.companyId !== activeCompany.id || ['users', 'messages', 'activities'].some(name => liveDataStatus[name] !== 'ready')) && <div role="status" className="sticky top-0 z-[10079] flex flex-wrap items-center justify-center gap-3 bg-amber-100 px-4 py-3 text-xs font-semibold text-amber-950"><span>{Object.values(liveDataStatus).includes('error') ? 'Não foi possível sincronizar os dados da empresa. Os números exibidos podem estar desatualizados.' : 'Aguardando dados atualizados da empresa. Os números exibidos podem estar desatualizados.'}</span><button type="button" onClick={() => setLiveDataAttempt(attempt => attempt + 1)} className="rounded-lg bg-amber-900 px-3 py-1.5 font-bold text-white">Tentar reconectar</button><button type="button" onClick={handleUserLogout} className="rounded-lg border border-amber-800 px-3 py-1.5 font-bold text-amber-950">Entrar novamente</button></div>}
+      {activeTab !== 'tab-unavailable' && authReady && currentUser && activeCompany && (['users', ...requestedSources.split('|')].some(name => liveTenantStatus[name] === 'error') || dashboardAttendanceState === 'error') && <div role="status" className="sticky top-0 z-[10079] flex flex-wrap items-center justify-center gap-3 bg-amber-100 px-4 py-3 text-xs font-semibold text-amber-950"><span>Alguns dados não puderam ser sincronizados.</span><button type="button" onClick={() => setLiveDataAttempt(attempt => attempt + 1)} className="rounded-lg bg-amber-900 px-3 py-1.5 font-bold text-white">Tentar reconectar</button></div>}
 
 
 <header className="relative z-40 border-b border-blue-100 bg-gradient-to-r from-white via-white to-cyan-50/80 pt-[env(safe-area-inset-top)] text-slate-800 shadow-[0_8px_30px_rgba(15,23,42,0.06)] backdrop-blur">
@@ -10603,7 +10743,8 @@ const notificationsToShow = [...notificationItems]
             </div>
           )}
           {activeTab === 'time-pilot' && !timePilotEnabled && <p className="rounded-xl border bg-white p-4" role="status">Esta aba está indisponível para a empresa. Selecione uma aba liberada no menu.</p>}
-          {activeTab === 'inbox' && inboxSurface}
+          {activeTab === 'inbox' && (isFirebaseAvailable && liveTenantStatus.messages !== 'ready' && liveTenantStatus.messages !== 'cache'
+            ? <p role="status" className="rounded-xl border bg-white p-4">{liveTenantStatus.messages === 'error' ? 'Não foi possível carregar as conversas.' : 'Carregando conversas…'}</p> : inboxSurface)}
           {keepIntegra && <Suspense fallback={<div className="rounded-2xl bg-white p-8 text-sm text-slate-600">Carregando Comunica Integra...</div>}><IntegraWorkspace active={integraOpen} activeTab={activeTab} onNavigate={setActiveTab} key={integraScope} db={dbUser ? db : null} appId={appId} companyId={activeCompany?.id} companyCode={activeCompany?.code} companyName={activeCompany?.name} user={currentUser} departments={departmentsList} users={employeesList} online={navigator.onLine && Boolean(dbUser)} initialPurchaseId={focusedPurchaseId} uploadAttachment={(file,purchaseId) => uploadFileToStorage(file,'attachments',{purchaseId})} downloadAttachment={downloadPurchaseAttachment} approveQuote={async quote => (await httpsCallable(functionsClient, 'approvePurchaseQuote')({ companyId: activeCompany?.id, ...quote })).data} /></Suspense>}
           {!isIntegraWorkspace && !['dashboard', 'inbox', 'my-development', 'tab-unavailable'].includes(activeTab) && canOpenModule(activeTab) && workspaceToolbar}
 
@@ -10764,9 +10905,9 @@ const notificationsToShow = [...notificationItems]
                 </div>
                 <div className="mt-3 grid grid-cols-3 divide-x divide-slate-200 border-t border-slate-200 pt-2">
                   {[
-                    { label: 'Alertas', count: dashboardAttentionItems.length, action: () => document.querySelector('[data-tour="dashboard-priorities"]')?.scrollIntoView({ behavior: 'smooth', block: 'center' }) },
-                    { label: 'Não lidas', count: unreadThreadCount, action: () => { openDashboardInbox('unread'); } },
-                    { label: 'Próximos eventos', count: dashboardUpcomingEvents.length, action: () => document.getElementById('dashboard-upcoming-events')?.scrollIntoView({ block: 'start' }) },
+                    { label: 'Alertas', count: startupCounter(dashboardAlertsState, dashboardAttentionItems.length), action: () => document.querySelector('[data-tour="dashboard-priorities"]')?.scrollIntoView({ behavior: 'smooth', block: 'center' }) },
+                    { label: 'Não lidas', count: startupCounter(unreadSummaryReady ? 'ready' : liveTenantStatus.messages, unreadThreadCount), action: () => { openDashboardInbox('unread'); } },
+                    { label: 'Próximos eventos', count: startupCounter(dashboardEventsState, dashboardUpcomingEvents.length), action: () => document.getElementById('dashboard-upcoming-events')?.scrollIntoView({ block: 'start' }) },
                   ].map(({ label, count, action }) => (
                     <button key={label} type="button" onClick={action} className="flex min-w-0 flex-col items-start justify-center min-h-11 rounded-lg px-2 py-1 text-left hover:bg-blue-50 focus-visible:ring-2 focus-visible:ring-blue-600 sm:flex-row sm:items-center sm:justify-start sm:gap-2">
                       <strong className="text-xl font-bold tabular-nums text-slate-900">{count}</strong>
@@ -10792,7 +10933,7 @@ const notificationsToShow = [...notificationItems]
                         <ChevronRight className="h-4 w-4 shrink-0 text-slate-500" />
                       </button>
                     ))}
-                    {dashboardAttentionItems.length === 0 && <p className="flex items-center gap-2 py-2 text-sm text-slate-600"><CheckCircle2 className="h-4 w-4 text-emerald-700" /> Tudo em ordem por aqui.</p>}
+                    {dashboardAttentionItems.length === 0 && <p role="status" className="flex items-center gap-2 py-2 text-sm text-slate-600">{startupCounter(dashboardAlertsState, 'Tudo em ordem por aqui.')}</p>}
                   </div>
                 </section>
                 <section data-tour="dashboard-actions" className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
@@ -10810,33 +10951,33 @@ const notificationsToShow = [...notificationItems]
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <button type="button" onClick={() => setDashboardDetail('active')} className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-4 text-left hover:border-slate-400 hover:shadow-md transition-all">
+                <button type="button" onClick={() => setDashboardDetail('active')} disabled={isFirebaseAvailable && dashboardAttendanceState !== 'ready'} className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-4 text-left hover:border-slate-400 hover:shadow-md transition-all">
                   <div className="p-3 rounded-xl bg-slate-100 text-slate-800 border border-slate-200">
                     <UserCheck className="h-6 w-6" />
                   </div>
                   <div>
                     <span className="text-[10px] text-slate-400 font-bold block uppercase">Membros Ativos</span>
-                    <strong className="text-xl text-slate-800 font-black">{activePresences} Integrantes</strong>
+                    <strong className="text-xl text-slate-800 font-black">{startupCounter(dashboardAttendanceState, `${activePresences} Integrantes`)}</strong>
                   </div>
                 </button>
 
-                <button type="button" onClick={() => setDashboardDetail('offDuty')} className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-4 text-left hover:border-slate-400 hover:shadow-md transition-all">
+                <button type="button" onClick={() => setDashboardDetail('offDuty')} disabled={isFirebaseAvailable && dashboardAttendanceState !== 'ready'} className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-4 text-left hover:border-slate-400 hover:shadow-md transition-all">
                   <div className="p-3 rounded-xl bg-slate-50 text-slate-600 border border-slate-200">
                     <Coffee className="h-6 w-6" />
                   </div>
                   <div>
                     <span className="text-[10px] text-slate-400 font-bold block uppercase">De Folga Hoje</span>
-                    <strong className="text-xl text-slate-800 font-black">{offDutyCount} Colaboradores</strong>
+                    <strong className="text-xl text-slate-800 font-black">{startupCounter(dashboardAttendanceState, `${offDutyCount} Colaboradores`)}</strong>
                   </div>
                 </button>
 
-                <button type="button" onClick={() => setDashboardDetail('vacation')} className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-4 text-left hover:border-slate-400 hover:shadow-md transition-all">
+                <button type="button" onClick={() => setDashboardDetail('vacation')} disabled={isFirebaseAvailable && dashboardAttendanceState !== 'ready'} className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-4 text-left hover:border-slate-400 hover:shadow-md transition-all">
                   <div className="p-3 rounded-xl bg-slate-100 text-slate-700 border border-slate-250">
                     <BookOpen className="h-6 w-6" />
                   </div>
                   <div>
                     <span className="text-[10px] text-slate-400 font-bold block uppercase">Em Férias</span>
-                    <strong className="text-xl text-slate-800 font-black">{vacationCount} Pessoas</strong>
+                    <strong className="text-xl text-slate-800 font-black">{startupCounter(dashboardAttendanceState, `${vacationCount} Pessoas`)}</strong>
                   </div>
                 </button>
               </div>
@@ -12043,6 +12184,7 @@ const handleDownload = async (fileUrl, fileName) => {
                 onEdit: canEditCareerInterview ? openCareerInterview : undefined,
               } : undefined}
               schedules={scheduleScopedSchedules} absences={scheduleScopedAbsences} events={calendarEvents}
+              schedulesLoading={isFirebaseAvailable && dashboardAttendanceState === 'loading'}
               dailyPresence={schedulePresence} presenceReady={presenceReady}
               onReviewAttendance={canUsePersonnel && canOpenModule('management') ? reviewAttendanceFrom : undefined}
               activityAgenda={canOpenModule('services') ? { forMonth: month => activityRowsForMonth(month).filter(row => row.activity.dueDate.startsWith(month)), onOpen: row => {

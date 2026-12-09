@@ -68,7 +68,7 @@ test('busca aceita acentos, espaços e caixa e a lista vazia de busca mostra tod
 test('envio do PIN usa o diretório do login mesmo com a equipe interna vazia', async () => {
   let sent = null, logged = null, error = '', busy = false;
   const context = { activeCompany: company, usersList: [], loginUsers: users, loginSelectedUserId: 'joao', loginSearchText: 'João Pedro',
-    normalizeLoginName, loginPin: '1234', loginSubmitInFlight: { current: false }, companyLookupLoading: false, appId: 'comunica-salvador',
+    normalizeLoginName, loginPin: '1234', loginSubmitInFlight: { current: false }, companyLookupLoading: false, startupClock: { current: null }, performance: { now: () => 0 }, appId: 'comunica-salvador',
     isFirebaseAvailable: true, functionsClient: {}, httpsCallable: () => async data => { sent = data; return { data: { token: 'token', company, user: users[0] } }; },
     localStorage: { setItem() {} }, publicComputer: false, setPersistence: async () => {}, browserLocalPersistence: {}, sessionStorage: { removeItem() {} }, authPersistenceReady: Promise.resolve(), auth: {}, signInWithCustomToken: async () => {}, setActiveCompany() {},
     setCurrentUser: user => { logged = user; }, setLoginPin() {}, setLoginSearchText() {}, setLoginSelectedUserId() {},
