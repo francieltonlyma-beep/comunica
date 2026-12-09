@@ -1,4 +1,4 @@
-import { validateRuleGroups } from './scheduleDayRules.js';
+import { scheduleGroupProfile, validateRuleGroups } from './scheduleDayRules.js';
 import { validateScheduleShifts } from './scheduleShifts.js';
 
 const clockPattern = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -45,19 +45,37 @@ function profileAudit(label, profile, weekdays, limitSeverity = 'error') {
   return issues;
 }
 
-export function auditScheduleConfiguration(rules = {}) {
+export function usesCompanyScheduleDefault(rules, users) {
+  return rules.companyDefaultEnabled !== false && (!users || users.some(user =>
+    !(rules.ruleGroups || []).some(group => group.userIds.includes(String(user.id)))));
+}
+
+export function auditScheduleConfiguration(rules = {}, { users } = {}) {
   const issues = [];
-  const shiftError = validateScheduleShifts(rules.shifts || [], rules.ruleGroups || []);
+  const allGroups = rules.ruleGroups || [];
+  const selectedIds = new Set(users?.map(user => String(user.id)));
+  const groups = users ? allGroups.filter(group => group.userIds.some(id => selectedIds.has(String(id)))) : allGroups;
+  const shiftError = validateScheduleShifts(rules.shifts || [], groups);
   if (shiftError) issues.push({ code: 'shift-catalog', severity: 'error', scope: 'Turnos', message: shiftError });
-  for (const message of validateRuleGroups(rules.ruleGroups || [])) issues.push({ code: 'rule-groups', severity: 'error', scope: 'Turmas', message });
-  issues.push(...profileAudit('Base da empresa', rules, rules.allowedWeekdays));
-  const shifts = new Map((rules.shifts || []).map(shift => [String(shift.id), shift]));
-  for (const group of rules.ruleGroups || []) {
-    const shift = shifts.get(String(group.shiftId)) || {};
-    const overrides = Object.fromEntries(Object.entries(group.policy || {}).filter(([, value]) => value !== '' && value != null));
-    const profile = { ...rules, ...shift, ...overrides };
+  for (const message of validateRuleGroups(groups)) issues.push({ code: 'rule-groups', severity: 'error', scope: 'Turmas', message });
+  if (usesCompanyScheduleDefault(rules, users)) issues.push(...profileAudit('Base da empresa', rules, rules.allowedWeekdays));
+  if (rules.companyDefaultEnabled === false && users) {
+    const assignedIds = new Set(groups.flatMap(group => group.userIds));
+    const unassigned = users.filter(user => !assignedIds.has(String(user.id)));
+    if (unassigned.length) {
+      const names = unassigned.slice(0, 3).map(user => user.name || user.id).join(', ');
+      const remaining = unassigned.length > 3 ? ` e mais ${unassigned.length - 3}` : '';
+      issues.push({ code: 'missing-group', severity: 'error', scope: 'Turmas', message: `Vincule a uma turma antes de gerar a escala: ${names}${remaining}.` });
+    }
+  }
+  for (const group of groups) {
+    const { policy, weekdays } = scheduleGroupProfile(rules, group);
+    const label = `Turma ${group.name || 'sem nome'}`;
+    if (rules.companyDefaultEnabled === false && [policy.workDaysPerWeek, policy.hoursPerWeek, policy.restEveryDays].some(value => value === '' || value == null)) {
+      issues.push({ code: 'incomplete-group', severity: 'error', scope: label, message: `${label}: informe dias de trabalho por semana, carga semanal e ciclo de descanso.` });
+    }
     const hasDayOverrides = (group.dayRules || []).some(rule => rule.enabled !== false);
-    issues.push(...profileAudit(`Turma ${group.name || 'sem nome'}`, profile, Array.isArray(group.weekdays) ? group.weekdays : rules.allowedWeekdays, hasDayOverrides ? 'warning' : 'error'));
+    issues.push(...profileAudit(label, policy, weekdays, hasDayOverrides ? 'warning' : 'error'));
   }
   return { issues, errors: issues.filter(issue => issue.severity === 'error'), warnings: issues.filter(issue => issue.severity === 'warning') };
 }

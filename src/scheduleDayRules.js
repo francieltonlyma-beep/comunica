@@ -152,22 +152,31 @@ export function previousScheduleForDate(userId, date, history = [], firstDate = 
   }).filter(item => item.matchingDate >= item.row.startDate).sort((a, b) => b.matchingDate.localeCompare(a.matchingDate) || Number(b.row.updatedAt || b.row.createdAt || 0) - Number(a.row.updatedAt || a.row.createdAt || 0))[0]?.row || null;
 }
 
-function employeeScheduleBase(userId, rules, history, firstDate, group, date = firstDate) {
+export function scheduleGroupProfile(rules, group) {
   const shift = (rules.shifts || []).find(item => item.id === group?.shiftId);
   const shiftPolicy = shift ? Object.fromEntries(['shiftStart', 'shiftEnd', 'breakStart', 'breakEnd'].map(key => [key, shift[key] || ''])) : {};
   const groupPolicy = { ...shiftPolicy, ...Object.fromEntries(Object.entries(group?.policy || {}).filter(([, value]) => value !== '' && value != null)) };
-  const policy = { workDaysPerWeek: rules.workDaysPerWeek, hoursPerWeek: rules.hoursPerWeek, restEveryDays: rules.restEveryDays,
-    shiftStart: rules.shiftStart, shiftEnd: rules.shiftEnd, breakStart: rules.breakStart, breakEnd: rules.breakEnd,
-    minRestHours: rules.minRestHours, maxDailyHours: rules.maxDailyHours, maxWeeklyHours: rules.maxWeeklyHours,
-    maxExtraHoursPerDay: rules.maxExtraHoursPerDay, limitSeverity: rules.limitSeverity, ...groupPolicy };
+  const useCompanyDefault = rules.companyDefaultEnabled !== false;
+  const companyPolicy = useCompanyDefault ? rules : {
+    ...rules, workDaysPerWeek: '', hoursPerWeek: '', restEveryDays: '',
+    shiftStart: '', shiftEnd: '', breakStart: '', breakEnd: '',
+  };
+  return {
+    shift, groupPolicy, policy: { ...companyPolicy, ...groupPolicy },
+    weekdays: group?.weekdays || (useCompanyDefault ? rules.allowedWeekdays : []),
+  };
+}
+
+function employeeScheduleBase(userId, rules, history, firstDate, group, date = firstDate) {
+  const { shift, groupPolicy, policy } = scheduleGroupProfile(rules, group);
   const override = rules.employeeOverrides?.[userId] || {};
-  const previous = rules.reuseLastSchedule ? previousScheduleForDate(userId, date, history, firstDate) : null;
+  const previous = rules.companyDefaultEnabled !== false && rules.reuseLastSchedule ? previousScheduleForDate(userId, date, history, firstDate) : null;
   const base = { status: 'Presencial', shiftStart: override.shiftStart || groupPolicy.shiftStart || previous?.shiftStart || policy.shiftStart, shiftEnd: override.shiftEnd || groupPolicy.shiftEnd || previous?.baseShiftEnd || previous?.shiftEnd || policy.shiftEnd, breakStart: groupPolicy.breakStart ?? previous?.breakStart ?? policy.breakStart, breakEnd: groupPolicy.breakEnd ?? previous?.breakEnd ?? policy.breakEnd };
   const origin = key => {
     if (override[key] && ['shiftStart', 'shiftEnd'].includes(key)) return 'horário individual';
     if (key.startsWith('break') ? groupPolicy[key] != null : Boolean(groupPolicy[key])) return `turma ${group?.name || ''}${shift ? ' / turno ' + shift.name : ''}`;
     if (previous && (key === 'shiftEnd' ? previous.baseShiftEnd || previous.shiftEnd : previous[key]) != null) return 'horário anterior reaproveitado';
-    return 'padrão da empresa';
+    return rules.companyDefaultEnabled === false ? 'sem horário definido na turma' : 'padrão da empresa';
   };
   const origins = ['shiftStart', 'shiftEnd', 'breakStart', 'breakEnd'].map(key => `${({ shiftStart: 'Entrada', shiftEnd: 'Saída', breakStart: 'Início do intervalo', breakEnd: 'Fim do intervalo' })[key]}: ${origin(key)}`).join('; ');
   return { base, policy, override, previous, origins };
@@ -204,7 +213,8 @@ export function buildRuleSchedule({ dates, users, rules, holidays, history = [],
   const proposals = [];
   for (const [userIndex, user] of users.entries()) {
     const group = groups.find(item => item.userIds.includes(String(user.id)));
-    const { policy } = employeeScheduleBase(user.id, rules, history, dates[0], group);
+    if (!group && rules.companyDefaultEnabled === false) continue;
+    const { policy, weekdays } = scheduleGroupProfile(rules, group);
     const workDays = Number(policy.workDaysPerWeek);
     const restEvery = Number(policy.restEveryDays);
     const weeks = [...new Set(dates.map(monday))];
@@ -213,7 +223,7 @@ export function buildRuleSchedule({ dates, users, rules, holidays, history = [],
       const rows = weekDates.map(date => {
         const { base, override, previous, origins } = employeeScheduleBase(user.id, rules, history, dates[0], group, date);
         const holiday = holidaySet.has(date);
-        const allowed = (group?.weekdays || rules.allowedWeekdays).includes(weekday(date));
+        const allowed = (weekdays || []).includes(weekday(date));
         const defaultRow = { ...workRowForDate(base, override, date), status: allowed ? 'Presencial' : 'Folga', holidayCountsAsRest: rules.holidaysCountAsRest !== false };
         defaultRow.ruleTrace = initialScheduleTrace(defaultRow, `Disponibilidade: ${group?.weekdays ? 'dias definidos na turma ' + group.name : 'dias padrão da empresa'}. ${origins}.${weekday(date) === 6 && override.saturdayEnd ? ' Saída individual de sábado aplicada.' : ''}`);
         let resolved = resolveDayRules(group, date, holiday, user.id, defaultRow);
