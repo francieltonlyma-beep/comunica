@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { auditScheduleConfiguration, suggestCompatibleScheduleRules } from '../src/scheduleConfigurationAudit.js';
+import { buildRuleSchedule } from "../src/scheduleDayRules.js";
 
 const base = {
   workDaysPerWeek: 5, hoursPerWeek: 40, restEveryDays: 7,
@@ -43,3 +44,31 @@ test('dias não consecutivos não geram falso conflito de descanso entre jornada
   assert.equal(auditScheduleConfiguration(rules).errors.some(issue => issue.code === 'between-shifts'), false);
 });
 
+
+test('turmas independentes simulam mesmo com uma jornada padrão incompatível', () => {
+  const groups = [
+    { id: 'a', name: 'Abertura', userIds: ['ana'], weekdays: [1, 2], policy: { workDaysPerWeek: 2, hoursPerWeek: 12, restEveryDays: 4, shiftStart: '06:00', shiftEnd: '12:00' }, dayRules: [] },
+    { id: 'b', name: 'Fechamento', userIds: ['bia'], weekdays: [2, 3], shiftId: 'closing', policy: { workDaysPerWeek: 2, hoursPerWeek: 14, restEveryDays: 4 }, dayRules: [] },
+  ];
+  const rules = { ...base, companyDefaultEnabled: false, shiftEnd: '08:00', ruleGroups: groups,
+    shifts: [{ id: 'closing', name: 'Fechamento', shiftStart: '14:00', shiftEnd: '21:00' }] };
+  const users = [{ id: 'ana' }, { id: 'bia' }];
+  assert.deepEqual(auditScheduleConfiguration(rules).errors, []);
+  const rows = buildRuleSchedule({ dates: ['2026-12-14', '2026-12-15', '2026-12-16'], users, rules, holidays: [] });
+  assert.equal(rows.find(row => row.date === '2026-12-14' && row.userId === 'ana').shiftStart, '06:00');
+  assert.equal(rows.find(row => row.date === '2026-12-15' && row.userId === 'bia').shiftStart, '14:00');
+  assert.equal(rows.find(row => row.date === '2026-12-14' && row.userId === 'bia').status, 'Folga');
+  assert.ok(rows.every(row => row.breakStart === ''));
+  assert.ok(auditScheduleConfiguration(rules, { users: [{ id: 'carla', name: 'Carla' }] }).errors.some(issue =>
+    issue.code === 'missing-group' && issue.message.includes('Carla')));
+});
+
+test('o padrão habilitado não bloqueia a geração de uma turma com regras próprias', () => {
+  const group = { id: 'g', name: 'Loja', userIds: ['ana'], weekdays: [1, 2],
+    policy: { workDaysPerWeek: 2, restEveryDays: 4, hoursPerWeek: 12, shiftStart: '08:00', shiftEnd: '15:00' }, dayRules: [] };
+  const rules = { ...base, shiftEnd: '08:00', ruleGroups: [group] };
+  assert.deepEqual(auditScheduleConfiguration(rules, { users: [{ id: 'ana' }] }).errors, []);
+  assert.ok(auditScheduleConfiguration(rules, { users: [{ id: 'bia' }] }).errors.some(issue => issue.code === 'invalid-shift'));
+  const incomplete = { ...rules, companyDefaultEnabled: false, ruleGroups: [{ ...group, policy: {} }] };
+  assert.ok(auditScheduleConfiguration(incomplete).errors.some(issue => issue.code === 'incomplete-group'));
+});

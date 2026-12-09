@@ -20,9 +20,9 @@ import ScheduleCoverageApproval from './ScheduleCoverageApproval.jsx';
 import ScheduleCoverageApprovalHistory from './ScheduleCoverageApprovalHistory.jsx';
 import { buildCoverageApproval } from './scheduleCoverageApproval.js';
 import { assertSchedulePublicationSize } from './schedulePublicationLimits.js';
-import { auditScheduleConfiguration, suggestCompatibleScheduleRules } from './scheduleConfigurationAudit.js';
+import { auditScheduleConfiguration, suggestCompatibleScheduleRules, usesCompanyScheduleDefault } from './scheduleConfigurationAudit.js';
 import ScheduleShiftEditor from './ScheduleShiftEditor.jsx';
-import { normalizeScheduleShifts, validateScheduleShifts } from './scheduleShifts.js';
+import { normalizeScheduleShifts } from './scheduleShifts.js';
 import { CoverageRequirementEditor } from './ScheduleCoveragePanel.jsx';
 import { scheduleDepartmentScope, schedulePublicationDepartments, scopedScheduleSources } from './scheduleScope.js';
 import ConversationInvites from './ConversationInvites.jsx';
@@ -66,7 +66,7 @@ import { buildCoverageFirstProposal, balancePreparedScheduleProposal, analyzePro
 import { scheduleDepartmentForEmployee } from './scheduleScope.js';
 import { useScheduleWorkspace } from './useScheduleWorkspace.js';
 import { normalizeCoverageRequirements, validateCoverageRequirements } from './scheduleCoverage.js';
-import { newDayRule, normalizeRuleGroups, validateRuleGroups, buildRuleSchedule, rebalanceConsecutiveRest, scheduleRuleIssues, validateHolidayAssignments, holidayWorkTemplate, previousScheduleForDate } from './scheduleDayRules';
+import { newDayRule, normalizeRuleGroups, buildRuleSchedule, rebalanceConsecutiveRest, scheduleRuleIssues, validateHolidayAssignments, holidayWorkTemplate, previousScheduleForDate } from './scheduleDayRules';
 const WhistleblowingAdmin = lazy(() => import('./WhistleblowingAdmin.jsx'));
 const PlatformUpdates = lazy(() => import('./PlatformUpdates.jsx'));
 import { CAREER_STAGES, careerDateMs, careerFitScore, careerInterviewNeedsReview, careerIsStalled, careerStageAge, careerStageNote, countCareerCandidates, countCareerVacancyApplications, groupCareerApplications, matchesCareerOpportunity } from './careerTriage.js';
@@ -191,6 +191,7 @@ const ACCESS_MODULES = [
 const fullAccessProfile = () => ({ tabs: Object.fromEntries(ACCESS_MODULES.map(item => [item.id, item.id !== 'whistleblowing'])), canEdit: true, canManageCalendar: true, canManageScheduleRules: true, canManageActivities: true, canManageActivityTemplates: true, canViewActivityInsights: true, canPublishAbsenceForOthers: false, canViewEngagement: false });
 const DEFAULT_AUTOMATIC_SCHEDULE_RULES = {
   name: 'Regra padrão da empresa',
+  companyDefaultEnabled: true,
   workDaysPerWeek: 5,
   hoursPerWeek: 40,
   restEveryDays: 7,
@@ -221,6 +222,7 @@ const SCHEDULE_WEEKDAYS = [
 const sanitizeAutomaticScheduleRules = (value = {}) => ({
   ...DEFAULT_AUTOMATIC_SCHEDULE_RULES,
   ...value,
+  companyDefaultEnabled: value.companyDefaultEnabled !== false,
   ruleGroups: normalizeRuleGroups(value.ruleGroups),
   shifts: normalizeScheduleShifts(value.shifts),
   coverageRequirements: normalizeCoverageRequirements(value.coverageRequirements),
@@ -4972,37 +4974,18 @@ const submitPresence = async (e) => {
     if (!currentUser?.isAdmin && !currentUser?.isDeveloper && effectiveAccessProfile.canManageScheduleRules === false) {
       return triggerNotification('Seu perfil pode usar a escala, mas não pode alterar conjuntos e regras inteligentes.', 'error');
     }
-    const weeklyHours = scheduleTextToHours(automaticScheduleWeeklyHoursText);
-    if (!/^\d{1,3}:[0-5]\d$/.test(automaticScheduleWeeklyHoursText) || weeklyHours < 1 || weeklyHours > 84) {
+    const useCompanyDefault = usesCompanyScheduleDefault(automaticScheduleRules);
+    const weeklyHours = useCompanyDefault
+      ? scheduleTextToHours(automaticScheduleWeeklyHoursText) : automaticScheduleRules.hoursPerWeek;
+    if (useCompanyDefault && (!/^\d{1,3}:[0-5]\d$/.test(automaticScheduleWeeklyHoursText) || weeklyHours < 1 || weeklyHours > 84)) {
       return triggerNotification('Informe a carga semanal no formato hh:mm, entre 01:00 e 84:00.', 'error');
     }
     const normalized = sanitizeAutomaticScheduleRules({ ...automaticScheduleRules, hoursPerWeek: weeklyHours });
-    const shiftError = validateScheduleShifts(normalized.shifts, normalized.ruleGroups);
-    if (shiftError) return triggerNotification(shiftError, 'error');
-    const ruleErrors = validateRuleGroups(normalized.ruleGroups);
-    if (ruleErrors.length) return triggerNotification(ruleErrors[0], 'error');
     const configurationAudit = auditScheduleConfiguration(normalized);
     if (configurationAudit.errors.length) return triggerNotification(configurationAudit.errors[0].message, 'error');
-    const intervalMinutes = scheduleIntervalMinutes(normalized.breakStart, normalized.breakEnd);
-    if (!normalized.breakStart || !normalized.breakEnd || intervalMinutes <= 0 || intervalMinutes > 360) {
-      return triggerNotification('Informe um intervalo válido, com início e fim, de até 06:00.', 'error');
-    }
-    if (normalized.workDaysPerWeek >= normalized.restEveryDays) {
-      return triggerNotification('As regras são incompatíveis: o descanso deve ocorrer depois dos dias previstos de trabalho.', 'error');
-    }
-    if (normalized.hoursPerWeek > normalized.maxWeeklyHours) return triggerNotification('A carga semanal não pode superar o limite semanal configurado.', 'error');
-    const operationMinutes = scheduleIntervalMinutes(normalized.shiftStart, normalized.shiftEnd);
-    if (!normalized.shiftStart || !normalized.shiftEnd || operationMinutes <= intervalMinutes || !scheduleTimeWithinShift(normalized.breakStart, normalized.shiftStart, normalized.shiftEnd) || !scheduleTimeWithinShift(normalized.breakEnd, normalized.shiftStart, normalized.shiftEnd)) {
-      return triggerNotification('A saída padrão deve ser posterior à entrada e comportar o intervalo informado.', 'error');
-    }
-    if (normalized.allowedWeekdays.length < normalized.workDaysPerWeek) {
-      return triggerNotification('Libere dias da semana suficientes para a quantidade de dias trabalhados.', 'error');
-    }
-    const regularDailyHours = (operationMinutes - intervalMinutes) / 60;
-    if (regularDailyHours > normalized.maxDailyHours) return triggerNotification('A jornada padrão supera o limite diário configurado.', 'error');
     const nextVersion = Number(automaticScheduleRules.version || 1) + 1;
     const savedAt = Date.now();
-    const persisted = { ...normalized, version: nextVersion, versionHistory: [...(normalized.versionHistory || []), { version: nextVersion, savedAt, savedBy: currentUser.name, summary: `${normalized.workDaysPerWeek} dias · ${scheduleDurationToText(normalized.hoursPerWeek)}h semanais · descanso mínimo ${normalized.minRestHours}h` }].slice(-12) };
+    const persisted = { ...normalized, version: nextVersion, versionHistory: [...(normalized.versionHistory || []), { version: nextVersion, savedAt, savedBy: currentUser.name, summary: useCompanyDefault ? `${normalized.workDaysPerWeek} dias · ${scheduleDurationToText(normalized.hoursPerWeek)}h semanais · descanso mínimo ${normalized.minRestHours}h` : 'Jornadas definidas pelas turmas' }].slice(-12) };
     if (!window.confirm('Salvar as regras de jornada da empresa para as próximas escalas?')) return;
     setIsSavingScheduleRules(true);
     const saved = await saveDoc('settings', 'schedule-rules', {
@@ -5113,32 +5096,29 @@ const submitPresence = async (e) => {
       triggerNotification('Informe um período válido para gerar a sugestão.', 'error');
       return;
     }
-    const targets = scheduleScope.employees.filter(user => bulkSchedule.userIds.includes(user.id));
+    const targets = automaticScheduleTargets;
     if (!targets.length) return triggerNotification('Selecione pelo menos um colaborador.', 'error');
     const dayCount = civilDateDaysInclusive(bulkSchedule.startDate, bulkSchedule.endDate);
     if (!dayCount || dayCount > 31) return triggerNotification('Para revisar a sugestão com clareza, gere no máximo 31 dias por vez.', 'error');
     const workDays = Math.max(1, Math.min(7, Number(automaticScheduleRules.workDaysPerWeek) || 5));
     const restEvery = Math.max(2, Math.min(14, Number(automaticScheduleRules.restEveryDays) || 7));
-    if (!/^\d{1,3}:[0-5]\d$/.test(automaticScheduleWeeklyHoursText)) return triggerNotification('Informe a carga semanal no formato hh:mm antes de gerar a escala.', 'error');
+    const useCompanyDefault = usesCompanyScheduleDefault(automaticScheduleRules, targets);
+    const inputHours = scheduleTextToHours(automaticScheduleWeeklyHoursText);
+    if (useCompanyDefault && (!/^\d{1,3}:[0-5]\d$/.test(automaticScheduleWeeklyHoursText) || inputHours < 1 || inputHours > 84)) {
+      return triggerNotification('Informe a carga semanal no formato hh:mm, entre 01:00 e 84:00.', 'error');
+    }
     const weeklyHours = Math.max(1, Math.min(84, scheduleTextToHours(automaticScheduleWeeklyHoursText) || Number(automaticScheduleRules.hoursPerWeek) || 40));
-    const configurationAudit = auditScheduleConfiguration({ ...automaticScheduleRules, hoursPerWeek: weeklyHours });
+    const configurationAudit = auditScheduleConfiguration({ ...automaticScheduleRules, hoursPerWeek: weeklyHours }, { users: targets });
     if (configurationAudit.errors.length) {
       if (canConfigureScheduleRules) setAutomaticScheduleRuleTab('rules');
       return triggerNotification(configurationAudit.errors[0].message, 'error');
     }
     const breakMinutes = scheduleIntervalMinutes(automaticScheduleRules.breakStart, automaticScheduleRules.breakEnd);
-    if (breakMinutes <= 0 || breakMinutes > 360) return triggerNotification('Defina um intervalo válido, com horário de início e fim, antes de gerar a escala.', 'error');
-    if (workDays >= restEvery) return triggerNotification('As regras são incompatíveis: reduza os dias trabalhados ou aumente o intervalo de descanso.', 'error');
     const allowedWeekdays = new Set(automaticScheduleRules.allowedWeekdays || []);
-    if (allowedWeekdays.size < workDays) return triggerNotification('Selecione dias da semana suficientes para cumprir os dias de trabalho definidos.', 'error');
     const allDays = Array.from({ length: dayCount }, (_, index) => civilDateShift(bulkSchedule.startDate, { days: index }));
     const holidayDates = new Set(calendarEvents.filter(event => normalizedText(`${event.type || ''} ${event.title || ''}`).includes('feriado')).map(event => event.date));
     const holidayError = validateHolidayAssignments(automaticScheduleHolidayAssignments, allDays.filter(date => holidayDates.has(date)), targets.map(user => String(user.id)));
     if (holidayError) return triggerNotification(holidayError, 'error');
-    const shiftError = validateScheduleShifts(automaticScheduleRules.shifts || [], automaticScheduleRules.ruleGroups || []);
-    if (shiftError) return triggerNotification(shiftError, 'error');
-    const ruleErrors = validateRuleGroups(automaticScheduleRules.ruleGroups || []);
-    if (ruleErrors.length) return triggerNotification(ruleErrors[0], 'error');
     if (automaticScheduleRules.ruleGroups?.length || automaticScheduleRules.shifts?.length || automaticScheduleRules.coverageRequirements?.length || allDays.some(date => holidayDates.has(date))) {
       const proposal = buildRuleSchedule({ dates: allDays, users: targets, rules: { ...automaticScheduleRules, hoursPerWeek: weeklyHours, holidayAssignments: automaticScheduleHolidayAssignments }, holidays: [...holidayDates], history: workSchedules, getDepartment: user => scheduleDepartmentForEmployee(user, scheduleScope, getUserDepts) });
       finishAutomaticScheduleGeneration(proposal, allDays);
@@ -6741,7 +6721,10 @@ try {
     return { userId, userName: rows[0]?.userName || '', ...totals, target, balance: total - target, total, projectedOvertime: Math.max(0, total - target), missingHours: Math.max(0, target - total) };
   }).sort((a, b) => a.userName.localeCompare(b.userName, 'pt-BR'));
   const automaticScheduleDetectedHolidays = calendarEvents.filter(event => event.date >= bulkSchedule.startDate && event.date <= bulkSchedule.endDate && normalizedText(`${event.type || ''} ${event.title || ''}`).includes('feriado')).sort((a, b) => a.date.localeCompare(b.date));
-  const automaticScheduleConfigurationAudit = auditScheduleConfiguration({ ...automaticScheduleRules, hoursPerWeek: scheduleTextToHours(automaticScheduleWeeklyHoursText) || automaticScheduleRules.hoursPerWeek });
+  const automaticScheduleTargets = scheduleScope.employees.filter(user => bulkSchedule.userIds.some(id => String(id) === String(user.id)));
+  const automaticScheduleRulesForAudit = { ...automaticScheduleRules, hoursPerWeek: scheduleTextToHours(automaticScheduleWeeklyHoursText) || automaticScheduleRules.hoursPerWeek };
+  const automaticScheduleConfigurationAudit = auditScheduleConfiguration(automaticScheduleRulesForAudit);
+  const automaticScheduleTargetAudit = auditScheduleConfiguration(automaticScheduleRulesForAudit, { users: automaticScheduleTargets });
   const automaticScheduleCoverage = analyzeProposalCoverage(automaticScheduleProposal, scheduleScopedCoverageRequirements, schedulePlanningContext());
   const automaticScheduleIssues = [
     ...scheduleRuleIssues(automaticScheduleProposal, workSchedules),
@@ -13700,16 +13683,26 @@ const handleDownload = async (fileUrl, fileName) => {
                 {automaticScheduleRuleTab === 'rules' && canConfigureScheduleRules ? <div className="space-y-4 p-4">
                   <ScheduleConfigurationAudit audit={automaticScheduleConfigurationAudit} onApplySuggestion={() => { const suggested = suggestCompatibleScheduleRules({ ...automaticScheduleRules, hoursPerWeek: scheduleTextToHours(automaticScheduleWeeklyHoursText) || automaticScheduleRules.hoursPerWeek }); setAutomaticScheduleRules(suggested); setAutomaticScheduleWeeklyHoursText(scheduleDurationToText(suggested.hoursPerWeek)); setAutomaticScheduleProposal([]); triggerNotification('Sugestão aplicada sem elevar os limites de jornada. Confira os conflitos restantes antes de salvar.'); }} />
                   <ScheduleShiftEditor shifts={automaticScheduleRules.shifts || []} groups={automaticScheduleRules.ruleGroups || []} onChange={shifts => { setAutomaticScheduleRules(previous => ({ ...previous, shifts })); setAutomaticScheduleProposal([]); }} />
+                  <label className="flex items-start gap-3 rounded-xl border border-cyan-200 bg-cyan-50 p-3 text-xs text-cyan-950">
+                    <input type="checkbox" className="mt-0.5" checked={automaticScheduleRules.companyDefaultEnabled} onChange={event => {
+                      setAutomaticScheduleRules(previous => ({ ...previous, companyDefaultEnabled: event.target.checked }));
+                      setAutomaticScheduleProposal([]);
+                    }} />
+                    <span><strong className="block">Usar regra padrão da empresa</strong><span className="mt-1 block text-cyan-800">{automaticScheduleRules.companyDefaultEnabled
+                      ? 'Preenche os campos de jornada que estiverem em branco nas turmas.'
+                      : 'Cada turma usa os próprios dias e horários. Vincule os colaboradores a uma turma para gerar a escala automática.'}</span></span>
+                  </label>
                   <ScheduleRuleEditor baseRules={automaticScheduleRules} key={`${automaticScheduleEditorFocus?.groupId || ''}|${automaticScheduleEditorFocus?.ruleId || 'editor'}`} initialGroupId={automaticScheduleEditorFocus?.groupId} initialRuleId={automaticScheduleEditorFocus?.ruleId} shifts={automaticScheduleRules.shifts || []} groups={automaticScheduleRules.ruleGroups || []} employees={scheduleScope.employees} departments={scheduleScope.departments} onChange={ruleGroups => { setAutomaticScheduleRules(previous => ({ ...previous, ruleGroups })); setAutomaticScheduleProposal([]); }} />
                   <details className="rounded-xl border border-slate-200 p-3"><summary className="cursor-pointer text-xs font-bold text-slate-700">Exceções e vínculo individual</summary><div className="mt-3 space-y-3">
-                  <div className="rounded-xl border border-cyan-200 bg-cyan-50 p-3"><h5 className="text-xs font-bold text-cyan-950">Conjunto de cada colaborador</h5><p className="mt-1 text-[11px] text-cyan-800">Escolha o conjunto que define os dias, folgas e jornadas especiais de cada pessoa.</p><div className="mt-3 grid max-h-64 gap-3 overflow-auto sm:grid-cols-2">{scheduleScope.employees.map(user => <label key={user.id} className="text-xs font-bold text-slate-700">{user.name}<select className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2 text-xs" value={(automaticScheduleRules.ruleGroups || []).find(group => group.userIds.includes(String(user.id)))?.id || ''} onChange={event => { const targetGroup = event.target.value; setAutomaticScheduleRules(previous => ({ ...previous, ruleGroups: (previous.ruleGroups || []).map(group => ({ ...group, userIds: group.id === targetGroup ? [...new Set([...group.userIds, String(user.id)])] : group.userIds.filter(id => id !== String(user.id)) })) })); setAutomaticScheduleProposal([]); }}><option value="">Padrão da empresa</option>{(automaticScheduleRules.ruleGroups || []).map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label>)}</div></div>
+                  <div className="rounded-xl border border-cyan-200 bg-cyan-50 p-3"><h5 className="text-xs font-bold text-cyan-950">Conjunto de cada colaborador</h5><p className="mt-1 text-[11px] text-cyan-800">Escolha o conjunto que define os dias, folgas e jornadas especiais de cada pessoa.</p><div className="mt-3 grid max-h-64 gap-3 overflow-auto sm:grid-cols-2">{scheduleScope.employees.map(user => <label key={user.id} className="text-xs font-bold text-slate-700">{user.name}<select className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2 text-xs" value={(automaticScheduleRules.ruleGroups || []).find(group => group.userIds.includes(String(user.id)))?.id || ''} onChange={event => { const targetGroup = event.target.value; setAutomaticScheduleRules(previous => ({ ...previous, ruleGroups: (previous.ruleGroups || []).map(group => ({ ...group, userIds: group.id === targetGroup ? [...new Set([...group.userIds, String(user.id)])] : group.userIds.filter(id => id !== String(user.id)) })) })); setAutomaticScheduleProposal([]); }}><option value="">{automaticScheduleRules.companyDefaultEnabled ? 'Padrão da empresa' : 'Sem turma'}</option>{(automaticScheduleRules.ruleGroups || []).map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label>)}</div></div>
                   <div className="rounded-xl border border-emerald-100 bg-emerald-50 p-3"><strong className="text-[11px] text-emerald-950">Ajustes individuais da jornada base</strong><p className="mt-1 text-[9px] leading-4 text-emerald-800">Estes horários ajustam a jornada base da pessoa. Para folgas, revezamentos ou mudanças em qualquer dia, use as regras individuais dentro do conjunto.</p></div>
                   <div className="max-h-[390px] overflow-auto rounded-xl border border-slate-200 bg-white"><table className="w-full min-w-[720px] text-left text-[10px]"><thead className="sticky top-0 z-10 bg-slate-100 text-slate-600"><tr><th className="px-3 py-2.5">Colaborador</th><th className="px-2 py-2.5">Entrada própria</th><th className="px-2 py-2.5">Saída nos dias comuns</th><th className="px-2 py-2.5">Saída no sábado</th><th className="px-3 py-2.5 text-right">Ação</th></tr></thead><tbody>{bulkScheduleVisibleEmployees.filter(user => bulkSchedule.userIds.some(id => String(id) === String(user.id))).map(user => { const override = automaticScheduleRules.employeeOverrides?.[user.id] || {}; const updateOverride = changes => setAutomaticScheduleRules(previous => ({ ...previous, employeeOverrides: { ...(previous.employeeOverrides || {}), [user.id]: { ...(previous.employeeOverrides?.[user.id] || {}), ...changes } } })); return <tr key={user.id} className="border-t border-slate-100"><td className="px-3 py-2.5"><strong className="block text-slate-800">{user.name}</strong><span className="text-[8px] text-slate-400">{scheduleScope.departments.find(dept => dept.id === getUserDepts(user)[0])?.name || user.role}</span></td><td className="px-2 py-2"><input type="time" value={override.shiftStart || ''} onChange={event => updateOverride({ shiftStart: event.target.value })} className="w-[110px] rounded-lg border border-slate-200 px-2 py-2" /><span className="ml-2 text-[8px] text-slate-400">padrão {automaticScheduleRules.shiftStart}</span></td><td className="px-2 py-2"><input type="time" value={override.shiftEnd || ''} onChange={event => updateOverride({ shiftEnd: event.target.value })} className="w-[110px] rounded-lg border border-slate-200 px-2 py-2" /><span className="ml-2 text-[8px] text-slate-400">padrão {automaticScheduleRules.shiftEnd}</span></td><td className="px-2 py-2"><input type="time" value={override.saturdayEnd || ''} onChange={event => updateOverride({ saturdayEnd: event.target.value })} className="w-[110px] rounded-lg border border-slate-200 px-2 py-2" /><span className="ml-2 text-[8px] text-slate-400">vazio = saída comum</span></td><td className="px-3 py-2 text-right"><button type="button" onClick={() => setAutomaticScheduleRules(previous => { const employeeOverrides = { ...(previous.employeeOverrides || {}) }; delete employeeOverrides[user.id]; return { ...previous, employeeOverrides }; })} className="rounded-lg border border-slate-200 px-2.5 py-2 font-bold text-slate-500 hover:bg-slate-50">Usar padrão</button></td></tr>; })}</tbody></table></div>
                   <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white/80 p-3 sm:flex-row sm:items-center sm:justify-between"><p className="text-[9px] leading-4 text-slate-500">As exceções ficam vinculadas ao colaborador e serão reutilizadas nas próximas escalas.</p><button type="button" disabled={isSavingScheduleRules} onClick={saveAutomaticScheduleRules} className="rounded-xl bg-emerald-800 px-4 py-2.5 text-xs font-bold text-white disabled:opacity-60">{isSavingScheduleRules ? 'Salvando...' : 'Salvar exceções'}</button></div>
                   </div></details>
-                  <details className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3"><summary className="cursor-pointer text-xs font-bold text-slate-800">Base da empresa e opções avançadas</summary>
+                  <details className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3"><summary className="cursor-pointer text-xs font-bold text-slate-800">Regra padrão e opções avançadas</summary>
                   <p className="text-xs leading-5 text-slate-600">Esta base preenche apenas os campos não definidos na turma ou na pessoa. Configure o trabalho habitual em “Turmas e regras”. Limites são conferências de segurança e podem bloquear uma jornada incompatível.</p>
-                  <h5 className="text-xs font-extrabold text-slate-800">Jornada para quem herda a base da empresa</h5>
+                  <fieldset disabled={!automaticScheduleRules.companyDefaultEnabled} className="space-y-3 disabled:opacity-50">
+                  <legend className="text-xs font-extrabold text-slate-800">Jornada padrão</legend>
                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                     <label className="text-[9px] font-bold uppercase text-slate-600 sm:col-span-2">Nome desta política<input maxLength="80" value={automaticScheduleRules.name} onChange={event => setAutomaticScheduleRules(previous => ({ ...previous, name: event.target.value }))} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs text-slate-800" placeholder="Ex.: Escala padrão da loja" /></label>
                     <label className="text-[9px] font-bold uppercase text-slate-600">Dias de trabalho por semana<input type="number" min="1" max="7" value={automaticScheduleRules.workDaysPerWeek} onChange={event => setAutomaticScheduleRules(previous => ({ ...previous, workDaysPerWeek: event.target.value }))} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs text-slate-800" /></label>
@@ -13720,6 +13713,7 @@ const handleDownload = async (fileUrl, fileName) => {
                     <label className="text-[9px] font-bold uppercase text-slate-600">Início do intervalo<input type="time" value={automaticScheduleRules.breakStart} onChange={event => setAutomaticScheduleRules(previous => ({ ...previous, breakStart: event.target.value }))} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs text-slate-800" /></label>
                     <label className="text-[9px] font-bold uppercase text-slate-600">Fim do intervalo<input type="time" value={automaticScheduleRules.breakEnd} onChange={event => setAutomaticScheduleRules(previous => ({ ...previous, breakEnd: event.target.value }))} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs text-slate-800" /></label>
                   </div>
+                  </fieldset>
                   <h5 className="text-xs font-bold text-slate-800">Limites de validação · não alteram o turno</h5>
                   <div className="grid gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:grid-cols-2 lg:grid-cols-5">
                     <label className="text-[9px] font-bold uppercase text-slate-600">Descanso entre jornadas (h)<input type="number" min="0" max="24" step="0.5" value={automaticScheduleRules.minRestHours} onChange={event => setAutomaticScheduleRules(previous => ({ ...previous, minRestHours: event.target.value }))} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs"/></label>
@@ -13732,7 +13726,7 @@ const handleDownload = async (fileUrl, fileName) => {
                   <div className="rounded-xl border border-slate-200 bg-white/80 p-3"><div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between"><div><strong className="text-[10px] text-slate-800">Dias padrão para turmas sem dias próprios</strong><p className="text-[9px] leading-4 text-slate-500">As folgas serão distribuídas entre os dias liberados, em rodízio por colaborador.</p></div><span className="text-[9px] font-bold text-slate-500">{automaticScheduleRules.allowedWeekdays.length} dia(s) liberado(s)</span></div><div className="mt-3 grid grid-cols-4 gap-2 sm:grid-cols-7">{SCHEDULE_WEEKDAYS.map(day => { const active = automaticScheduleRules.allowedWeekdays.includes(day.value); return <button type="button" key={day.value} onClick={() => setAutomaticScheduleRules(previous => ({ ...previous, allowedWeekdays: active ? previous.allowedWeekdays.filter(value => value !== day.value) : [...previous.allowedWeekdays, day.value].sort() }))} className={`rounded-lg border px-2 py-2 text-[10px] font-black ${active ? 'border-cyan-300 bg-cyan-700 text-white' : 'border-slate-200 bg-slate-50 text-slate-400'}`}>{day.label}</button>; })}</div></div>
                   <div className="grid gap-3 sm:grid-cols-3">
                     <label className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 ${automaticScheduleRules.holidaysCountAsRest ? 'border-amber-200 bg-amber-50' : 'border-slate-200 bg-white'}`}><input type="checkbox" checked={automaticScheduleRules.holidaysCountAsRest} onChange={event => setAutomaticScheduleRules(previous => ({ ...previous, holidaysCountAsRest: event.target.checked }))} className="mt-0.5 accent-amber-700" /><span><strong className="block text-[10px] text-slate-800">Feriado conta como descanso</strong><small className="mt-0.5 block text-[9px] leading-4 text-slate-500">Ativo: feriado é folga por padrão. Desativado: segue a escala normal. Na geração, você pode escolher individualmente quem trabalha em cada feriado.</small></span></label>
-                    <label className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 ${automaticScheduleRules.reuseLastSchedule ? 'border-emerald-200 bg-emerald-50' : 'border-slate-200 bg-white'}`}><input type="checkbox" checked={automaticScheduleRules.reuseLastSchedule} onChange={event => setAutomaticScheduleRules(previous => ({ ...previous, reuseLastSchedule: event.target.checked }))} className="mt-0.5 accent-emerald-700" /><span><strong className="block text-[10px] text-slate-800">Reutilizar o último padrão individual</strong><small className="mt-0.5 block text-[9px] leading-4 text-slate-500">Mantém entrada, saída e intervalo usados anteriormente por cada colaborador. Horas extras não são copiadas.</small></span></label>
+                    <label className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 ${automaticScheduleRules.reuseLastSchedule ? 'border-emerald-200 bg-emerald-50' : 'border-slate-200 bg-white'}`}><input type="checkbox" disabled={!automaticScheduleRules.companyDefaultEnabled} checked={automaticScheduleRules.companyDefaultEnabled && automaticScheduleRules.reuseLastSchedule} onChange={event => setAutomaticScheduleRules(previous => ({ ...previous, reuseLastSchedule: event.target.checked }))} className="mt-0.5 accent-emerald-700" /><span><strong className="block text-[10px] text-slate-800">Reutilizar o último padrão individual</strong><small className="mt-0.5 block text-[9px] leading-4 text-slate-500">Mantém entrada, saída e intervalo usados anteriormente por cada colaborador. Horas extras não são copiadas.</small></span></label>
                     <label className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 ${automaticScheduleRules.calculateExtraAutomatically ? 'border-violet-200 bg-violet-50' : 'border-slate-200 bg-white'}`}><input type="checkbox" disabled={Boolean(automaticScheduleRules.ruleGroups?.length)} checked={!automaticScheduleRules.ruleGroups?.length && automaticScheduleRules.calculateExtraAutomatically} onChange={event => setAutomaticScheduleRules(previous => ({ ...previous, calculateExtraAutomatically: event.target.checked }))} className="mt-0.5 accent-violet-700" /><span><strong className="block text-[10px] text-slate-800">Calcular complemento automaticamente</strong><small className="mt-0.5 block text-[9px] leading-4 text-slate-500">Se a jornada prevista ficar abaixo da carga semanal, o saldo é sugerido como hora extra para revisão.</small></span></label>
                   </div>
                   </details>
@@ -13747,7 +13741,7 @@ const handleDownload = async (fileUrl, fileName) => {
                   <CoverageRequirementEditor embedded requirements={scheduleScopedCoverageRequirements} departments={scheduleScope.departments} canConfigure={canConfigureScheduleRules} onSave={saveScheduleCoverageRequirements} defaultDepartment={scheduleScope.departmentIds[0] || 'all'} ready={scheduleCoverageReady} error="" />
                 </div> : <div className="space-y-4 p-4">
                   {!canConfigureScheduleRules && <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-900"><strong className="block">Uso liberado; configuração protegida</strong>Você pode simular e publicar a escala com as regras existentes. A alteração de conjuntos, jornadas e exceções depende da permissão “Configurar regras da escala inteligente”.</div>}
-                  <ScheduleConfigurationAudit compact audit={automaticScheduleConfigurationAudit} />
+                  <ScheduleConfigurationAudit compact audit={automaticScheduleTargetAudit} />
                   <div className="grid gap-3 rounded-xl border border-cyan-100 bg-white/80 p-3 sm:grid-cols-3"><label className="text-[9px] font-bold uppercase text-slate-600">Início do planejamento<input required type="date" value={bulkSchedule.startDate} onChange={event => { setBulkSchedule(previous => ({ ...previous, startDate: event.target.value })); setAutomaticScheduleProposal([]); }} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs text-slate-800" /></label><label className="text-[9px] font-bold uppercase text-slate-600">Fim do planejamento<input required type="date" value={bulkSchedule.endDate} onChange={event => { setBulkSchedule(previous => ({ ...previous, endDate: event.target.value })); setAutomaticScheduleProposal([]); }} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs text-slate-800" /></label><div className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2"><span className="text-[9px] font-bold uppercase text-slate-500">Equipe selecionada</span><strong className="mt-1 block text-lg text-slate-900">{bulkSchedule.userIds.length}</strong><small className="text-[9px] text-slate-500">{automaticScheduleRules.reuseLastSchedule ? `${automaticScheduleReusablePatterns} com padrão anterior encontrado` : 'Uso do padrão anterior desativado'}</small></div></div>
                   <div className="grid gap-3 sm:grid-cols-3"><div className="rounded-xl border border-blue-100 bg-blue-50 p-3"><span className="text-[9px] font-black uppercase text-blue-700">Jornada base</span><strong className="mt-1 block text-xs text-slate-900">Entrada até saída prevista</strong><p className="mt-1 text-[9px] leading-4 text-slate-500">É o tempo regular de trabalho, já descontando o intervalo.</p></div><div className="rounded-xl border border-violet-100 bg-violet-50 p-3"><span className="text-[9px] font-black uppercase text-violet-700">Hora extra</span><strong className="mt-1 block text-xs text-slate-900">Tempo adicional do dia</strong><p className="mt-1 text-[9px] leading-4 text-slate-500">É somada depois da saída base e altera somente a saída final.</p></div><div className="rounded-xl border border-emerald-100 bg-emerald-50 p-3"><span className="text-[9px] font-black uppercase text-emerald-700">Carga total</span><strong className="mt-1 block text-xs text-slate-900">Base + extra</strong><p className="mt-1 text-[9px] leading-4 text-slate-500">Todos os totais são exibidos no padrão hh:mm.</p></div></div>
                   <div className="flex flex-col gap-3 rounded-xl border border-amber-100 bg-white/80 p-3 sm:flex-row sm:items-center sm:justify-between"><div><strong className="text-[10px] text-amber-950">Feriados do período</strong><p className="mt-0.5 text-[10px] leading-4 text-slate-600">São os dias cadastrados no calendário como “Feriado”.</p></div><span className={`shrink-0 rounded-full px-2.5 py-1 text-[9px] font-black ${automaticScheduleDetectedHolidays.length ? 'bg-amber-100 text-amber-900' : 'bg-slate-100 text-slate-500'}`}>{automaticScheduleDetectedHolidays.length ? `${automaticScheduleDetectedHolidays.length} detectado(s)` : 'Nenhum detectado'}</span></div>
