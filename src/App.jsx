@@ -1775,6 +1775,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
     return true;
   };
 
+  const [pointNavigation, setPointNavigation] = useState(null);
   const [pointReminderLaunch, setPointReminderLaunch] = useState(0);
   const openPointFromReminder = useEffectEvent(() => {
     setPointNavigation(null);
@@ -2245,6 +2246,11 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
 
     return () => unsubscribe();
   }, [restartWorkspace, sessionStartupAttempt, workspace.version]);
+
+  const getCompaniesCollection = () => collection(db, 'artifacts', appId, 'public', 'data', 'companies');
+  const getTenantCollection = (name) => activeCompany
+    ? collection(db, 'artifacts', appId, 'public', 'data', 'companies', activeCompany.id, name)
+    : null;
 
   useEffect(() => {
     if (!isFirebaseAvailable || !dbUser || !currentUser?.isDeveloper) return;
@@ -2986,11 +2992,6 @@ const getStatusEmTempoReal = (colaborador) => {
       if (input) input.value = '';
     }
   };
-
-  const getCompaniesCollection = () => collection(db, 'artifacts', appId, 'public', 'data', 'companies');
-  const getTenantCollection = (name) => activeCompany
-    ? collection(db, 'artifacts', appId, 'public', 'data', 'companies', activeCompany.id, name)
-    : null;
 
   const recordAuditEvent = async ({ action, collectionName, documentId, fields = [] }) => {
     if (!isFirebaseAvailable || !dbUser || !activeCompany?.id || collectionName === 'auditLogs') return;
@@ -8478,7 +8479,6 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
   const openCareerInterview = application => setCareerInterviewDraft({ application, companyId: activeCompany.id, uid: dbUser?.uid });
   const careerAgendaState = careerAgendaLoad?.companyId === activeCompany?.id && careerAgendaLoad?.uid === dbUser?.uid
     ? careerAgendaLoad?.state : 'loading';
-  const [pointNavigation, setPointNavigation] = useState(null);
   const pointContext = pointNavigation?.company === timePilotCompany && pointNavigation?.uid === dbUser?.uid ? pointNavigation : null;
   const openPoint = employee => {
     if (!canUsePersonnel || !canOpenModule('time-pilot') || !employeesList.some(person => person.id === employee && !person.isDeveloper)) return;

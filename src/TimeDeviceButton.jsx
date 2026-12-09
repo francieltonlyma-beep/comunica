@@ -52,7 +52,7 @@ export default function TimeDeviceButton({ functionsClient, company, busy, save,
 
   return <div className="mt-6 space-y-2">
     <button type="button" className={`${primary} mx-auto block min-h-16 w-full max-w-sm rounded-2xl text-lg shadow-md`}
-      disabled={busy || !available} onClick={prepare}>{busy ? 'Processando…' : 'Bater ponto de teste'}</button>
+      disabled={busy || !available} onClick={prepare}>{busy ? 'Processando…' : 'Bater ponto'}</button>
     {available === false && <p className="text-xs text-slate-600">O desbloqueio do aparelho está indisponível neste navegador. Use um navegador compatível ou solicite a batida manual.</p>}
     {available && <button type="button" className="text-xs underline" disabled={busy} onClick={() => {
       if (!window.confirm('Desvincular sua chave de ponto neste endereço? No próximo registro, você vai cadastrar outra.')) return;
