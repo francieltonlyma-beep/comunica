@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { collection, onSnapshot } from 'firebase/firestore';
 import PurchaseSelect from './PurchaseSelect.jsx';
-import { emptyPayroll, payrollDisplayLabel, payrollFields, payrollOutsideTotals, payrollPaymentFields, payrollRevisionChanges, payrollTotals, validPayroll } from './payrollModel.js';
+import { emptyPayroll, payrollDisplayLabel, payrollFields, payrollNature, payrollOutsideTotals, payrollPaymentFields, payrollRevisionChanges, payrollTotals, validPayroll } from './payrollModel.js';
+import { buildPayrollReferences, formatPayrollReference, payrollReferenceChanges, payrollReferenceDrafts, payrollReferenceUnits } from './payrollReferences.js';
 import { savePayrollRevision } from './payrollPersistence.js';
 import { payrollWorkbook } from './payrollExcel.js';
 import { saveReportWorkbook } from './reportWorkbook.js';
@@ -20,7 +21,7 @@ const views = [
   ['batch', 'Conferir folha da equipe'],
 ];
 const secondaryButton = 'rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-800 disabled:opacity-50 dark:border-slate-600 dark:text-slate-100';
-const primary = { earning: ['base', 'functionBonus', 'commission', 'award'], deduction: ['absence', 'transport', 'advance', 'inss', 'irrf'], employer: ['fgts', 'employerInss'], reference: ['inssBase', 'fgtsBase', 'irrfBase'], outside: ['outsideBase', 'outsidePay', 'outsideAdvance', 'outsideDeduction'], payment: payrollPaymentFields.map(([key]) => key) };
+const primary = { earning: ['base', 'functionBonus', 'commission', 'award', 'sunday', 'holiday'], deduction: ['absence', 'transport', 'advance', 'inss', 'irrf'], employer: ['fgts', 'employerInss'], reference: ['inssBase', 'fgtsBase', 'irrfBase'], outside: ['outsideBase', 'outsidePay', 'outsideAdvance', 'outsideDeduction'], payment: payrollPaymentFields.map(([key]) => key) };
 const fieldClass = 'block w-full rounded-xl border border-slate-300 bg-white p-2 text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-white';
 const validField = (key, value) => validPayroll({ ...emptyPayroll, [key]: value });
 const normalizeAmount = input => {
@@ -37,6 +38,8 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
   const [exporting, setExporting] = useState(false);
   const [salaryChanges, setSalaryChanges] = useState([]);
   const [values, setValues] = useState({ ...emptyPayroll });
+  const [referenceDrafts, setReferenceDrafts] = useState({});
+  const [referenceMode, setReferenceMode] = useState({});
   const [note, setNote] = useState('');
   const [changeReason, setChangeReason] = useState('');
   const [baseRevision, setBaseRevision] = useState(0);
@@ -59,6 +62,7 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
       if (current.person && !current.dirty) {
         const saved = nextRecords[`${current.person}_${current.month}`];
         setValues({ ...emptyPayroll, ...saved?.values });
+        setReferenceDrafts(payrollReferenceDrafts(saved?.references));
         setNote(saved?.note || '');
         setBaseRevision(saved?.revision || 0);
         setChangeReason('');
@@ -76,6 +80,8 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
     setPerson(nextPerson);
     setMonth(nextMonth);
     setValues({ ...emptyPayroll, ...saved?.values });
+    setReferenceDrafts(payrollReferenceDrafts(saved?.references));
+    setReferenceMode({});
     setNote(saved?.note || '');
     setBaseRevision(saved?.revision || 0);
     setChangeReason('');
@@ -96,11 +102,12 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
 
   const totals = payrollTotals(values);
   const outside = payrollOutsideTotals(values, totals);
-  const changedRubrics = selected ? payrollRevisionChanges(selected.values, values) : [];
+  const { references, invalid: invalidReferences } = buildPayrollReferences(referenceDrafts);
+  const changedRubrics = selected ? [...payrollRevisionChanges(selected.values, values), ...payrollReferenceChanges(selected.references, references)] : [];
   const historyByRevision = new Map(history.map(item => [item.revision, item]));
   const group = groups[step][0];
   const fields = payrollFields.filter(([, , kind]) => kind === group);
-  const visibleFields = showAll ? fields : fields.filter(([key]) => primary[group].includes(key) || (values[key] ?? '') !== '');
+  const visibleFields = showAll ? fields : fields.filter(([key]) => primary[group].includes(key) || (values[key] ?? '') !== '' || referenceDrafts[key] || referenceMode[key]);
   const hiddenCount = fields.length - visibleFields.length;
   const invalidFields = payrollFields.filter(([key]) => !validField(key, values[key])).map(([, label]) => label);
   const salary = salaryChanges.filter(item => item.person === person && item.effective < `${month}-32`)
@@ -124,13 +131,13 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
   }
   async function save(event) {
     event.preventDefault();
-    if (!canEdit || !validPayroll(values) || totals.net < 0 || busy) {
-      setStatus(invalidFields.length ? `Corrija os valores de: ${invalidFields.join(', ')}.` : 'Confira o período e os valores. O líquido não pode ser negativo.'); return;
+    if (!canEdit || !validPayroll(values) || invalidReferences.length > 0 || totals.net < 0 || busy) {
+      setStatus(invalidReferences.length ? `Corrija as referências de: ${invalidReferences.join(', ')}.` : invalidFields.length ? `Corrija os valores de: ${invalidFields.join(', ')}.` : 'Confira o período e os valores. O líquido não pode ser negativo.'); return;
     }
     if (!window.confirm(`Salvar apuração de ${employee.name} para ${month.split('-').reverse().join('/')}?`)) return;
     setBusy(true);
     try {
-      await savePayrollRevision({ db, company, uid, person, month, baseRevision, values, note, changeReason });
+      await savePayrollRevision({ db, company, uid, person, month, baseRevision, values, references, note, changeReason });
       setBaseRevision(baseRevision + 1);
       setChangeReason('');
       setDirty(false);
@@ -210,16 +217,50 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
           className={`rounded-lg px-1 py-2 text-xs font-semibold sm:text-sm ${step === index ? 'bg-blue-800 text-white' : 'text-slate-700 dark:text-slate-200'}`}>{title}</button>)}
       </nav>
       <fieldset className="rounded-xl border border-slate-200 p-3 dark:border-slate-700"><legend className="px-2 font-semibold">{groups[step][1]}</legend>
-        <p className="mb-3 text-sm text-slate-600 dark:text-slate-300">Valores em reais. Deixe em branco o que não se aplica.</p>
+        <p className="mb-3 text-sm text-slate-600 dark:text-slate-300">Só os valores em reais entram nos totais. Use Referência para registrar a quantidade ou o percentual do contracheque, sem alterar o valor da rubrica.</p>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {visibleFields.map(([key, label, type]) => <label key={key} className="block text-sm font-medium">{payrollDisplayLabel(key, label, type)}
-            <input type="text" inputMode="decimal" autoComplete="off" placeholder="0,00" value={values[key] ?? ''}
-              aria-invalid={!validField(key, values[key])} onChange={e => {
-                setValues(current => ({ ...current, [key]: normalizeAmount(e.target.value) }));
-                setDirty(true);
-                setStatus('');
-              }} className={`${fieldClass} mt-1 tabular-nums`} />
-          </label>)}
+          {visibleFields.map(([key, label, type]) => {
+            const supportsReference = ['earning', 'deduction', 'employer'].includes(type);
+            const editingReference = supportsReference && (referenceMode[key] ?? Boolean(referenceDrafts[key]?.value));
+            const reference = referenceDrafts[key] || { unit: 'days', value: '' };
+            const nature = payrollNature(key, type);
+            const onReference = patch => {
+              setReferenceDrafts(current => ({ ...current, [key]: { ...reference, ...patch } }));
+              setDirty(true);
+              setStatus('');
+            };
+            return <div key={key} className="space-y-1 rounded-lg border border-slate-200 p-2 dark:border-slate-700">
+              <div className="flex flex-wrap items-baseline justify-between gap-1">
+                <label htmlFor={`rubric-${key}`} className="text-sm font-medium">{editingReference
+                  ? `${label} · Referência${nature ? ` (${nature})` : ''}` : payrollDisplayLabel(key, label, type)}</label>
+                {supportsReference && <button type="button" className="text-sm text-blue-800 underline dark:text-blue-300"
+                  aria-label={`${editingReference ? 'Editar valor em reais de' : 'Editar referência de'} ${label}`}
+                  onClick={() => setReferenceMode(current => ({ ...current, [key]: !editingReference }))}>
+                  {editingReference ? 'Valor em R$' : 'Referência'}
+                </button>}
+              </div>
+              {editingReference ? <>
+                <div className="grid grid-cols-2 gap-2">
+                  <input id={`rubric-${key}`} type="text" inputMode="decimal" autoComplete="off" placeholder="Ex.: 2"
+                    value={reference.value} aria-invalid={invalidReferences.includes(label)}
+                    onChange={e => onReference({ value: e.target.value })} className={fieldClass} />
+                  <select aria-label={`Unidade de referência de ${label}`} className={fieldClass} value={reference.unit}
+                    onChange={e => onReference({ unit: e.target.value })}>
+                    {Object.entries(payrollReferenceUnits).map(([unit, unitLabel]) => <option key={unit} value={unit}>{unitLabel}</option>)}
+                  </select>
+                </div>
+                {values[key] && validField(key, values[key]) && <p className="text-xs">Valor que entra nos totais: {money.format(values[key])}</p>}
+              </> : <>
+                <input id={`rubric-${key}`} type="text" inputMode="decimal" autoComplete="off" placeholder="0,00" value={values[key] ?? ''}
+                  aria-invalid={!validField(key, values[key])} onChange={e => {
+                    setValues(current => ({ ...current, [key]: normalizeAmount(e.target.value) }));
+                    setDirty(true);
+                    setStatus('');
+                  }} className={`${fieldClass} tabular-nums`} />
+                {references[key] && <p className="text-xs">Referência: {formatPayrollReference(references[key])}</p>}
+              </>}
+            </div>;
+          })}
         </div>
         {hiddenCount > 0 && <button type="button" onClick={() => setShowAll(true)} className="mt-3 rounded-lg border px-3 py-2 text-sm font-semibold">Mostrar mais {hiddenCount} campos</button>}
         {showAll && <button type="button" onClick={() => setShowAll(false)} className="mt-3 rounded-lg border px-3 py-2 text-sm font-semibold">Mostrar apenas campos principais</button>}
@@ -254,18 +295,22 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
         ['Bruto', totals.gross], ['Descontos', totals.deductions], ['Líquido estimado', totals.net],
         ['Tributos informados', totals.taxes], ['Encargos e provisões', totals.employer], ['Custo total estimado', totals.totalCost],
       ].map(([label, amount]) => <div key={label}><dt className="text-xs">{label}</dt><dd className="font-bold tabular-nums">{money.format(amount)}</dd></div>)}</dl>
+      {invalidReferences.length > 0 && <p className="text-sm text-red-700 dark:text-red-300">Corrija as referências de: {invalidReferences.join(', ')}.</p>}
       {invalidFields.length > 0 && <p className="text-sm text-red-700 dark:text-red-300">Corrija os valores de: {invalidFields.join(', ')}.</p>}
       {totals.net < 0 && <p className="text-sm text-red-700 dark:text-red-300">Os descontos excedem o bruto.</p>}
-      <button disabled={busy || !validPayroll(values) || totals.net < 0} className="w-full rounded-xl bg-blue-800 px-4 py-3 font-semibold text-white disabled:opacity-50 sm:w-auto">{busy ? 'Salvando…' : 'Salvar apuração'}</button>
+      <button disabled={busy || !validPayroll(values) || invalidReferences.length > 0 || totals.net < 0} className="w-full rounded-xl bg-blue-800 px-4 py-3 font-semibold text-white disabled:opacity-50 sm:w-auto">{busy ? 'Salvando…' : 'Salvar apuração'}</button>
       {selected && <details><summary className="cursor-pointer font-semibold">Histórico · {history.length} revisões</summary>
         <ol className="mt-2 space-y-2">{history.map(item => {
           const previous = historyByRevision.get(item.revision - 1);
           const changes = previous ? payrollRevisionChanges(previous.values, item.values) : [];
+          const referenceChanges = payrollReferenceChanges(previous?.references, item.references);
           const displayCents = amount => amount == null ? 'Sem valor' : money.format(amount / 100);
           return <li key={item.revision} className="rounded-lg border p-2">
             <p>Revisão {item.revision} · {item.updatedAt?.toDate().toLocaleString('pt-BR') || 'Aguardando registro'} · {employees.find(employee => employee.id === item.updatedBy)?.name || item.updatedBy}</p>
             {changes.length > 0 && <ul className="list-disc pl-5">{changes.map(({ key, label, before, after }) =>
               <li key={key}>{label} · {displayCents(before)} → {displayCents(after)}</li>)}</ul>}
+            {referenceChanges.length > 0 && <ul className="list-disc pl-5">{referenceChanges.map(({ key, label, before, after }) =>
+              <li key={key}>{label} · {formatPayrollReference(before)} → {formatPayrollReference(after)}</li>)}</ul>}
             {item.changeReason && <p><strong>Justificativa</strong> · {item.changeReason}</p>}
             {item.note && <p>{item.note}</p>}
           </li>;

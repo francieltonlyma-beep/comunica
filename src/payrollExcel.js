@@ -1,4 +1,5 @@
 import { payrollFields, payrollNature, payrollOutsideTotals, payrollPaymentTotals, payrollTotals } from './payrollModel.js';
+import { decodePayrollReference, payrollReferenceUnits } from './payrollReferences.js';
 import { reportCurrency as money, reportOverview, reportTable } from './reportWorkbook.js';
 
 const groupLabels = {
@@ -19,6 +20,12 @@ export function payrollWorkbook(month, employees, records, { companyName, accoun
     ? payrollFields.filter(([, , group]) => group !== 'payment' && group !== 'outside')
     : payrollFields;
   const total = (group, key) => money(saved.reduce((sum, item) => sum + Math.round(item[group][key] * 100), 0) / 100);
+
+  const referenceRows = saved.flatMap(({ employee, record }) => exportedFields.flatMap(([key, label, group]) => {
+    const reference = decodePayrollReference(record.references?.[key]);
+    return reference ? [[employee.name, label, payrollNature(key, group), Number(reference.value),
+      payrollReferenceUnits[reference.unit], month, employee.id]] : [];
+  }));
 
   return [
     reportOverview({ title: 'Apuração mensal da folha', context, groups: [
@@ -71,6 +78,10 @@ export function payrollWorkbook(month, employees, records, { companyName, accoun
       headers: ['Colaborador', 'Revisão', 'Observações', 'Competência', 'ID do colaborador'],
       widths: [39, 12, 56, 16, 42], wrap: [2],
       rows: saved.map(({ employee, record }) => [employee.name, record.revision, record.note || '', month, employee.id]),
+    })] : []),
+    ...(referenceRows.length ? [reportTable({ name: 'Referências', title: 'Referências das rubricas do contracheque', context,
+      headers: ['Colaborador', 'Rubrica', 'Natureza (C/D)', 'Referência', 'Unidade', 'Competência', 'ID do colaborador'],
+      widths: [39, 44, 18, 16, 15, 16, 42], rows: referenceRows,
     })] : []),
     reportTable({ name: 'Dados para importação', title: 'Rubricas por colaborador para importação em lote', context,
       headers: ['Colaborador', 'ID do colaborador', 'Competência', ...exportedFields.map(([, label]) => label)],
