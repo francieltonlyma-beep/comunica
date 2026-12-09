@@ -1,3 +1,4 @@
+import type {DocumentReference, Transaction} from 'firebase-admin/firestore';
 import {HttpsError} from 'firebase-functions/v2/https';
 
 export interface PunchArea {
@@ -38,8 +39,26 @@ export function punchAreaDepartments(profile: FirebaseFirestore.DocumentData) {
     id.length > 0 && !id.includes('/')))];
 }
 
-export function confirmPunchLocation(position: unknown, sectorAreas: unknown[], companyArea: unknown) {
-  const areas = sectorAreas.length ? sectorAreas : [companyArea];
+async function locationsFor(tx: Transaction, scope: DocumentReference, hasLegacy: boolean) {
+  const [locations, legacy] = await Promise.all([
+    tx.get(scope.collection('locations')),
+    hasLegacy ? tx.get(scope) : null,
+  ]);
+  return [...locations.docs.map(doc => doc.data()), ...(legacy?.exists ? [legacy.data()] : [])];
+}
+
+export async function readPunchAreas(tx: Transaction, tenant: DocumentReference, uid: string,
+  profile: FirebaseFirestore.DocumentData) {
+  const personal = await locationsFor(tx, tenant.collection('timePunchEmployees').doc(uid), false);
+  if (personal.length) return personal;
+  const sectors = await Promise.all(punchAreaDepartments(profile).map(department =>
+    locationsFor(tx, tenant.collection('timePunchDepartments').doc(department), true)));
+  const sectorAreas = sectors.flat();
+  if (sectorAreas.length) return sectorAreas;
+  return locationsFor(tx, tenant.collection('timePunchAreas').doc('company'), true);
+}
+
+export function confirmPunchLocation(position: unknown, areas: unknown[]) {
   const configured = areas.filter(isArea);
   if (!configured.length) {
     throw new HttpsError('failed-precondition', 'Seu local de ponto ainda não foi configurado. Solicite uma batida manual.');

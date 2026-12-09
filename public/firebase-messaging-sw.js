@@ -64,6 +64,21 @@ self.addEventListener('notificationclick', (event) => {
   const data = event.notification?.data?.FCM_MSG?.data;
   const reply = data?.type === 'message' && event.action === 'reply';
   const isCareerNotification = data?.type === 'career_application';
+  if (data?.type === 'time_punch_reminder') {
+    event.stopImmediatePropagation();
+    event.notification.close();
+    event.waitUntil((async () => {
+      const windows = await clients.matchAll({type: 'window', includeUncontrolled: true});
+      const existing = windows.find(client => new URL(client.url).origin === self.location.origin);
+      if (existing) {
+        await existing.focus();
+        existing.postMessage({type: 'comunica-open-point'});
+      } else {
+        await clients.openWindow('/?ponto=1');
+      }
+    })());
+    return;
+  }
   if (!isCareerNotification && data?.type !== 'sector_post' && !['message', 'message_deadline', 'service_request', 'activity_assignment', 'activity_update', 'activity_deadline', 'sales_lead'].includes(data?.type)) return;
   event.stopImmediatePropagation();
   event.notification.close();

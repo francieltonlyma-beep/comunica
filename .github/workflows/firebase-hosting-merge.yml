@@ -56,7 +56,7 @@ jobs:
         run: |
           npm --prefix functions ci
           npm --prefix functions run build
-          node --test functions/tests/scheduleCoverage.test.cjs functions/tests/purchaseQuoteApproval.test.cjs functions/tests/startupInbox.test.cjs functions/tests/timePunchLocation.test.cjs
+          node --test functions/tests/scheduleCoverage.test.cjs functions/tests/purchaseQuoteApproval.test.cjs functions/tests/startupInbox.test.cjs functions/tests/timePunchLocation.test.cjs functions/tests/timePunchReminders.test.cjs
           npx --yes firebase-tools@15.35.0 emulators:exec --only firestore --project demo-comunica-procurement --config firebase.json "node --test functions/tests/purchaseWorkspace.test.cjs functions/tests/surveyWorkspace.test.cjs functions/tests/conversationGuests.test.cjs"
           npx --yes firebase-tools@15.35.0 emulators:exec --only firestore --project demo-comunica --config firebase.purchase-test.json "node --test functions/tests/platformRecordMaintenance.test.cjs"
           npx --yes firebase-tools@15.35.0 emulators:exec --only auth,firestore,storage --project demo-comunica-lab "node --test functions/tests/platformLab.test.cjs"
@@ -105,6 +105,9 @@ jobs:
           firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_COMUNICA_SALVADOR }}
           projectId: comunica-salvador
           channelId: live
+
+      - name: Publish the point reminder scheduler
+        run: npx --yes firebase-tools deploy --only functions:notifyTimePunchReminders --project comunica-salvador --non-interactive
 
       - name: Publish Ponto e Jornada release note
         working-directory: functions

@@ -7,6 +7,7 @@ export const NOTIFICATION_TABS = {
   careers: 'Banco de talentos',
   integra: 'Comunica Integra',
   updates: 'Novidades do Comunica',
+  point: 'Lembretes de ponto',
 };
 
 export function notificationTab(type, threadId = '') {
@@ -23,6 +24,7 @@ export function notificationTab(type, threadId = '') {
     case 'activity_deadline': return threadId ? 'inbox' : 'services';
     case 'career_application': return 'careers';
     case 'purchase': return 'integra';
+    case 'time_punch_reminder': return 'point';
     default: return '';
   }
 }

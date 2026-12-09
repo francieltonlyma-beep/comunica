@@ -12,7 +12,7 @@ import { isMissedWork, MEDICAL_ATTENDANCE_LABELS } from './employeeAttendance.js
 import { calendarRecordsForDay, shiftCalendarDate } from './scheduleCalendarModel.js';
 import { buildPointDays, pointIssues, pointLabels as punchTypes, summarizePointDays } from './timePilotReview.js';
 
-const defaultPolicy = { adjustmentDays: 0, reasonLength: 4 };
+const defaultPolicy = { adjustmentDays: 0, reasonLength: 4, deviceVerification: true };
 const zone = 'America/Sao_Paulo';
 const calendar = new Intl.DateTimeFormat('sv-SE', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' });
 const datetime = new Intl.DateTimeFormat('pt-BR', { timeZone: zone, dateStyle: 'short', timeStyle: 'medium' });
@@ -119,9 +119,9 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
   const scheduleReady = scheduleRead?.target === target && scheduleRead.ready && absencesReady;
   const operationalStatus = dailyPresence.find(row => row.date === today && row.userId === target)?.status;
   const daily = calendarRecordsForDay(today, { schedules: schedules || [], absences }, { employee: target });
-  const roster = employees.filter(item => item.id !== uid && !item.isDeveloper
-    && (canReviewCompany || pointDepartments(item).some(id => managerDepartments.includes(id)))
-    && (!department || pointDepartments(item).includes(department)));
+  const configurableEmployees = employees.filter(item => !item.isDeveloper &&
+    (canReviewCompany || (item.id !== uid && pointDepartments(item).some(id => managerDepartments.includes(id)))));
+  const roster = configurableEmployees.filter(item => item.id !== uid && (!department || pointDepartments(item).includes(department)));
   const queueScope = JSON.stringify([department, month, roster.map(item => item.id).sort()]);
   const queue = teamQueue?.scope === queueScope ? teamQueue : null;
   const confirmedMonth = read?.scope === scope && read.confirmed;
@@ -202,7 +202,7 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
     const ref = doc(db, ...base, 'timePilot', 'parameters');
     void save(() => runTransaction(db, async transaction => {
       const latest = (await transaction.get(ref)).data() || defaultPolicy;
-      if (latest.adjustmentDays !== policy.adjustmentDays || latest.reasonLength !== policy.reasonLength || Boolean(latest.deviceVerification) !== Boolean(policy.deviceVerification)) throw new Error('stale');
+      if (latest.adjustmentDays !== policy.adjustmentDays || latest.reasonLength !== policy.reasonLength || (latest.deviceVerification !== false) !== (policy.deviceVerification !== false)) throw new Error('stale');
       transaction.set(ref, { ...next, updatedAt: serverTimestamp(), updatedBy: uid });
     }), 'Parâmetros salvos.');
   }
@@ -405,9 +405,9 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
             <button type="button" className={isTeam ? primary : button} aria-pressed={isTeam} onClick={() => selectView('team')}>Painel da equipe</button>
           </div>
         )}
-        {canReview && isTeam && (canReviewCompany || managedDepartments.length > 0) && <TimePunchAreas
+        {isTeam && <TimePunchAreas
           db={db} appId={appId} company={company} uid={uid} departments={managedDepartments}
-          allDepartments={canReviewCompany} busy={saving} save={save} />}
+          allDepartments={canReviewCompany} employees={configurableEmployees} busy={saving} save={save} />}
         {!isTeam && <nav aria-label="Meu ponto" className="grid grid-cols-3 gap-1 rounded-2xl border border-slate-200 bg-white p-1.5">{[['today', 'Hoje'], ['history', 'Espelho'], ['adjustment', 'Manual']].map(([id, label]) => <button key={id} type="button" aria-pressed={selfTab === id} onClick={() => { setSelfTab(id); if (id === 'today') setMonth(currentMonth); }} className={`min-h-11 rounded-xl px-2 text-sm font-bold ${selfTab === id ? 'bg-blue-700 text-white' : 'text-slate-700 hover:bg-slate-100'}`}>{label}</button>)}</nav>}
         {person && (isTeam || selfTab === 'today') && <details className="rounded-2xl border border-slate-200 bg-white p-4" open={isTeam || undefined}><summary className="cursor-pointer text-sm font-bold">{isTeam ? 'Jornada e escala' : 'Minha jornada e escala'} · {person.name}</summary><section className="mt-3 space-y-1">
           <h2 className="font-bold">{person.name}</h2>
@@ -430,9 +430,12 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
               <PointClock />
               <p className="mt-1 text-sm text-slate-600">{day.format(now)} · Horário de Brasília</p>
               
-              <button className={`${primary} mx-auto mt-6 block min-h-16 w-full max-w-sm rounded-2xl text-lg shadow-md`} disabled={saving} onClick={() => punchDialog.current?.showModal()} type="button">{saving ? 'Processando…' : 'Bater ponto de teste'}</button>
-              <dialog ref={punchDialog} aria-labelledby="punch-confirm-title" className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-sm rounded-3xl border border-slate-200 bg-white p-6 text-slate-900 shadow-2xl backdrop:bg-slate-950/60"><div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-700 text-white"><Clock size={28} aria-hidden="true" /></div><h2 id="punch-confirm-title" className="text-xl font-extrabold">Confirmar batida?</h2><PointClock /><p className="my-3 text-sm text-slate-600">O Comunica verificará se você está no local autorizado e registrará o horário do servidor.</p><div className="grid gap-2"><button type="button" className={`${primary} min-h-12`} disabled={saving} onClick={registerPunch}>Confirmar registro</button><button type="button" className={button} onClick={() => punchDialog.current?.close()}>Cancelar</button></div></dialog>
-              {policy?.deviceVerification && <TimeDeviceButton functionsClient={functionsClient} company={company} busy={saving} save={save} onPunch={showPunch} />}
+              {policy && (policy.deviceVerification !== false
+                ? <TimeDeviceButton functionsClient={functionsClient} company={company} busy={saving} save={save} onPunch={showPunch}><PointClock /></TimeDeviceButton>
+                : <>
+                  <button className={`${primary} mx-auto mt-6 block min-h-16 w-full max-w-sm rounded-2xl text-lg shadow-md`} disabled={saving} onClick={() => punchDialog.current?.showModal()} type="button">{saving ? 'Processando…' : 'Bater ponto de teste'}</button>
+                  <dialog ref={punchDialog} aria-labelledby="punch-confirm-title" className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-sm rounded-3xl border border-slate-200 bg-white p-6 text-slate-900 shadow-2xl backdrop:bg-slate-950/60"><div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-700 text-white"><Clock size={28} aria-hidden="true" /></div><h2 id="punch-confirm-title" className="text-xl font-extrabold">Confirmar batida?</h2><PointClock /><p className="my-3 text-sm text-slate-600">O Comunica verificará se você está no local autorizado e registrará o horário do servidor.</p><div className="grid gap-2"><button type="button" className={`${primary} min-h-12`} disabled={saving} onClick={registerPunch}>Confirmar registro</button><button type="button" className={button} onClick={() => punchDialog.current?.close()}>Cancelar</button></div></dialog>
+                </>)}
               <p className="mt-2 text-xs text-slate-600">A batida pelo aparelho só é registrada dentro da área autorizada.</p>
               <button type="button" className={`${button} mt-3`} disabled={saving} onClick={() => startAdjustment(calendar.format(new Date()), null, true)}>Solicitar batida manual</button>
               <div className="mx-auto mt-6 w-full max-w-lg border-t border-slate-200 pt-4 text-left">

@@ -58,7 +58,7 @@ service cloud.firestore {
     function validNotificationPreferences(data) {
       let preferences = data.get('notificationPreferences', {});
       return preferences is map
-        && preferences.keys().hasOnly(['inbox', 'announcements', 'sectors', 'polls', 'services', 'careers', 'integra', 'updates'])
+        && preferences.keys().hasOnly(['inbox', 'announcements', 'sectors', 'polls', 'services', 'careers', 'integra', 'updates', 'point'])
         && preferences.get('inbox', true) is bool
         && preferences.get('announcements', true) is bool
         && preferences.get('sectors', true) is bool
@@ -66,7 +66,8 @@ service cloud.firestore {
         && preferences.get('services', true) is bool
         && preferences.get('careers', true) is bool
         && preferences.get('integra', true) is bool
-        && preferences.get('updates', true) is bool;
+        && preferences.get('updates', true) is bool
+        && preferences.get('point', true) is bool;
     }
     match /_platformNotificationPreferences/{uid} {
       allow get: if support() && request.auth.uid == uid;
@@ -1462,16 +1463,39 @@ service cloud.firestore {
           && d.radius is int && d.radius >= 20 && d.radius <= 1000
           && d.updatedAt == request.time && d.updatedBy == request.auth.uid;
       }
+      function pointEmployeeAreaAccess(uid) {
+        let path = /databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(uid);
+        return app == 'comunica-salvador' && member(company)
+          && (pointCompanyAccess() || (uid != request.auth.uid && pointManagerCanReview(uid)))
+          && exists(path) && !protectedUser(get(path).data, uid);
+      }
       match /timePunchAreas/company {
         allow get: if pointAreaAccess('');
         allow create, update: if pointAreaAccess('') && timePilotEnabled() && validPointArea(request.resource.data);
         allow delete: if pointAreaAccess('') && timePilotEnabled();
+        match /locations/{locationId} {
+          allow read: if pointAreaAccess('');
+          allow create, update: if pointAreaAccess('') && timePilotEnabled() && validPointArea(request.resource.data);
+          allow delete: if pointAreaAccess('') && timePilotEnabled();
+        }
       }
       match /timePunchDepartments/{department} {
+        function sectorAvailable() {
+          return exists(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/departments/$(department));
+        }
         allow get: if pointAreaAccess(department);
-        allow create, update: if pointAreaAccess(department) && timePilotEnabled() && validPointArea(request.resource.data)
-          && exists(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/departments/$(department));
+        allow create, update: if pointAreaAccess(department) && timePilotEnabled() && validPointArea(request.resource.data) && sectorAvailable();
         allow delete: if pointAreaAccess(department) && timePilotEnabled();
+        match /locations/{locationId} {
+          allow read: if pointAreaAccess(department);
+          allow create, update: if pointAreaAccess(department) && timePilotEnabled() && validPointArea(request.resource.data) && sectorAvailable();
+          allow delete: if pointAreaAccess(department) && timePilotEnabled();
+        }
+      }
+      match /timePunchEmployees/{uid}/locations/{locationId} {
+        allow read: if pointEmployeeAreaAccess(uid);
+        allow create, update: if pointEmployeeAreaAccess(uid) && timePilotEnabled() && validPointArea(request.resource.data);
+        allow delete: if pointEmployeeAreaAccess(uid) && timePilotEnabled();
       }
       match /timePilot/parameters {
         allow get: if app == 'comunica-salvador' && member(company);
