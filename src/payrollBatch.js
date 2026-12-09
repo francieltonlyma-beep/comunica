@@ -1,4 +1,4 @@
-import { comparePayroll, parsePayrollAmount, payrollLabelKey, payrollTotalFields, suggestPayrollField } from './payrollImport.js';
+import { comparePayroll, parsePayrollAmount, payrollLabelKey, payrollTotalFields, suggestPayrollField, suggestPayrollLines } from './payrollImport.js';
 import { payrollFields, payrollTotals } from './payrollModel.js';
 
 export const batchColumns = [
@@ -35,6 +35,46 @@ const nameKey = payrollLabelKey;
 const codeKey = value => String(value ?? '').trim().replace(/^0+(?=\d)/, '');
 const unique = matches => matches.length === 1 ? matches[0] : undefined;
 const cents = value => Math.round(Number(value) * 100);
+
+// O importador individual também aceita abas com identidade do colaborador.
+export function suggestSpreadsheetRubrics(rows, employee, employees, month) {
+  const header = findBatchHeader(rows.map(row =>
+    row.map(cell => nameKey(cell) === 'id do colaborador' ? 'Matrícula' : cell)));
+  const headings = rows[header] ?? [];
+  const columns = suggestBatchColumns(headings);
+  const nameColumn = columns.indexOf('name');
+  const codeColumn = headings.findIndex(heading => ['matricula', 'chapa', 'id do colaborador'].includes(nameKey(heading)));
+  if (nameColumn < 0 && codeColumn < 0) return { lines: suggestPayrollLines(rows) };
+
+  const monthColumn = headings.findIndex(heading => nameKey(heading) === 'competencia');
+  const labelColumn = headings.findIndex(heading => /^(rubrica|descricao|evento)$/.test(nameKey(heading)));
+  const valueColumn = headings.findIndex(heading => /^(valor|valor r)$/.test(nameKey(heading)));
+  const matchingRows = rows.slice(header + 1).filter(row => {
+    const code = codeKey(row[codeColumn]);
+    const name = nameKey(row[nameColumn]);
+    const match = code
+      ? unique(employees.filter(person =>
+        [person.matricula, person.registrationNumber, person.employeeNumber, person.id].some(value => codeKey(value) === code)))
+      : name && unique(employees.filter(person => nameKey(person.name) === name));
+    const period = row[monthColumn];
+    const monthMatches = monthColumn < 0 || [month, month.split('-').reverse().join('/')].includes(String(period ?? '').trim());
+    return match?.id === employee.id && (!name || name === nameKey(employee.name)) && monthMatches;
+  });
+  if (!matchingRows.length) return { lines: [], message: 'Nenhuma linha corresponde ao colaborador e à competência selecionados nesta aba.' };
+  if (labelColumn >= 0 && valueColumn >= 0) {
+    return { lines: suggestPayrollLines([['Rubrica', 'Valor'], ...matchingRows.map(row => [row[labelColumn], row[valueColumn]])]) };
+  }
+  if (matchingRows.length > 1) {
+    return { lines: [], message: 'Há mais de uma linha para este colaborador. Use uma aba com uma linha por pessoa ou o modelo de rubricas.' };
+  }
+  const row = matchingRows[0];
+  return { lines: headings.flatMap((heading, col) => {
+    const label = String(heading ?? '').trim();
+    const value = parsePayrollAmount(row[col]);
+    if (!label || !value || [nameColumn, codeColumn, monthColumn].includes(col)) return [];
+    return [{ row: col + 1, label, field: columns[col], amounts: [{ col, value }], amountIndex: 0 }];
+  }) };
+}
 
 export function buildBatch(rows, columns, employees, records, month, overrides, headings = []) {
   const entries = rows.flatMap((row, index) => {

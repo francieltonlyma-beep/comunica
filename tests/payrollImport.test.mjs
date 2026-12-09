@@ -178,3 +178,38 @@ test('vincula rubricas de envelope de pagamento sem confundir referência com va
   assert.deepEqual(unmappedBatchColumns(headings, rows, columns).map(row => row.label),
     ['LICENCA MEDICA- DIURNA 2 Dias', 'DESCONTO MERCADORIAS', 'Empréstimo Crédito do Trabalhador']);
 });
+
+test('importa as rubricas da linha do colaborador na competência selecionada', async () => {
+  const { suggestSpreadsheetRubrics } = await import('../src/payrollBatch.js');
+  const ana = { id: 'ana', name: 'Ana Silva', matricula: '1' };
+  const bia = { id: 'bia', name: 'Bia Souza', matricula: '2' };
+  const header = ['Colaborador', 'Matrícula', 'Competência', 'Salário-base', 'INSS', 'Rubrica própria'];
+  const row = ['Ana Silva', '0001', '10/2026', 2500, '200,00', 42];
+  const other = ['Bia Souza', '2', '10/2026', 5000, 350, 99];
+  const next = ['Ana Silva', '1', '2026-11', 4100, 310, 75];
+  const importForAna = rows => suggestSpreadsheetRubrics(rows, ana, [ana, bia], '2026-10');
+  const { lines } = importForAna([header, other, next, row]);
+  assert.deepEqual(lines.map(line => [line.field, line.amounts[0].value]), [
+    ['base', '2500.00'], ['inss', '200.00'], ['', '42.00'],
+  ]);
+  assert.match(importForAna([header, row, row]).message, /mais de uma linha/);
+  assert.match(importForAna([header, other, next]).message, /Nenhuma linha/);
+  assert.match(importForAna([header, ['Ana Silva', '002', '10/2026', 5000]]).message, /Nenhuma linha/);
+});
+
+test('lê o modelo de rubricas e restringe a aba exportada à pessoa e ao mês', async () => {
+  const { suggestSpreadsheetRubrics } = await import('../src/payrollBatch.js');
+  const { payrollImportTemplate, payrollWorkbook } = await import('../src/payrollExcel.js');
+  const ana = { id: 'ana', name: 'Ana Silva' };
+  const bia = { id: 'bia', name: 'Bia Souza' };
+  const employees = [ana, bia];
+  const fromCells = sheet => sheet.data.map(row => row.map(cell => cell?.value ?? null));
+  const template = fromCells(payrollImportTemplate()[0]);
+  template[1][1] = 1500;
+  assert.deepEqual(suggestSpreadsheetRubrics(template, ana, employees, '2026-10').lines.map(line => line.field), ['base']);
+  const [, rubrics] = payrollWorkbook('2026-10', employees, {
+    'ana_2026-10': { values: { inss: '200' }, revision: 1 }, 'bia_2026-10': { values: { inss: '300' }, revision: 1 },
+  });
+  const { lines } = suggestSpreadsheetRubrics(fromCells(rubrics), ana, employees, '2026-10');
+  assert.deepEqual(lines.map(line => [line.field, line.amounts[0].value]), [['inss', '200.00']]);
+});
