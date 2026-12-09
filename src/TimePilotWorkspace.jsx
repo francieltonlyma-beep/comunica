@@ -5,6 +5,8 @@ import { collection, doc, getDocsFromServer, onSnapshot, orderBy, query, runTran
 import { httpsCallable } from 'firebase/functions';
 
 import TimeDeviceButton from './TimeDeviceButton.jsx';
+import TimePunchAreas from './TimePunchAreas.jsx';
+import { getPunchPosition, pointDepartments } from './timePunchLocation.js';
 import TimeRecordParameters from './TimeRecordParameters.jsx';
 import { isMissedWork, MEDICAL_ATTENDANCE_LABELS } from './employeeAttendance.js';
 import { calendarRecordsForDay, shiftCalendarDate } from './scheduleCalendarModel.js';
@@ -73,7 +75,9 @@ function receipt(row) {
     'text/plain;charset=utf-8');
 }
 
-export default function TimePilotWorkspace({ functionsClient, db, appId, company, uid, admin, canReview, employees, settings, absences, absencesReady, medicalKinds, departments, getDepartments, onCalendar, onEmployee, initialEmployee, dailyPresence = [], onReviewAttendance }) {
+export default function TimePilotWorkspace({ functionsClient, db, appId, company, uid, admin, canReviewCompany, canClose, managerDepartments, employees, settings, absences, absencesReady, medicalKinds, departments, getDepartments, onCalendar, onEmployee, initialEmployee, dailyPresence = [], onReviewAttendance }) {
+  const canReview = canReviewCompany || managerDepartments.length > 0;
+  const managedDepartments = canReviewCompany ? departments : departments.filter(item => managerDepartments.includes(item.id));
   const [nowMs, setNowMs] = useState(() => Date.now());
   const now = new Date(nowMs);
   const [view, setView] = useState(canReview && initialEmployee && initialEmployee !== uid ? 'team' : 'self');
@@ -116,7 +120,8 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
   const operationalStatus = dailyPresence.find(row => row.date === today && row.userId === target)?.status;
   const daily = calendarRecordsForDay(today, { schedules: schedules || [], absences }, { employee: target });
   const roster = employees.filter(item => item.id !== uid && !item.isDeveloper
-    && (!department || getDepartments(item).includes(department)));
+    && (canReviewCompany || pointDepartments(item).some(id => managerDepartments.includes(id)))
+    && (!department || pointDepartments(item).includes(department)));
   const queueScope = JSON.stringify([department, month, roster.map(item => item.id).sort()]);
   const queue = teamQueue?.scope === queueScope ? teamQueue : null;
   const confirmedMonth = read?.scope === scope && read.confirmed;
@@ -216,6 +221,7 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
       setMessage(typeof result === 'string' ? result : success);
       return true;
     } catch (error) {
+      if (error.message === 'pointLocation') { setMessage('Localização indisponível. Ative a permissão do aparelho ou solicite uma batida manual.'); return false; }
       if (error.name === 'NotAllowedError' || error.code === 'ERROR_CEREMONY_ABORTED') { setMessage('Verificação cancelada ou indisponível.'); return false; }
       if (error.code?.startsWith('functions/')) { setMessage(error.message); return false; }
       if (error.message === 'closureChanged') { setMessage('O fechamento mudou enquanto você estava nesta tela. Confira o estado atual e tente novamente.'); return false; }
@@ -240,8 +246,9 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
     punchDialog.current?.close();
     void save(async () => {
       pendingPunch.current ??= doc(recordsFor(uid)).id;
+      const position = await getPunchPosition();
       const call = httpsCallable(functionsClient, 'timeDeviceVerification');
-      const { data } = await call({ company, action: 'record', requestId: pendingPunch.current });
+      const { data } = await call({ company, action: 'record', requestId: pendingPunch.current, position });
       pendingPunch.current = null;
       return showPunch(data.punchType);
     }, 'Batida de teste registrada.');
@@ -264,12 +271,12 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
       setMessage('Confira o prazo do ajuste e o tamanho mínimo da justificativa.');
       return;
     }
-    if (!window.confirm('Enviar ao RH o pedido de ajuste para ' + datetime.format(occurrence) + '?')) return;
+    if (!window.confirm('Enviar para aprovação a batida manual de ' + datetime.format(occurrence) + '?')) return;
     const ref = doc(recordsFor(uid));
     const sent = await save(() => setDoc(ref, {
       kind: 'adjustment', occurredAt: occurrence, createdAt: serverTimestamp(), reason: reason.trim(), status: 'pending',
       punchType: adjustmentType, workStart: new Date(workDate + 'T00:00:00-03:00'),
-    }), 'Ajuste enviado para análise.');
+    }), 'Batida manual enviada para aprovação. Acompanhe a decisão no Espelho.');
     if (sent) {
       setMonth(workDate.slice(0, 7));
       setAdjustmentType('');
@@ -280,12 +287,12 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
     }
   }
 
-  function startAdjustment(date, mark) {
+  function startAdjustment(date, mark, manual = false) {
     setSelfTab('adjustment');
-    setLinkedDay(date);
+    setLinkedDay(manual ? '' : date);
     setAdjustmentType(mark?.type || '');
     setAdjustmentDate(mark ? calendar.format(mark.at) : date);
-    setAdjustmentHour('');
+    setAdjustmentHour(manual ? clock.format(new Date()) : '');
     setReason('');
     window.requestAnimationFrame(() => {
       adjustmentForm.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -306,6 +313,7 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
         ...previous, rows: previous.rows.filter(item => item.employee.id !== target || item.row.id !== decision.row.id),
       } : previous);
     } else {
+      if (!canClose) return;
       const closing = decision.status === 'closed';
       if (closing && !readyToClose) return;
       const reference = doc(db, ...base, 'timePilotUsers', target, 'closures', month);
@@ -397,7 +405,10 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
             <button type="button" className={isTeam ? primary : button} aria-pressed={isTeam} onClick={() => selectView('team')}>Painel da equipe</button>
           </div>
         )}
-        {!isTeam && <nav aria-label="Meu ponto" className="grid grid-cols-3 gap-1 rounded-2xl border border-slate-200 bg-white p-1.5">{[['today', 'Hoje'], ['history', 'Espelho'], ['adjustment', 'Ajustes']].map(([id, label]) => <button key={id} type="button" aria-pressed={selfTab === id} onClick={() => { setSelfTab(id); if (id === 'today') setMonth(currentMonth); }} className={`min-h-11 rounded-xl px-2 text-sm font-bold ${selfTab === id ? 'bg-blue-700 text-white' : 'text-slate-700 hover:bg-slate-100'}`}>{label}</button>)}</nav>}
+        {canReview && isTeam && (canReviewCompany || managedDepartments.length > 0) && <TimePunchAreas
+          db={db} appId={appId} company={company} uid={uid} departments={managedDepartments}
+          allDepartments={canReviewCompany} busy={saving} save={save} />}
+        {!isTeam && <nav aria-label="Meu ponto" className="grid grid-cols-3 gap-1 rounded-2xl border border-slate-200 bg-white p-1.5">{[['today', 'Hoje'], ['history', 'Espelho'], ['adjustment', 'Manual']].map(([id, label]) => <button key={id} type="button" aria-pressed={selfTab === id} onClick={() => { setSelfTab(id); if (id === 'today') setMonth(currentMonth); }} className={`min-h-11 rounded-xl px-2 text-sm font-bold ${selfTab === id ? 'bg-blue-700 text-white' : 'text-slate-700 hover:bg-slate-100'}`}>{label}</button>)}</nav>}
         {person && (isTeam || selfTab === 'today') && <details className="rounded-2xl border border-slate-200 bg-white p-4" open={isTeam || undefined}><summary className="cursor-pointer text-sm font-bold">{isTeam ? 'Jornada e escala' : 'Minha jornada e escala'} · {person.name}</summary><section className="mt-3 space-y-1">
           <h2 className="font-bold">{person.name}</h2>
           <p>{[person.role, ...departments.filter(d => getDepartments(person).includes(d.id)).map(d => d.name)].filter(Boolean).join(' · ')}</p>
@@ -420,9 +431,10 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
               <p className="mt-1 text-sm text-slate-600">{day.format(now)} · Horário de Brasília</p>
               
               <button className={`${primary} mx-auto mt-6 block min-h-16 w-full max-w-sm rounded-2xl text-lg shadow-md`} disabled={saving} onClick={() => punchDialog.current?.showModal()} type="button">{saving ? 'Processando…' : 'Bater ponto de teste'}</button>
-              <dialog ref={punchDialog} aria-labelledby="punch-confirm-title" className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-sm rounded-3xl border border-slate-200 bg-white p-6 text-slate-900 shadow-2xl backdrop:bg-slate-950/60"><div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-700 text-white"><Clock size={28} aria-hidden="true" /></div><h2 id="punch-confirm-title" className="text-xl font-extrabold">Confirmar batida?</h2><PointClock /><p className="my-3 text-sm text-slate-600">O horário será confirmado pelo servidor. Este registro faz parte do piloto.</p><div className="grid gap-2"><button type="button" className={`${primary} min-h-12`} disabled={saving} onClick={registerPunch}>Confirmar registro</button><button type="button" className={button} onClick={() => punchDialog.current?.close()}>Cancelar</button></div></dialog>
+              <dialog ref={punchDialog} aria-labelledby="punch-confirm-title" className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-sm rounded-3xl border border-slate-200 bg-white p-6 text-slate-900 shadow-2xl backdrop:bg-slate-950/60"><div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-700 text-white"><Clock size={28} aria-hidden="true" /></div><h2 id="punch-confirm-title" className="text-xl font-extrabold">Confirmar batida?</h2><PointClock /><p className="my-3 text-sm text-slate-600">O Comunica verificará se você está no local autorizado e registrará o horário do servidor.</p><div className="grid gap-2"><button type="button" className={`${primary} min-h-12`} disabled={saving} onClick={registerPunch}>Confirmar registro</button><button type="button" className={button} onClick={() => punchDialog.current?.close()}>Cancelar</button></div></dialog>
               {policy?.deviceVerification && <TimeDeviceButton functionsClient={functionsClient} company={company} busy={saving} save={save} onPunch={showPunch} />}
-              <p className="mt-2 text-xs text-slate-600">A batida salva usa o horário confirmado pelo servidor.</p>
+              <p className="mt-2 text-xs text-slate-600">A batida pelo aparelho só é registrada dentro da área autorizada.</p>
+              <button type="button" className={`${button} mt-3`} disabled={saving} onClick={() => startAdjustment(calendar.format(new Date()), null, true)}>Solicitar batida manual</button>
               <div className="mx-auto mt-6 w-full max-w-lg border-t border-slate-200 pt-4 text-left">
                 <h3 className="font-bold">Registros de hoje</h3>
                 {month !== currentMonth ? <button type="button" className={`${button} mt-2 w-full`} onClick={() => setMonth(currentMonth)}>Ver mês atual</button> : !confirmedMonth ? <p className="mt-2 text-sm text-slate-600">Aguardando confirmação dos registros.</p> : <ol className="mt-3 space-y-2 border-l-2 border-blue-200 pl-4">
@@ -432,7 +444,8 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
               </div>
             </div>}
             {selfTab === 'adjustment' && <form ref={adjustmentForm} className={`${panel} grid scroll-mt-4 content-start gap-3`} onSubmit={requestAdjustment}>
-              <h2 className="font-bold">Pedir ajuste de batida faltante</h2>
+              <h2 className="font-bold">Solicitar batida manual</h2>
+              <p className="text-sm text-slate-600">Informe a data, o horário e a justificativa. A batida entra na jornada após aprovação.</p>
               {linkedDay && <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                 <span>Jornada de {day.format(new Date(linkedDay + 'T12:00:00-03:00'))}</span>
                 <button type="button" className={button} onClick={() => { setLinkedDay(''); setAdjustmentDate(''); setAdjustmentHour(''); setAdjustmentType(''); }}>Desvincular dia</button>
@@ -455,10 +468,10 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
                 </label>
               </div>
               <p className="text-sm">{policy ? `Prazo: ${policy.adjustmentDays ? policy.adjustmentDays + ' dias' : 'sem limite'}. Justificativa de ${policy.reasonLength} a 500 caracteres.` : 'Aguardando parâmetros.'}</p>
-              <label className="grid gap-1 text-sm font-medium">Motivo
+              <label className="grid gap-1 text-sm font-medium">Justificativa
                 <textarea className={field} required minLength={policy?.reasonLength || 4} maxLength="500" rows="2" value={reason} onChange={event => setReason(event.target.value)} />
               </label>
-              <button className={`${button} justify-self-start`} disabled={saving || !policy} type="submit">Enviar ajuste</button>
+              <button className={`${button} justify-self-start`} disabled={saving || !policy} type="submit">Enviar para aprovação</button>
             </form>}
           </div>
         )}
@@ -477,7 +490,7 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
               <label className="grid min-w-40 gap-1 text-sm font-medium">Loja ou setor
                 <select className={field} value={department} onChange={event => { setDepartment(event.target.value); setEmployee(''); setDecision(null); }}>
                   <option value="">Todos</option>
-                  {departments.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  {managedDepartments.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
                 </select>
               </label>
               <label className="grid min-w-40 flex-1 gap-1 text-sm font-medium">Colaborador
@@ -489,7 +502,7 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
             </label>
           </div>
           {isTeam && <details className="mb-4 rounded-xl border border-slate-200 p-3">
-            <summary className="cursor-pointer font-semibold">Fila de ajustes do RH{queue?.rows ? ` (${queue.rows.length})` : ''}</summary>
+            <summary className="cursor-pointer font-semibold">Fila de batidas manuais{queue?.rows ? ` (${queue.rows.length})` : ''}</summary>
             <button className={`${button} mt-3`} type="button" onClick={loadTeamQueue} disabled={queue?.loading || !roster.length}>
               {queue?.loading ? 'Consultando colaboradores…' : queue ? 'Atualizar fila' : 'Consultar ajustes do mês'}
             </button>
@@ -521,14 +534,14 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
                 {accumulated !== undefined && <p className="text-sm">Saldo acumulado dos meses fechados até esta competência <strong>{hours(accumulated)}</strong></p>}
                 <p className="mt-1 text-sm text-slate-600">Saldo operacional calculado pelas horas trabalhadas e justificadas, com base na escala publicada.</p>
                 {changedAfterClose && <p className="mt-2 text-sm font-semibold text-amber-800">Há dados novos depois do fechamento. O RH precisa reabrir e conferir o mês antes de exportar.</p>}
-                {isTeam && !closed && <p className="mt-2 text-sm text-slate-600">{month >= currentMonth ? 'O fechamento fica disponível após o fim do mês.'
+                {isTeam && canClose && !closed && <p className="mt-2 text-sm text-slate-600">{month >= currentMonth ? 'O fechamento fica disponível após o fim do mês.'
                   : pending || blockers ? `${pending} ajuste(s) pendente(s) e ${blockers} dia(s) com marcações ou faltas a resolver.`
                     : days.some(date => !date.past) ? 'Aguarde o fim da jornada do último dia.' : !days.length ? 'Sem jornadas, batidas ou ausências para fechar.' : 'Revise as divergências antes de fechar.'}</p>}
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {isTeam && (closed
+                  {isTeam && canClose && (closed
                     ? <button className={button} disabled={saving || !closureRead?.ready} onClick={() => openDecision('open')} type="button">Reabrir mês</button>
                     : <button className={primary} disabled={saving || !readyToClose} onClick={() => openDecision('closed')} type="button">Fechar mês</button>)}
-                  {isTeam && closed && <button className={button} disabled={changedAfterClose || !fingerprint || !closureRead?.ready} onClick={exportPayroll} type="button">Exportar resumo para folha</button>}
+                  {isTeam && canClose && closed && <button className={button} disabled={changedAfterClose || !fingerprint || !closureRead?.ready} onClick={exportPayroll} type="button">Exportar resumo para folha</button>}
                   {closure && <button className={button} onClick={loadClosureHistory} type="button">Histórico do fechamento</button>}
                 </div>
                 {history?.scope === scope && (history.error ? <p role="alert">Falha ao carregar o histórico.</p> : history.loading ? <p role="status">Carregando histórico…</p> :
