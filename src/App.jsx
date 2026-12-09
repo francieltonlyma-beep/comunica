@@ -6560,9 +6560,11 @@ try {
     scheduleUser, employeesList, departmentsList, workSchedules, absences, automaticScheduleRules.coverageRequirements, getUserDepts,
   );
   const presenceReady = Boolean(authReady && presenceSync?.ready && presenceSync.company === activeCompany?.id && presenceSync.uid === currentUser?.id && presenceSync.uid === dbUser?.uid);
-  const operationalPresence = useMemo(() => presenceReady ? confirmedDailyPresence(presenceList) : [], [presenceReady, presenceList]);
-  const schedulePresence = useMemo(() => confirmedDailyPresence(presenceReady ? presenceList : [], { visibleEmployeeIds: scheduleScope.employeeIds, allowedDepartmentIds: scheduleScope.allDepartments ? null : scheduleScope.departmentIds }),
-    [presenceReady, presenceList, scheduleScope]);
+  const operationalPresence = presenceReady ? confirmedDailyPresence(presenceList) : [];
+  const schedulePresence = presenceReady ? confirmedDailyPresence(presenceList, {
+    visibleEmployeeIds: scheduleScope.employeeIds,
+    allowedDepartmentIds: scheduleScope.allDepartments ? null : scheduleScope.departmentIds,
+  }) : [];
   const reviewAttendanceFrom = (date, employeeId = '', department = '') => {
     if (!canUsePersonnel || !canOpenModule('management')) return;
     setAttendanceReportTarget({ company: activeCompany?.id, date, employeeId, department, version: globalThis.crypto.randomUUID() });
@@ -8394,10 +8396,11 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
     }, () => setCareerLibrarySnapshot({ ...scope, status: 'error', items: [] }));
   }, [careerLibraryScope, careerLibraryUid]);
 
+  const careerApplicationCompanyId = activeCompany?.id;
   const openCareerApplications = useCallback((vacancyId, applicationId = '', {stage = 'all', queue = 'all', source = 'all'} = {}) => {
     setCareerWorkspace('triage');
-    if (applicationId && activeCompany?.id) {
-      setCareerApplicationSelection({ companyId: activeCompany.id, applicationId, vacancyId });
+    if (applicationId && careerApplicationCompanyId) {
+      setCareerApplicationSelection({ companyId: careerApplicationCompanyId, applicationId, vacancyId });
       setCareerScrollTarget({ applicationId });
       return;
     }
@@ -8410,7 +8413,7 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
     setCareerFitFilter('all');
     setCareerCityFilter('all');
     setCareerScrollTarget({applicationId});
-  }, [activeCompany?.id]);
+  }, [careerApplicationCompanyId]);
 
   const sectorsReleased = tabReleased('sectors');
   const openLinkedSectorPost = useEffectEvent(post => openSectorPublication(post));
