@@ -12,6 +12,7 @@ function AreaForm({ area, busy, saveArea, cancel }) {
   const [longitude, setLongitude] = useState(area?.longitude ?? '');
   const [radius, setRadius] = useState(area?.radius ?? 100);
   const [locating, setLocating] = useState(false);
+  const [accuracy, setAccuracy] = useState(null);
   const [message, setMessage] = useState('');
 
   async function useCurrentLocation() {
@@ -21,7 +22,7 @@ function AreaForm({ area, busy, saveArea, cancel }) {
       const position = await getPunchPosition();
       setLatitude(position.latitude.toFixed(6));
       setLongitude(position.longitude.toFixed(6));
-      setMessage(`Coordenadas preenchidas. Precisão informada pelo aparelho: ${Math.ceil(position.accuracy)} m.`);
+      setAccuracy(Math.ceil(position.accuracy));
     } catch {
       setMessage('Não foi possível obter sua localização. Confira a permissão ou informe as coordenadas.');
     } finally {
@@ -39,15 +40,19 @@ function AreaForm({ area, busy, saveArea, cancel }) {
     </label>
     <div className="grid gap-3 sm:grid-cols-3">
       <label>Latitude
-        <input className={input} type="number" required min="-90" max="90" step="any" value={latitude} onChange={event => setLatitude(event.target.value)} />
+        <input className={input} type="number" required min="-90" max="90" step="any" value={latitude} onChange={event => { setLatitude(event.target.value); setAccuracy(null); }} />
       </label>
       <label>Longitude
-        <input className={input} type="number" required min="-180" max="180" step="any" value={longitude} onChange={event => setLongitude(event.target.value)} />
+        <input className={input} type="number" required min="-180" max="180" step="any" value={longitude} onChange={event => { setLongitude(event.target.value); setAccuracy(null); }} />
       </label>
       <label>Raio permitido (m)
         <input className={input} type="number" required min="20" max="1000" value={radius} onChange={event => setRadius(event.target.value)} />
       </label>
     </div>
+    {accuracy != null && <p className={`text-sm ${accuracy >= Number(radius) ? 'text-amber-800 dark:text-amber-200' : ''}`} role="status">
+      Margem da localização capturada: {accuracy} m.
+      {accuracy >= Number(radius) && ' A margem alcança ou ultrapassa o raio cadastrado. Capture pelo celular no local ou informe coordenadas verificadas.'}
+    </p>}
     {message && <p className="text-sm" role="status">{message}</p>}
     <div className="flex flex-wrap gap-2">
       <button type="button" className={button} disabled={busy || locating} onClick={useCurrentLocation}>{locating ? 'Buscando localização…' : 'Usar minha localização'}</button>

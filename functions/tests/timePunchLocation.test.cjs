@@ -38,6 +38,7 @@ test('requires a valid location with accuracy that fits the authorized radius', 
   throws(() => confirmPunchLocation({ ...position(shop), latitude: Infinity }, [shop]), /Autorize/);
   throws(() => confirmPunchLocation(position(shop, 0), [shop]), /precisão/);
   throws(() => confirmPunchLocation(position(shop, Infinity), [shop]), /precisão/);
+  throws(() => confirmPunchLocation(position(shop, 125), [shop]), /imprecisa.*125 m/);
   const nearEdge = { ...position(shop, 5), latitude: shop.latitude + 0.0008 };
   doesNotThrow(() => confirmPunchLocation(nearEdge, [shop]));
   throws(() => confirmPunchLocation({ ...nearEdge, accuracy: 20 }, [shop]), /imprecisa/);

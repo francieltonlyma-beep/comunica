@@ -6,15 +6,46 @@ export function pointDepartments(profile) {
   ].filter(id => typeof id === 'string' && id))];
 }
 
-export function getPunchPosition() {
+const desiredAccuracy = 15;
+const acquisitionTimeout = 12000;
+
+export function getPunchPosition(geolocation = navigator.geolocation, timeout = acquisitionTimeout) {
   return new Promise((resolve, reject) => {
-    const unavailable = () => reject(new Error('pointLocation'));
-    if (!navigator.geolocation) {
-      unavailable();
+    if (!geolocation) {
+      reject(new Error('pointLocation'));
       return;
     }
-    navigator.geolocation.getCurrentPosition(({ coords }) => {
-      resolve({ latitude: coords.latitude, longitude: coords.longitude, accuracy: coords.accuracy });
-    }, unavailable, { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 });
+    let best;
+    let watch;
+    let finished = false;
+    const stop = () => {
+      finished = true;
+      clearTimeout(timer);
+      if (watch !== undefined) geolocation.clearWatch(watch);
+    };
+    const finish = () => {
+      stop();
+      if (best) resolve(best);
+      else reject(new Error('pointLocation'));
+    };
+    const timer = setTimeout(finish, timeout);
+    try {
+      watch = geolocation.watchPosition(({ coords }) => {
+        if (finished) return;
+        const { latitude, longitude, accuracy } = coords;
+        if (!Number.isFinite(latitude) || Math.abs(latitude) > 90 || !Number.isFinite(longitude) || Math.abs(longitude) > 180 ||
+          !Number.isFinite(accuracy) || accuracy <= 0) return;
+        if (!best || accuracy <= best.accuracy) best = { latitude, longitude, accuracy };
+        if (accuracy <= desiredAccuracy) finish();
+      }, error => {
+        if (finished || error.code !== 1) return;
+        stop();
+        reject(new Error('pointLocation'));
+      }, { enableHighAccuracy: true, maximumAge: 0, timeout });
+      if (finished) geolocation.clearWatch(watch);
+    } catch {
+      stop();
+      reject(new Error('pointLocation'));
+    }
   });
 }

@@ -73,7 +73,8 @@ export function confirmPunchLocation(position: unknown, areas: unknown[]) {
   const distances = configured.map(area => ({area, distance: distanceMetres(area, position)}));
   if (distances.some(({area, distance}) => distance + accuracy <= area.radius)) return;
   if (distances.some(({area, distance}) => distance <= area.radius + accuracy)) {
-    throw new HttpsError('failed-precondition', 'Localização imprecisa para confirmar a batida. Tente novamente ou solicite uma batida manual.');
+    throw new HttpsError('failed-precondition',
+      `Localização imprecisa (margem de ${Math.ceil(accuracy)} m informada pelo aparelho). Tente pelo celular com a localização precisa ativada ou solicite uma batida manual.`);
   }
   throw new HttpsError('failed-precondition', 'Você está fora da área autorizada. Solicite uma batida manual.');
 }
