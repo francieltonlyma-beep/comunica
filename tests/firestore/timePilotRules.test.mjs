@@ -119,6 +119,31 @@ try {
   await assertFails(deleteDoc(sectorArea(peer)));
   await assertFails(setDoc(record(person, 'person', 'fakeLocation'), { ...punch(), position: area('person') }));
 
+  const companyLocations = db => collection(companyArea(db), 'locations');
+  const sectorLocations = (db, sector = 'store') => collection(sectorArea(db, sector), 'locations');
+  const personalLocations = (db, uid = 'person') => collection(db, base, 'timePunchEmployees', uid, 'locations');
+  await assertSucceeds(setDoc(doc(companyLocations(admin), 'first'), area('admin')));
+  await assertSucceeds(setDoc(doc(companyLocations(hrRole), 'second'), area('hr-role')));
+  await assertFails(getDocs(companyLocations(manager)));
+  await assertFails(setDoc(doc(companyLocations(manager), 'first'), area('manager')));
+  await assertSucceeds(setDoc(doc(sectorLocations(manager), 'first'), area('manager')));
+  await assertSucceeds(setDoc(doc(sectorLocations(manager), 'second'), area('manager')));
+  await assertFails(setDoc(doc(sectorLocations(manager, 'other'), 'first'), area('manager')));
+  await assertSucceeds(getDocs(sectorLocations(manager)));
+  await assertSucceeds(setDoc(doc(personalLocations(manager), 'first'), area('manager')));
+  await assertSucceeds(setDoc(doc(personalLocations(admin), 'second'), area('admin')));
+  await assertSucceeds(getDocs(personalLocations(manager)));
+  await assertFails(getDocs(personalLocations(person)));
+  await assertFails(getDocs(personalLocations(manager, 'peer')));
+  await assertFails(getDocs(personalLocations(outside)));
+  await assertFails(setDoc(doc(personalLocations(manager, 'peer'), 'first'), area('manager')));
+  await assertFails(setDoc(doc(personalLocations(manager, 'manager'), 'first'), area('manager')));
+  await assertFails(setDoc(doc(personalLocations(admin, 'unknown'), 'first'), area('admin')));
+  await assertSucceeds(setDoc(doc(personalLocations(hrRole, 'peer'), 'first'), area('hr-role')));
+  await assertSucceeds(deleteDoc(doc(personalLocations(manager), 'second')));
+  await assertSucceeds(updateDoc(doc(person, base, 'users', 'person'), { 'notificationPreferences.point': false }));
+  await assertFails(updateDoc(doc(person, base, 'users', 'person'), { 'notificationPreferences.point': 'false' }));
+
   const scopedReview = { ...review('manager'), reviewReason: 'Batida confirmada' };
   await assertSucceeds(setDoc(record(person, 'person', 'manual'), recent));
   await assertSucceeds(setDoc(record(peer, 'peer', 'manual'), recent));

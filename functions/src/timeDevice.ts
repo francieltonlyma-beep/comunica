@@ -4,7 +4,7 @@ import {CallableRequest, HttpsError} from 'firebase-functions/v2/https';
 import {generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse} from '@simplewebauthn/server';
 
 import {automaticPunchType, punchDays} from './timePunch.js';
-import {confirmPunchLocation, punchAreaDepartments} from './timePunchLocation.js';
+import {confirmPunchLocation, readPunchAreas} from './timePunchLocation.js';
 
 const origins = new Set(['https://comunica-info.web.app', 'https://comunica-info.firebaseapp.com']);
 const lifetime = 120000;
@@ -37,6 +37,8 @@ export async function timeDevice(db: Firestore, request: CallableRequest) {
       throw new HttpsError('permission-denied', 'Registro de ponto indisponível nesta empresa.');
     }
 
+    const requiresDevice = policy.get('deviceVerification') !== false;
+
     async function writePunch(verified: boolean) {
       // Serialize regular and verified writes for this employee, including a first punch on an empty day.
       await tx.get(user);
@@ -46,12 +48,11 @@ export async function timeDevice(db: Firestore, request: CallableRequest) {
           if (previous.get('kind') === 'punch') return {recordId: record.id, punchType: previous.get('punchType')};
           throw new HttpsError('already-exists', 'Já existe um registro com esse identificador.');
         }
+        if (requiresDevice) {
+          throw new HttpsError('failed-precondition', 'Confirme a biometria ou o desbloqueio do aparelho para bater o ponto. Atualize o Comunica se essa opção não aparecer.');
+        }
       }
-      const sectors = tenant.collection('timePunchDepartments');
-      const locations = await tx.getAll(tenant.collection('timePunchAreas').doc('company'),
-        ...punchAreaDepartments(profile.data() || {}).map(department => sectors.doc(department)));
-      confirmPunchLocation(data.position, locations.slice(1).filter(doc => doc.exists).map(doc => doc.data()),
-        locations[0].data());
+      confirmPunchLocation(data.position, await readPunchAreas(tx, tenant, uid!, profile.data() || {}));
       const now = new Date();
       const {previousStart} = punchDays(now);
       const history = await tx.get(records.where('occurredAt', '>=', previousStart).orderBy('occurredAt'));
@@ -71,7 +72,7 @@ export async function timeDevice(db: Firestore, request: CallableRequest) {
     }
 
     if (normalPunch) return writePunch(false);
-    if (policy.get('deviceVerification') !== true) {
+    if (!requiresDevice) {
       throw new HttpsError('permission-denied', 'Verificação pelo aparelho indisponível nesta empresa.');
     }
     const existing = await tx.get(state);
@@ -97,22 +98,37 @@ export async function timeDevice(db: Firestore, request: CallableRequest) {
     if (!pending || pending.expires <= Date.now()) throw new HttpsError('failed-precondition', 'Pedido expirado. Inicie novamente.');
     const checks = {expectedOrigin: origin, expectedRPID: rpID, expectedChallenge: pending.challenge, requireUserVerification: true};
     let counter: number;
+    let enrollment;
     try {
       if (pending.mode === 'register' && !key) {
         const result = await verifyRegistrationResponse({...checks, response: data.response});
         if (!result.verified || !result.registrationInfo) throw new Error();
-        const credential = result.registrationInfo.credential;
-        tx.set(state, {credential: {id: credential.id, publicKey: Buffer.from(credential.publicKey).toString('base64url'), counter: credential.counter}});
-        return {registered: true};
+        enrollment = result.registrationInfo.credential;
+        counter = enrollment.counter;
+      } else {
+        if (pending.mode !== 'authenticate' || !key || data.response?.id !== key.id) throw new Error();
+        const result = await verifyAuthenticationResponse({...checks, response: data.response, credential: {
+          id: key.id, counter: key.counter, publicKey: new Uint8Array(Buffer.from(key.publicKey, 'base64url')),
+        }});
+        if (!result.verified) throw new Error();
+        counter = result.authenticationInfo.newCounter;
       }
-      if (pending.mode !== 'authenticate' || !key || data.response?.id !== key.id) throw new Error();
-      const result = await verifyAuthenticationResponse({...checks, response: data.response, credential: {
-        id: key.id, counter: key.counter, publicKey: new Uint8Array(Buffer.from(key.publicKey, 'base64url')),
-      }});
-      if (!result.verified) throw new Error();
-      counter = result.authenticationInfo.newCounter;
     } catch {
       throw new HttpsError('failed-precondition', 'A verificação do aparelho não foi confirmada.');
+    }
+    if (enrollment) {
+      let punch;
+      let locationError;
+      if (data.recordRegistration === true) {
+        try {
+          punch = await writePunch(true);
+        } catch (error) {
+          if (!(error instanceof HttpsError) || error.code !== 'failed-precondition') throw error;
+          locationError = error.message;
+        }
+      }
+      tx.set(state, {credential: {id: enrollment.id, publicKey: Buffer.from(enrollment.publicKey).toString('base64url'), counter}});
+      return {registered: true, ...punch, ...(locationError && {locationError})};
     }
     const punch = await writePunch(true);
     tx.update(state, {'credential.counter': counter, pending: FieldValue.delete()});

@@ -1867,3 +1867,15 @@ export const timeDeviceVerification = onCall({invoker: 'public', maxInstances: 2
   const {timeDevice} = await import('./timeDevice.js');
   return timeDevice(getFirestore(), request);
 });
+
+export const notifyTimePunchReminders = onSchedule({
+  schedule: '* * * * *',
+  timeZone: 'America/Sao_Paulo',
+  maxInstances: 1,
+  retryCount: 1,
+}, async event => {
+  const minute = new Date(event.scheduleTime);
+  if (!Number.isFinite(minute.getTime()) || Date.now() - minute.getTime() > 300_000) return;
+  const {sendDuePunchReminders} = await import('./timePunchReminders.js');
+  await sendDuePunchReminders(getFirestore(), minute);
+});

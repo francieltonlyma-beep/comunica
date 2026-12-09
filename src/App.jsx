@@ -946,7 +946,7 @@ const handleDownload = async (fileOrUrl, fallbackName = "anexo") => {
   const [anonymousSurveyHash, setAnonymousSurveyHash] = useState('');
   useEffect(() => { let active = true; if (!currentUser?.id) { setAnonymousSurveyHash(''); return () => { active = false; }; } hashSurveyRespondent(currentUser.id).then(hash => { if (active) setAnonymousSurveyHash(hash); }).catch(() => { if (active) setAnonymousSurveyHash(''); }); return () => { active = false; }; }, [currentUser?.id]);
 
-  const [requestedTab, setActiveTab] = useState('dashboard');
+  const [requestedTab, setActiveTab] = useState(() => new URLSearchParams(window.location.search).get('ponto') === '1' ? 'time-pilot' : 'dashboard');
   const [visitedIntegraScope, setVisitedIntegraScope] = useState('');
   const [isDarkMode, setIsDarkMode] = useState(() => document.documentElement.classList.contains('comunica-dark'));
   const [teamEmployeeSelection, setTeamEmployeeSelection] = useState(null);
@@ -1775,9 +1775,16 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
     return true;
   };
 
-  const sendNativeNotification = async (title, body) => {
+  const [pointNavigation, setPointNavigation] = useState(null);
+  const [pointReminderLaunch, setPointReminderLaunch] = useState(0);
+  const openPointFromReminder = useEffectEvent(() => {
+    setPointNavigation(null);
+    setPointReminderLaunch(previous => previous + 1);
+    setActiveTab('time-pilot');
+  });
+  const sendNativeNotification = async (title, body, extra) => {
     try {
-      if ('Notification' in window && Notification.permission === 'granted') {
+      if (!Capacitor.isNativePlatform() && 'Notification' in window && Notification.permission === 'granted') {
         new Notification(title, { body, icon: '/favicon.png' });
       }
 
@@ -1790,6 +1797,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
             {
               title: title,
               body: body,
+              extra,
               id: Math.floor(Math.random() * 100000), // Gera um ID único para não sobrepor avisos
               schedule: { at: new Date(Date.now() + 1000) }, // Dispara em 1 segundo
             }
@@ -1966,13 +1974,20 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
             if (['service_request', 'activity_assignment', 'activity_update'].includes(notification?.data?.type)) {
               triggerNotification(notification.title || 'Nova atualização na Central de Serviços.');
             }
+            if (notification?.data?.type === 'time_punch_reminder') {
+              void sendNativeNotification(notification.title || 'Hora de bater o ponto', notification.body || 'Confira seu horário no Comunica.', { point: true });
+            }
             if (notification?.data?.type === 'career_application') {
               triggerNotification(notification.title || 'Nova candidatura no Banco de Talentos.');
             }
           }),
+          LocalNotifications.addListener('localNotificationActionPerformed', ({ notification }) => {
+            if (notification.extra?.point) openPointFromReminder();
+          }),
           FirebaseMessaging.addListener('notificationActionPerformed', ({ notification }) => {
             const type = notification?.data?.type;
             if (type === 'announcement') setActiveTab('announcements');
+            if (type === 'time_punch_reminder') openPointFromReminder();
             if (type === 'sector_post') setPendingSectorPost(notification.data);
             if (type === 'sales_lead') setPendingSalesLeadId(notification?.data?.leadId || '');
             if (type === 'career_application') setPendingCareerNavigation({ companyId: notification.data.companyId, vacancyId: notification.data.careerVacancyId });
@@ -2029,6 +2044,12 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
                 ? [payload.notification?.title, payload.notification?.body].filter(Boolean).join(' · ')
                 : payload.notification?.title;
               triggerNotification(alertText || 'Você recebeu uma nova notificação.', "success");
+              if (payload.data?.type === 'time_punch_reminder') {
+                void serviceWorkerRegistration.showNotification(payload.notification?.title || 'Hora de bater o ponto', {
+                  body: payload.notification?.body, icon: '/pwa/icon-192.png', tag: eventId,
+                  data: { FCM_MSG: { data: payload.data } },
+                }).catch(() => {});
+              }
               if ((isCareerNotification || payload.data?.type === 'sector_post' || ['message_deadline', 'service_request', 'activity_assignment', 'activity_update', 'activity_deadline', 'sales_lead'].includes(payload.data?.type)) && 'Notification' in window && Notification.permission === 'granted') {
                 const desktopNotification = new Notification(payload.notification?.title || 'Atualização no Comunica', {
                   body: payload.notification?.body || 'Uma atividade exige sua atenção.',
@@ -2061,6 +2082,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
   useEffect(() => {
     if (!navigator.serviceWorker) return;
     const onWorkerMessage = event => {
+      if (event.data?.type === 'comunica-open-point') openPointFromReminder();
       if (event.data?.type === 'comunica-open-post') setPendingSectorPost(event.data);
       if (event.data?.type === 'comunica-open-message') {
         setPendingMessageNavigation({companyId: event.data.companyId, threadId: event.data.threadId, messageId: event.data.messageId, reply: event.data.reply === true});
@@ -2224,6 +2246,11 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
 
     return () => unsubscribe();
   }, [restartWorkspace, sessionStartupAttempt, workspace.version]);
+
+  const getCompaniesCollection = () => collection(db, 'artifacts', appId, 'public', 'data', 'companies');
+  const getTenantCollection = (name) => activeCompany
+    ? collection(db, 'artifacts', appId, 'public', 'data', 'companies', activeCompany.id, name)
+    : null;
 
   useEffect(() => {
     if (!isFirebaseAvailable || !dbUser || !currentUser?.isDeveloper) return;
@@ -2965,11 +2992,6 @@ const getStatusEmTempoReal = (colaborador) => {
       if (input) input.value = '';
     }
   };
-
-  const getCompaniesCollection = () => collection(db, 'artifacts', appId, 'public', 'data', 'companies');
-  const getTenantCollection = (name) => activeCompany
-    ? collection(db, 'artifacts', appId, 'public', 'data', 'companies', activeCompany.id, name)
-    : null;
 
   const recordAuditEvent = async ({ action, collectionName, documentId, fields = [] }) => {
     if (!isFirebaseAvailable || !dbUser || !activeCompany?.id || collectionName === 'auditLogs') return;
@@ -8457,7 +8479,6 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
   const openCareerInterview = application => setCareerInterviewDraft({ application, companyId: activeCompany.id, uid: dbUser?.uid });
   const careerAgendaState = careerAgendaLoad?.companyId === activeCompany?.id && careerAgendaLoad?.uid === dbUser?.uid
     ? careerAgendaLoad?.state : 'loading';
-  const [pointNavigation, setPointNavigation] = useState(null);
   const pointContext = pointNavigation?.company === timePilotCompany && pointNavigation?.uid === dbUser?.uid ? pointNavigation : null;
   const openPoint = employee => {
     if (!canUsePersonnel || !canOpenModule('time-pilot') || !employeesList.some(person => person.id === employee && !person.isDeveloper)) return;
@@ -12162,7 +12183,7 @@ const handleDownload = async (fileUrl, fileName) => {
 
           {activeTab === 'time-pilot' && canOpenModule('time-pilot') && (
             <Suspense fallback={<ModuleLoading label="o ponto e jornada" />}>
-              <TimePilotWorkspace functionsClient={functionsClient} key={JSON.stringify([timePilotCompany, dbUser.uid, pointContext?.employee])} db={db}
+              <TimePilotWorkspace functionsClient={functionsClient} key={JSON.stringify([timePilotCompany, dbUser.uid, pointContext?.employee, pointReminderLaunch])} db={db}
                 initialEmployee={pointContext?.employee} appId={appId}
                 company={timePilotCompany} uid={dbUser.uid} employees={employeesList}
                 absences={absences} absencesReady={scheduleCoverageSources.companyId === timePilotCompany && scheduleCoverageSources.absences === 'ready'}
