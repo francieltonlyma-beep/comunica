@@ -1,3 +1,5 @@
+import { coverageDayFocus } from './scheduleDayFocus.js';
+
 const displayDate = date => date?.split('-').reverse().join('/');
 
 export default function SchedulePublicationReview({ accessError, rows, issues, days, departments, onCorrect, onDay }) {
@@ -23,13 +25,13 @@ export default function SchedulePublicationReview({ accessError, rows, issues, d
     groupFor(row?.dept).push({ ...issue, action: () => onCorrect(issue) });
   }
   for (const day of days) for (const rule of day.rules) {
-    const add = (message, blocking) => groupFor(rule.department).push({
-      date: day.date, message, blocking, action: () => onDay(day.date),
+    const add = (message, blocking, segment) => groupFor(rule.department).push({
+      date: day.date, message, blocking, action: () => onDay(day.date, coverageDayFocus(day.date, rule, segment)),
     });
     if (rule.unknown) add('Confira o funcionamento ou os horários sem confirmação neste dia.', true);
     for (const slot of rule.segments) {
-      if (slot.missing) add(`${slot.start}–${slot.end} · ${slot.available} de ${rule.minimum} pessoas · falta ${slot.missing}`, true);
-      if (slot.excess) add(`${slot.start}–${slot.end} · ${slot.excess} acima do máximo sugerido`, false);
+      if (slot.missing) add(`${slot.start}–${slot.end} · ${slot.available} de ${rule.minimum} pessoas · falta ${slot.missing}`, true, slot);
+      if (slot.excess) add(`${slot.start}–${slot.end} · ${slot.excess} acima do máximo sugerido`, false, slot);
     }
   }
 

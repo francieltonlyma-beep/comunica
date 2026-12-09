@@ -47,6 +47,45 @@ test('distingue correções, divergências novas e colunas numéricas sem víncu
     [{ index: 1, label: 'Extra', count: 1 }]);
 });
 
+test('compara o líquido informado entre arquivos mesmo sem mudança nas rubricas', async () => {
+  const { buildBatch, compareBatchVersions } = await import('../src/payrollBatch.js');
+  const employees = [{ id: 'ana', name: 'Ana' }];
+  const month = '2026-10';
+  const records = { [`ana_${month}`]: { values: { base: '100' }, revision: 1 } };
+  const batch = net => buildBatch([['Ana', 100, net]], ['name', 'base', 'net'], employees, records, month, {});
+  assert.deepEqual(compareBatchVersions(batch(99), batch(100)[0]), [
+    { key: 'net', label: 'Líquido informado', originalValue: 9900, currentValue: 10000, status: 'Corrigida' },
+  ]);
+});
+
+test('não confunde edição interna com correção da contabilidade', async () => {
+  const { buildBatch, compareBatchVersions } = await import('../src/payrollBatch.js');
+  const employees = [{ id: 'ana', name: 'Ana' }];
+  const month = '2026-10';
+  const batch = (received, base, revision) => buildBatch([['Ana', received, received]], ['name', 'base', 'net'], employees,
+    { [`ana_${month}`]: { values: { base }, revision } }, month, {});
+  const original = batch(100, '110', 1);
+  assert.deepEqual(compareBatchVersions(original, batch(100, '100', 2)[0]), []);
+  assert.deepEqual(compareBatchVersions(original, batch(110, '100', 2)[0]).map(row => [row.key, row.status]),
+    [['base', 'Corrigida'], ['net', 'Corrigida']]);
+});
+
+test('bloqueia comparações de vínculos duplicados em cada arquivo e mantém a duplicata pendente', async () => {
+  const { buildBatch, compareBatchVersions, hasPendingBatchEntry } = await import('../src/payrollBatch.js');
+  const employees = [{ id: 'ana', name: 'Ana' }];
+  const month = '2026-10';
+  const records = { [`ana_${month}`]: { values: { base: '100' }, revision: 1 } };
+  const batch = (...amounts) => buildBatch(amounts.map(value => ['Ana', value]), ['name', 'base'], employees, records, month, {});
+  const original = batch(99);
+  const duplicates = batch(100, 100);
+  for (const row of duplicates) {
+    assert.deepEqual(compareBatchVersions(original, row), []);
+    assert.equal(hasPendingBatchEntry(row, 'accepted'), true);
+  }
+  assert.deepEqual(compareBatchVersions(batch(99, 99), batch(100)[0]), []);
+  assert.equal(hasPendingBatchEntry(original[0], 'accepted'), false);
+});
+
 test('lê rubricas de um PDF na ordem visual e compara os montantes em centavos', async () => {
   const { readPdfTextRows, suggestPdfPayrollLines } = await import('../src/payrollPdfRows.js');
   const { comparePayroll } = await import('../src/payrollImport.js');

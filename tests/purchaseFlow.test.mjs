@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { expectedApprover, purchaseFields, purchaseTransition, purchaseTransitionPatch, purchaseInvoiceMatch, purchaseInsights, purchasePendingDays, validatePurchase } from '../src/purchaseFlow.js';
+import { expectedApprover, purchaseFields, purchaseTransition, purchaseTransitionPatch, purchaseInvoiceMatch, purchaseHandoff, purchaseInsights, purchasePendingDays, validatePurchase } from '../src/purchaseFlow.js';
 
 const people = {
   buyer: { id: 'buyer', name: 'Comprador' },
@@ -141,4 +141,43 @@ test('cotação recusada pode ser revista e reapresentada à alçada', () => {
   assert.throws(() => step(rejected,'quotation',people.receiver),/responsável/);
   const reviewed = step(rejected,'quotation',people.buyer,{supplier:'Fornecedor B',quotedPrice:10,expectedDate:'2026-11-18'});
   assert.equal(step(reviewed,'approved',people.approver).status,'approved');
+});
+
+
+test('andamento informa responsável por etapa, pendência e próxima ação', () => {
+  const record = { workflowVersion:2,supplier:'Fornecedor',expectedDate:'2026-11-18',
+    quotedPrice:10,quantity:10,receivedQuantity:10,invoiceTotal:100 };
+  assert.deepEqual(purchaseHandoff({...record,status:'quotation'},false),[
+    'Compras','Cotação incompleta','Completar a cotação e enviar para aprovação']);
+  assert.equal(purchaseHandoff({...record,status:'quotation'},true)[0],'Aprovação');
+  assert.match(purchaseHandoff({...record,status:'delivered',invoiceTotal:90})[1],/diverge/);
+  assert.match(purchaseHandoff({...record,status:'delivered',procurement:{version:2}, paymentReview:{version:1}})[1],/pagamento/);
+  assert.match(purchaseHandoff({...record,status:'finance_dispute'})[2],/reenviar ao Financeiro/);
+  assert.equal(purchaseHandoff({...record,status:'closed'}),null);
+  assert.equal(purchaseHandoff({status:'delivered'}),null);
+});
+
+test('patch de correção de NF não altera cotação, aprovação, entrega ou condições aprovadas', () => {
+  const delivered = { ...fields, workflowVersion:2,status:'delivered',updatedAt:100,history:[],
+    supplier:'Fornecedor',quotedPrice:10,quoteTotal:100,expectedDate:'2026-11-18',orderNumber:'OC',
+    invoiceNumber:'NF-1',invoiceTotal:99,receivedQuantity:10,condition:'ok',storageAddress:'Prateleira',
+    destinationRecipient:'Sala 1',approvedAt:1,approvedBy:'approver',buyerConfirmedAt:2,buyerConfirmedBy:'buyer',
+    receiverConfirmedAt:3,receiverConfirmedBy:'receiver',invoiceReceivedAt:3,invoiceReceivedBy:'receiver',
+    recipientConfirmedAt:4,recipientConfirmedBy:'recipient',procurement:{version:2},paymentReview:{version:2} };
+  const issue = {...delivered,...purchaseTransitionPatch(delivered,'finance_dispute',{...delivered,financeIssue:'Valor incorreto'},people.finance,101)};
+  const correction = {...issue,invoiceNumber:'NF-2',invoiceTotal:100,financeResolution:'Fornecedor substituiu a nota'};
+  assert.throws(() => purchaseTransitionPatch(issue,'delivered',{...correction,destinationRecipient:'Outro setor'},people.receiver,102),/apenas a nota fiscal/);
+  assert.throws(() => purchaseTransitionPatch(issue,'delivered',{...correction,quotedPrice:20},people.receiver,102),/apenas a nota fiscal/);
+  assert.throws(() => purchaseTransitionPatch(issue,'delivered',correction,people.finance,102),/responsável/);
+  const patch = purchaseTransitionPatch(issue,'delivered',correction,people.receiver,102);
+  assert.deepEqual(Object.keys(patch).sort(), ['status','updatedAt','updatedBy','history','invoiceNumber','invoiceTotal',
+    'financeResolution','financeResolutionBy','financeResolutionAt','receiverConfirmedAt','invoiceReceivedAt'].sort());
+  const corrected = {...issue,...patch};
+  assert.equal(corrected.invoiceReceivedAt,102);
+  assert.equal(corrected.financeResolutionAt,102);
+  for (const key of ['supplier','quoteTotal','approvedAt','approvedBy','buyerConfirmedAt','orderNumber',
+    'recipientConfirmedAt','recipientConfirmedBy','destinationRecipient','procurement','paymentReview']) {
+    assert.equal(corrected[key],delivered[key],key);
+  }
+  assert.equal(purchaseTransitionPatch(corrected,'closed',corrected,people.finance,103).financeConfirmedBy,'finance');
 });

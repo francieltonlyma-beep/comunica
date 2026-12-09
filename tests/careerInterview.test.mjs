@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { careerInterviewDraft, careerInterviewNotice, careerInterviewsByDate, careerInterviewUrl, careerInterviewWhen, careerPortalUrl, prepareCareerInterview } from '../src/careerInterview.js';
+import { careerInterviewDraft, careerInterviewNotice, careerInterviewsByDate, careerInterviewUrl, careerInterviewWhen, careerPortalUrl, careerUpcomingInterview, prepareCareerInterview } from '../src/careerInterview.js';
 
 test('company registration link opens the public careers route for the current company', () => {
   const url = new URL(careerPortalUrl('https://comunica-info.web.app/painel', 'empresa&outra'));
@@ -78,4 +78,15 @@ test('candidate notices distinguish invitations, updates, rescheduling, and canc
   assert.equal(cancellation.title, 'Pré-entrevista cancelada');
   assert.match(cancellation.message, /03\/12\/2026 às 09:30/);
   assert.doesNotMatch(cancellation.message, /meet\.google\.com/);
+});
+
+test('the profile shows only a future interview for an active interview-stage application', () => {
+  const interview = { date: '2026-12-09', time: '09:30' };
+  const now = Date.parse('2026-12-09T12:29:59Z');
+  assert.equal(careerUpcomingInterview({ status: 'interview', interview }, now), interview);
+  assert.equal(careerUpcomingInterview({ status: 'interview', interview }, now + 2_000), null);
+  assert.equal(careerUpcomingInterview({ status: 'preselected', interview }, now), null);
+  assert.equal(careerUpcomingInterview({ status: 'no_show', interview }, now), null);
+  assert.equal(careerUpcomingInterview({ status: 'interview' }, now), null);
+  assert.equal(careerUpcomingInterview({ status: 'interview', interview: { date: '2027-02-30', time: '09:30' } }, now), null);
 });

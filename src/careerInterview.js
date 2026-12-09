@@ -23,6 +23,16 @@ export function careerInterviewWhen({date, time}) {
   return `${date.split('-').reverse().join('/')} às ${time}`;
 }
 
+export function careerUpcomingInterview(application, now) {
+  const interview = application.status === 'interview' ? application.interview : null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(interview?.date || '') || !/^\d{2}:\d{2}$/.test(interview?.time || '')) return null;
+  const local = `${interview.date}T${interview.time}`;
+  const date = new Date(`${local}:00Z`);
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 16) !== local) return null;
+  const scheduled = Date.parse(`${local}:00-03:00`);
+  return scheduled >= now ? interview : null;
+}
+
 export function careerInterviewDraft(application) {
   const saved = application.interview || {};
   const message = application.recruitmentUpdate?.type === 'interview' ? application.recruitmentUpdate.message : '';

@@ -1,3 +1,4 @@
+import { coverageDayFocus } from '../src/scheduleDayFocus.js';
 import { buildCoverageApproval } from '../src/scheduleCoverageApproval.js';
 import { scheduleDraftHash } from '../src/scheduleDrafts.js';
 import { TextEncoder } from 'node:util';
@@ -30,7 +31,7 @@ function publicationContext(saved = true) {
     isProtectedProposalRow, scheduleRuleIssues, planSchedulePublication,
     civilDateShift: (date, { days = 0 }) => shiftDate(date, days),
     bulkSchedule: { notes: '' }, setAutomaticSchedulePreviewDate() {}, setIsSavingScheduleProposal() {},
-    openAutomaticScheduleProblem: issue => { context.problem = issue; }, reviewAutomaticScheduleDay() {},
+    openAutomaticScheduleProblem: issue => { context.problem = issue; }, coverageDayFocus, reviewAutomaticScheduleDay(date, focus) { context.focus = focus; },
     saveRelatedRecords: async (...args) => { writes.push(args); return saved; },
     setWorkSchedules: update => { context.updated = update(history); },
     setAutomaticScheduleProposal: value => { context.draft = value; },
@@ -109,7 +110,7 @@ test('falta de cobertura aponta a situação de uma pessoa do setor; horário ex
     state.context.analyzeProposalCoverage = () => ({ missingMinutes: 120, unknown, days: [{ date: '2026-11-02', rules: [{ department: 'op', unknown, segments: [{ start: '08:00', end: '12:00', missing: 2 }] }] }] });
     await extract('saveAutomaticScheduleProposal', 'saveBulkSchedule', state.context)();
     assert.equal(state.writes.length, 0);
-    if (unknown) { assert.equal(state.context.problem, undefined); assert.match(state.notifications[0], /marcações já existentes/); }
+    if (unknown) { assert.deepEqual(state.context.focus, { date: '2026-11-02', department: 'op', start: '08:00', end: '12:00' }); assert.equal(state.context.problem, undefined); assert.match(state.notifications[0], /marcações já existentes/); }
     else { assert.equal(state.context.problem.field, 'status'); assert.equal(state.context.problem.code, 'coverage'); assert.match(state.context.problem.message, /Faltam 2/); }
   }
 });

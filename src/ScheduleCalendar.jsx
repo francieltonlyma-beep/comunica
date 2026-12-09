@@ -23,7 +23,7 @@ export default function ScheduleCalendar({
   companyName, today, selectedDate, onSelectDate, schedules, absences, events, employees, departments, getDepartments,
   currentUser, canManage, canManageSwapRequests = canManage, canWrite, deletingScheduleId, onDeleteSchedule, onEditSchedule, onSwapSchedule, onRequestSwap, swapRequests = [], swapRequestBusy = false, onSwapRequestAction, onReviewSwapRequest, onDeleteAbsence, canDeleteRecordedUnavailability, onDeleteEvent,
   careerAgenda, activityAgenda, onPlan, onAbsence, onEvent, onPresence, presence = [], modalOpen, formatDuration, onReviewRule,
-  coverageHistory = null, coverageRequirements = [], coverageReady = true, coverageError = '', canConfigureCoverage = false, onSaveCoverage,
+  dailyPresence = [], presenceReady, onReviewAttendance, coverageHistory = null, coverageRequirements = [], coverageReady = true, coverageError = '', canConfigureCoverage = false, onSaveCoverage,
 }) {
   const [agendaOpen, setAgendaOpen] = useState(false);
   const [agendaDate, setAgendaDate] = useState(selectedDate || today);
@@ -42,6 +42,7 @@ export default function ScheduleCalendar({
   const [showAbsences, setShowAbsences] = useState(true);
   const [dayTab, setDayTab] = useState('schedules');
   const [showCoverage, setShowCoverage] = useState(true);
+  const [useDailyPresence, setUseDailyPresence] = useState(false);
   const [needsOpen, setNeedsOpen] = useState(false);
   const [swapRequestsOpen, setSwapRequestsOpen] = useState(false);
   const shellRef = useRef(null);
@@ -92,6 +93,9 @@ export default function ScheduleCalendar({
   const activeCoverage = useMemo(() => days.find(day => day.date === selectedDate)?.coverage
     ?? coverageForDay(selectedDate, coverageRequirements, data, department),
   [days, selectedDate, coverageRequirements, data, department]);
+  const dailyCoverage = useMemo(() => useDailyPresence && presenceReady && selectedDate
+    ? coverageForDay(selectedDate, coverageRequirements, { ...data, dailyPresence }, department)
+    : activeCoverage, [useDailyPresence, presenceReady, selectedDate, coverageRequirements, data, dailyPresence, department, activeCoverage]);
   const activeDay = calendarRecordsForDay(selectedDate, data, { ...filters, employee: detailEmployee || employee });
   const month = anchor.slice(0, 7);
   const eligibleEmployees = employees.filter(user => department === 'all' || getDepartments(user).includes(department))
@@ -272,7 +276,12 @@ export default function ScheduleCalendar({
               <button type="button" key={key} aria-pressed={dayTab === key} onClick={() => showDayCategory(key)}>{label}<span>{count}</span></button>)}
           </div>
           <div className="sc-records">
-            {dayTab === 'coverage' && <DayCoverage coverage={activeCoverage} departments={departments} ready={coverageReady} error={coverageError} />}
+            {dayTab === 'coverage' && <>
+              {canManage && <div className="sc-layers"><label><input type="checkbox" checked={useDailyPresence && presenceReady} disabled={!presenceReady} onChange={event => setUseDailyPresence(event.target.checked)} />Incluir status diário registrado</label></div>}
+              {canManage && useDailyPresence && presenceReady && <p className="sc-muted">Ajusta apenas as jornadas publicadas com status registrado no mesmo setor. Não incorpora batidas nem altera a escala. A grade mensal mostra a cobertura planejada.</p>}
+              <DayCoverage coverage={canManage ? dailyCoverage : activeCoverage} departments={departments} ready={coverageReady} error={coverageError} />
+            </>}
+            {(dayTab === 'coverage' || dayTab === 'absences') && onReviewAttendance && selectedDate <= today && <button type="button" className="sc-button" onClick={() => onReviewAttendance(selectedDate, detailEmployee || (employee === 'all' ? '' : employee), department === 'all' ? '' : department)}>Conferir em Gestão de Equipe</button>}
             {dayTab === 'schedules' && (activeDay.schedules.length ? activeDay.schedules.map(item => <article key={item.id} className={`sc-record sc-${scheduleTone(item.status)}`}>
               <div className="sc-record-title"><strong>{item.userName}</strong>{!canManage && onRequestSwap && String(item.userId) === String(currentUser.id) && canEditPublishedSchedule(item) && <button type="button" className="sc-icon-button" onClick={() => onRequestSwap(item, selectedDate)} aria-label="Solicitar troca deste dia" title="Solicitar troca deste dia"><ArrowLeftRight size={15}/></button>}{canManage && canWrite && onSwapSchedule && canEditPublishedSchedule(item) && <button type="button" className="sc-icon-button" disabled={Boolean(deletingScheduleId)} onClick={() => onSwapSchedule(item, selectedDate)} aria-label={`Trocar escala de ${item.userName} com outro colaborador`} title="Trocar folga ou turno com outro colaborador"><ArrowLeftRight size={15}/></button>}{canManage && canWrite && onEditSchedule && canEditPublishedSchedule(item) && <button type="button" className="sc-icon-button" disabled={Boolean(deletingScheduleId)} onClick={() => onEditSchedule(item, selectedDate)} aria-label={`Editar escala de ${item.userName} neste dia`} title="Alterar somente este dia"><Pencil size={15}/></button>}{canManage && canWrite && <button type="button" disabled={Boolean(deletingScheduleId)} className="sc-icon-button" onClick={() => onDeleteSchedule(item)} aria-label={`Excluir escala de ${item.userName}`} title="Excluir esta escala e todo o período vinculado">{deletingScheduleId === item.id ? <LoaderCircle size={15} className="sc-spin" /> : <Trash2 size={15} />}</button>}</div>
               <span className="sc-record-status">{item.status}</span>

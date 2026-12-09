@@ -73,7 +73,7 @@ function receipt(row) {
     'text/plain;charset=utf-8');
 }
 
-export default function TimePilotWorkspace({ functionsClient, db, appId, company, uid, admin, canReview, employees, settings, absences, absencesReady, medicalKinds, departments, getDepartments, onCalendar, onEmployee, initialEmployee }) {
+export default function TimePilotWorkspace({ functionsClient, db, appId, company, uid, admin, canReview, employees, settings, absences, absencesReady, medicalKinds, departments, getDepartments, onCalendar, onEmployee, initialEmployee, dailyPresence = [], onReviewAttendance }) {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const now = new Date(nowMs);
   const [view, setView] = useState(canReview && initialEmployee && initialEmployee !== uid ? 'team' : 'self');
@@ -113,6 +113,7 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
   const today = calendar.format(now);
   const schedules = scheduleRead?.target === target ? scheduleRead.rows : null;
   const scheduleReady = scheduleRead?.target === target && scheduleRead.ready && absencesReady;
+  const operationalStatus = dailyPresence.find(row => row.date === today && row.userId === target)?.status;
   const daily = calendarRecordsForDay(today, { schedules: schedules || [], absences }, { employee: target });
   const roster = employees.filter(item => item.id !== uid && !item.isDeveloper
     && (!department || getDepartments(item).includes(department)));
@@ -402,10 +403,12 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
           <p>{[person.role, ...departments.filter(d => getDepartments(person).includes(d.id)).map(d => d.name)].filter(Boolean).join(' · ')}</p>
           <h3 className="mt-3 font-semibold">Jornada de hoje · {day.format(now)}</h3>
           {daily.schedules.map(row => <p key={row.id}>{[row.status, [row.shiftStart, row.shiftEnd].filter(Boolean).join(' às '), row.breakStart && row.breakEnd && ('Intervalo ' + row.breakStart + ' às ' + row.breakEnd)].filter(Boolean).join(' · ')}</p>)}
+          {operationalStatus && <p>Status diário registrado: <strong>{operationalStatus}</strong> <small>(não é batida de ponto)</small></p>}
           {daily.absences.map(row => <p key={row.id}>{attendanceLabel(row, medicalKinds)}</p>)}
           {!daily.schedules.length && !daily.absences.length && <p>{scheduleReady ? 'Sem jornada publicada disponível para hoje.' : 'Sincronizando a jornada de hoje…'}</p>}
           <div className="mt-3 flex flex-wrap gap-2">
             {onCalendar && <button className={button} onClick={() => onCalendar(today)}>Abrir escalas e calendário</button>}
+            {onReviewAttendance && <button type="button" className={button} onClick={() => onReviewAttendance(today, target)}>Conferir presença e faltas no RH</button>}
             {onEmployee && <button className={button} onClick={() => onEmployee(person)}>Abrir ficha na Gestão de Equipes</button>}
           </div>
         </section></details>}

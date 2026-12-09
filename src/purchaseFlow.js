@@ -143,6 +143,9 @@ export function purchaseTransition(record, next, fields, actor, now = Date.now()
     history: [...(Array.isArray(record.history) ? record.history : []), event].slice(-50) };
 }
 
+const INVOICE_CORRECTION_FIELDS = ['invoiceNumber','invoiceTotal','financeResolution','financeResolutionBy','financeResolutionAt',
+  'receiverConfirmedBy','receiverConfirmedAt','invoiceReceivedBy','invoiceReceivedAt'];
+
 const TRANSITION_FIELDS = {
   requested: [],
   quotation: ['supplier','quotedPrice','quoteTotal','orderNumber','expectedDate','carrier','trackingCode','note'],
@@ -154,18 +157,21 @@ const TRANSITION_FIELDS = {
   exception: ['invoiceNumber','invoiceTotal','receivedQuantity','condition','lot','expiresAt','storageAddress','note',
     'receiverConfirmedBy','receiverConfirmedAt','invoiceReceivedBy','invoiceReceivedAt'],
   stored: ['storageAddress','lot','expiresAt','note'],
-  delivered: ['destinationRecipient','recipientConfirmedBy','recipientConfirmedAt','invoiceNumber','invoiceTotal','financeResolution','financeResolutionBy','financeResolutionAt','receiverConfirmedBy','receiverConfirmedAt','invoiceReceivedBy','invoiceReceivedAt'],
+  delivered: ['destinationRecipient','recipientConfirmedBy','recipientConfirmedAt'],
   finance_dispute: ['invoiceTotal','financeIssue','financeIssueBy','financeIssueAt','financeResolution','financeResolutionBy','financeResolutionAt'],
   closed: ['invoiceTotal','financeConfirmedBy','financeConfirmedAt'],
   rejected: ['note'], cancelled: ['note'],
 };
 
 export function purchaseTransitionPatch(record, next, draft, actor, now = Date.now()) {
-  const allowed = TRANSITION_FIELDS[next] || [];
+  const invoiceCorrection = record.status === 'finance_dispute' && next === 'delivered';
+  const allowed = invoiceCorrection ? INVOICE_CORRECTION_FIELDS : TRANSITION_FIELDS[next] || [];
   const before = purchaseFields(record);
   const after = purchaseFields(draft);
   const unsaved = EDITABLE_PURCHASE_FIELDS.filter(key => before[key] !== after[key] && !allowed.includes(key));
-  if (unsaved.length) throw new Error('Há alterações fora desta etapa. Use “Salvar dados” antes de avançar.');
+  if (unsaved.length) throw new Error(invoiceCorrection
+    ? 'Nesta etapa, altere apenas a nota fiscal e a descrição da correção.'
+    : 'Há alterações fora desta etapa. Use “Salvar dados” antes de avançar.');
   const transition = purchaseTransition(record, next, draft, actor, now);
   const keys = ['status','updatedAt','updatedBy','history',...allowed];
   return Object.fromEntries(keys.filter(key => transition[key] !== record[key] && transition[key] !== undefined)
@@ -216,6 +222,40 @@ export function pendingPurchaseRole(record) {
   if (record.status === 'quotation' && (!record.supplier || !record.expectedDate || !(Number(record.quotedPrice) > 0))) return 'buyerId';
   return ({ requested: 'buyerId', quotation: 'approverId', approved: 'buyerId', ordered: 'buyerId', in_transit: 'receiverId', received: 'receiverId', exception: 'receiverId', stored: 'recipientId', delivered: 'financeId', finance_dispute: 'receiverId' })[record.status] || '';
 }
+const PURCHASE_HANDOFF = {
+  requested: ['Compras', 'Cotação ainda não enviada', 'Cotar itens e enviar para aprovação'],
+  quotation: ['Compras', 'Cotação incompleta', 'Completar a cotação e enviar para aprovação'],
+  approved: ['Compras', 'Pedido ainda não emitido', 'Emitir e confirmar o pedido'],
+  ordered: ['Compras', 'Envio ou recebimento ainda não registrado', 'Registrar envio ou encaminhar para recebimento'],
+  in_transit: ['Recebimento', 'Mercadoria e NF ainda não conferidas', 'Conferir mercadoria, quantidade e nota fiscal'],
+  received: ['Recebimento', 'Armazenagem ainda não confirmada', 'Identificar o local e registrar a armazenagem'],
+  exception: ['Recebimento', 'Divergência de quantidade ou condição', 'Resolver a divergência e conferir novamente'],
+  stored: ['Destinatário', 'Aceite da entrega pendente', 'Confirmar recebimento no destino'],
+  finance_dispute: ['Recebimento', 'Nota fiscal devolvida pelo Financeiro', 'Corrigir a NF e reenviar ao Financeiro'],
+};
+
+export function purchaseHandoff(record, awaitingApproval = pendingPurchaseRole(record) === 'approverId') {
+  const stage = record.status;
+  if (stage === 'closed' || stage === 'cancelled') return null;
+  if (record.workflowVersion !== 2) return null;
+  if (stage === 'rejected') return record.buyerId
+    ? ['Compras', 'Cotação recusada', 'Revisar a cotação e reenviar para aprovação']
+    : ['Administração', 'Cotação recusada e sem comprador', 'Reabrir e designar um comprador'];
+  if (awaitingApproval && ['requested', 'quotation'].includes(stage)) {
+    return ['Aprovação', 'Aprovação da cotação pendente', 'Conferir e aprovar a cotação'];
+  }
+  if (stage === 'delivered') {
+    const invoice = purchaseInvoiceMatch(record);
+    const missing = record.procurement && record.paymentReview?.version !== record.procurement.version
+      ? 'Conferência das condições de pagamento pendente'
+      : !invoice.actual ? 'Valor da nota fiscal não informado'
+      : !invoice.matches || !invoice.quantityMatches ? 'Valor ou quantidade da NF diverge do pedido'
+      : 'Conferência financeira da nota fiscal pendente';
+    return ['Financeiro', missing, 'Conferir a NF e concluir ou devolver para correção'];
+  }
+  return PURCHASE_HANDOFF[stage] || null;
+}
+
 export function purchaseOverdue(record, today) {
   return !['closed', 'cancelled', 'rejected', 'delivered'].includes(record.status) && Boolean(record.neededBy && record.neededBy < today);
 }

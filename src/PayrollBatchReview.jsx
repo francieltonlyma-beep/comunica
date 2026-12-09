@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { collection, doc, onSnapshot, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
-import { batchColumns, buildBatch, compareBatchVersions, findBatchHeader, suggestBatchColumns, unmappedBatchColumns } from './payrollBatch.js';
+import { batchColumns, buildBatch, compareBatchVersions, findBatchHeader, hasPendingBatchEntry, suggestBatchColumns, unmappedBatchColumns } from './payrollBatch.js';
 import { payrollLabelKey, payrollTotalFields } from './payrollImport.js';
 import { buildPdfBatchSheet } from './payrollPdfRows.js';
 
@@ -59,9 +59,10 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
   const chronological = [...reviews].sort((a, b) => (a.updatedAt?.toMillis() ?? Infinity) - (b.updatedAt?.toMillis() ?? Infinity));
   const marks = new Map(chronological.map(review => [review.key, review]));
   const history = entry => marks.get(markKey(entry));
-  const pending = entry => (entry.issues.length || entry.differences.length) && history(entry)?.decision !== 'accepted';
+  const pending = entry => hasPendingBatchEntry(entry, history(entry)?.decision);
   const unmapped = unmappedBatchColumns(headings, data.slice(header + 1), mapping);
-  const filtered = entries.filter(entry => (filter === 'all' || (filter === 'changed' ? original && compareBatchVersions(original.entries, entry).length : pending(entry))) &&
+  const compareVersion = entry => original && original.key !== fileKey ? compareBatchVersions(original.entries, entry) : [];
+  const filtered = entries.filter(entry => (filter === 'all' || (filter === 'changed' ? compareVersion(entry).length : pending(entry))) &&
     payrollLabelKey(entry.name + ' ' + entry.code).includes(payrollLabelKey(search)));
   const closing = totals.map(([key, label]) => {
     const unique = new Map(entries.filter(entry => entry.saved).map(entry => [entry.employee.id, entry.saved]));
@@ -72,7 +73,7 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
   });
   const active = filtered.find(entry => entry.index === selected) || filtered[0];
   const activeRubrics = active && (showMatched ? active.comparison : active.differences);
-  const versionDiff = original && active ? compareBatchVersions(original.entries, active) : [];
+  const versionDiff = active ? compareVersion(active) : [];
   const missingFromUpload = original && original.key !== fileKey ? original.entries.filter(entry => entry.employee &&
     !entries.some(current => current.employee?.id === entry.employee.id)) : [];
   const signatures = mapping.map((key, index) => key ? [index, payrollLabelKey(headings[index]), key] : null).filter(Boolean);
@@ -123,6 +124,7 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
       setFileKey(hash);
       setFileName(file.name);
       configure(available[chosen].data, chosen);
+      if (original) setFilter(original.key !== hash ? 'changed' : 'pending');
       setStatus(pdf
         ? 'Confira os vínculos e as rubricas na fila. Quando o nome não é identificado, vincule a página ao colaborador apenas se ela pertencer a uma única pessoa.'
         : 'Confira a aba, o cabeçalho e o vínculo dos colaboradores.');
@@ -170,7 +172,7 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
   }
 
   async function review(decision) {
-    if (!active?.employee || (!pending(active) && decision !== 'corrected') || busy || (decision === 'accepted' && !note.trim())) return;
+    if (!active?.employee || (!pending(active) && decision !== 'corrected') || busy || (decision === 'accepted' && (active.duplicateEmployee || !note.trim()))) return;
     const key = markKey(active);
     setBusy(true);
     try {
@@ -319,14 +321,15 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
         </table></div>}
         {original && original.key !== fileKey && <section className="space-y-2">
           <h4 className="font-semibold">Original × corrigida</h4>
-          {versionDiff.length ? <VersionRows rows={versionDiff} /> : <p>Sem alterações de rubrica identificadas ou sem vínculo único na original.</p>}
+          <p>A comparação de versões usa a apuração salva quando você guardou a folha original.</p>
+          {versionDiff.length ? <VersionRows rows={versionDiff} /> : <p>Sem valores alterados ou sem vínculo único nos dois arquivos.</p>}
         </section>}
         {history(active) && <p>{decisionLabel(history(active).decision)} · {history(active).note || 'Sem observação'}</p>}
         {pending(active) && <>
           <label>Justificativa para aceitar a diferença<textarea className={control + ' block w-full'} maxLength={1000} value={note} onChange={event => setNote(event.target.value)} /></label>
           <div className="flex flex-wrap gap-2">
             <button type="button" className={action} disabled={busy || !active.employee || Boolean(history(active))} onClick={() => review('reviewed')}>Marcar como revisada</button>
-            <button type="button" className={action} disabled={busy || !active.employee || !note.trim()} onClick={() => review('accepted')}>Aceitar diferença</button>
+            <button type="button" className={action} disabled={busy || !active.employee || active.duplicateEmployee || !note.trim()} onClick={() => review('accepted')}>Aceitar diferença</button>
           </div>
         </>}
         {!pending(active) && original && original.key !== fileKey && versionDiff.some(row => row.status === 'Corrigida') && !history(active) &&

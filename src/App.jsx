@@ -3,6 +3,8 @@ import TeamHeadcount from './TeamHeadcount.jsx';
 import TeamOverview from './TeamOverview.jsx';
 import { teamHeadcount } from './teamHeadcount.js';
 import TeamManagementNavigation from './TeamManagementNavigation.jsx';
+import { coverageDayFocus } from './scheduleDayFocus.js';
+import { confirmedDailyPresence } from './scheduleDailyPresence.js';
 import EmployeeAbsenceReport from './EmployeeAbsenceReport.jsx';
 import { activeRecordedUnavailability, createMedicalAttendance, createMissedWorkRecord, isMissedWork, isRecordedUnavailability, MEDICAL_ATTENDANCE_LABELS, DAILY_PRESENCE_STATUSES, dayPresenceId } from './employeeAttendance.js';
 import { Managers } from './TeamInsights.jsx';
@@ -1279,6 +1281,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
   const bulkScheduleSaveInFlight = useRef(false);
   const [bulkScheduleOperationIssue, setBulkScheduleOperationIssue] = useState(null);
   const [isSavingBulkSchedule, setIsSavingBulkSchedule] = useState(false);
+  const [presenceSync, setPresenceSync] = useState(null);
   const [scheduleCoverageSources, setScheduleCoverageSources] = useState({});
   const [scheduleCoverageReady, setScheduleCoverageReady] = useState(false);
   const [scheduleCoverageError, setScheduleCoverageError] = useState('');
@@ -1291,6 +1294,8 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
   const [isSavingScheduleRules, setIsSavingScheduleRules] = useState(false);
   const [automaticScheduleProposal, setAutomaticScheduleProposal] = useState([]);
   const [automaticScheduleProposalInput, setAutomaticScheduleProposalInput] = useState('');
+  const [coverageDayTarget, setCoverageDayTarget] = useState(null);
+  const [attendanceReportTarget, setAttendanceReportTarget] = useState(null);
   const [automaticScheduleProblem, setAutomaticScheduleProblem] = useState(null);
   const [automaticScheduleDraftRestore, setAutomaticScheduleDraftRestore] = useState(null);
   const [automaticScheduleOptimization, setAutomaticScheduleOptimization] = useState(null);
@@ -2314,6 +2319,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
 
   useEffect(() => {
     const isMatchingSession = dbUser && currentUser?.id === dbUser.uid && activeCompany && (authScope.isDeveloper || authScope.companyId === activeCompany.id);
+    setPresenceSync(null);
     if (!isFirebaseAvailable || !authReady || !isMatchingSession) {
       setDepartmentsList([]); setUsersList([]); setRolesList([]); setAnnouncements([]);
       setOpenPostId(null); setSectorPosts([]); setProductivityLogs([]); setPrivateMessages([]);
@@ -2339,8 +2345,10 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
         ? query(colRef, or(where('participants', 'array-contains', dbUser.uid), where('senderId', '==', dbUser.uid), where('receiverId', '==', dbUser.uid)))
         : colRef;
       const affectsCoverage = ['users', 'departments', 'absences'].includes(collectionName);
-      return onSnapshot(source, { includeMetadataChanges: affectsCoverage || requiredSources.has(collectionName) }, (snapshot) => {
+      const isPresence = collectionName === 'presence';
+      return onSnapshot(source, { includeMetadataChanges: affectsCoverage || isPresence || requiredSources.has(collectionName) }, (snapshot) => {
         markSource(collectionName, snapshot.metadata.fromCache ? 'cache' : 'ready');
+        if (isPresence) setPresenceSync({ company: activeCompany.id, uid: dbUser.uid, ready: !snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites });
         if (affectsCoverage) setScheduleCoverageSources(previous => ({ ...(previous.companyId === activeCompany.id ? previous : {}), companyId: activeCompany.id, [collectionName]: snapshot.metadata.fromCache ? 'loading' : 'ready' }));
         if (!snapshot.empty) {
           const list = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
@@ -2361,6 +2369,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
       }, (error) => {
         console.error(`Falha ao sincronizar ${collectionName}`, error);
         markSource(collectionName, 'error');
+        if (isPresence) setPresenceSync(null);
         if (affectsCoverage) setScheduleCoverageSources(previous => ({ ...(previous.companyId === activeCompany.id ? previous : {}), companyId: activeCompany.id, [collectionName]: 'error' }));
         setState([]);
         triggerNotification('Não foi possível carregar ' + collectionName + '. Confira sua conexão e permissão.', 'error');
@@ -4758,6 +4767,7 @@ const submitPresence = async (e) => {
       userIds: eligible.map(user => user.id),
     }));
     setAutomaticScheduleProposal([]);
+    setCoverageDayTarget(null);
     setAutomaticSchedulePreviewDate(selectedCalendarDay);
     setBulkScheduleMode('smart');
     setAutomaticScheduleRuleTab('planning');
@@ -4916,6 +4926,7 @@ const submitPresence = async (e) => {
     setAutomaticScheduleProposalInput(automaticScheduleInput);
     setAutomaticScheduleProposal(result.rows);
     setAutomaticScheduleOptimization({ before: result.before, swaps: result.swaps, limited: result.limited });
+    setCoverageDayTarget(null);
     setAutomaticSchedulePreviewDate(dates[0] || '');
     triggerNotification(`Simulação criada: ${result.swaps} troca(s) de folga para melhorar a cobertura. Revise antes de publicar.`);
   };
@@ -4926,7 +4937,9 @@ const submitPresence = async (e) => {
     setAutomaticScheduleOptimization({ before: result.before, swaps: result.swaps, limited: result.limited });
     triggerNotification(result.swaps ? `${result.swaps} troca(s) aplicadas na prévia. ${result.after.gaps ? 'Confira os dias que ainda precisam de cobertura.' : 'Mínimo de pessoas atendido. Revise antes de publicar.'}` : result.limited ? 'O limite da busca foi atingido. Tente continuar a correção ou revise as pendências por dia.' : 'A busca não encontrou melhoria. Abra as pendências por dia para revisar turnos, folgas fixas e disponibilidade.');
   };
-  const reviewAutomaticScheduleDay = date => {
+  const reviewAutomaticScheduleDay = (date, focus = null) => {
+    setCoverageDayTarget(focus);
+    setAutomaticScheduleProblem(null);
     setAutomaticSchedulePreviewDate(date);
     automaticScheduleDayEditorRef.current?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' });
     automaticScheduleDayEditorRef.current?.focus({ preventScroll: true });
@@ -4935,6 +4948,7 @@ const submitPresence = async (e) => {
     if (issue.key === 'stale') { setAutomaticScheduleRuleTab('planning'); triggerNotification('As regras ou os dados mudaram. Gere uma nova prévia para conferir a escala atual.', 'error'); return; }
     const target = scheduleIssueTarget(issue, automaticScheduleProposal);
     if (!target) return;
+    setCoverageDayTarget(null);
     setAutomaticSchedulePreviewDate(target.date);
     setAutomaticScheduleProblem({ ...target, token: globalThis.crypto.randomUUID() });
   };
@@ -4947,6 +4961,7 @@ const submitPresence = async (e) => {
     setAutomaticScheduleProposal(saved.rows);
     setAutomaticScheduleProposalInput('draft-restored');
     setAutomaticScheduleWeeklyHoursText(saved.weeklyHours || '40:00');
+    setCoverageDayTarget(null);
     setAutomaticSchedulePreviewDate(saved.selectedDate || saved.bulk.startDate);
     setAutomaticScheduleOptimization(null);
     setAutomaticScheduleRuleTab('planning');
@@ -5104,7 +5119,7 @@ const submitPresence = async (e) => {
           const missing = requirement.segments.find(segment => segment.missing);
           const candidate = automaticScheduleProposal.find(row => row.date === firstGap.date && row.dept === requirement.department && !isProtectedProposalRow(row) && row.status === 'Folga') || automaticScheduleProposal.find(row => row.date === firstGap.date && row.dept === requirement.department);
           if (candidate && !requirement.unknown) openAutomaticScheduleProblem({ rowKey: candidate.key, date: firstGap.date, field: 'status', code: 'coverage', message: missing ? `Faltam ${missing.missing} pessoa(s) entre ${missing.start} e ${missing.end}.` : 'Há horários incompletos na cobertura deste dia.', hint: 'Use a correção automática ou ajuste a situação e o turno de pessoas deste setor, respeitando as folgas e os limites.' });
-          else reviewAutomaticScheduleDay(firstGap.date);
+          else reviewAutomaticScheduleDay(firstGap.date, coverageDayFocus(firstGap.date, requirement, missing));
         }
         return triggerNotification('A escala ainda tem falta de pessoas ou horários incompletos. Revise a cobertura antes de publicar.' + (coverage.unknown ? ' Confira os horários das marcações já existentes e o funcionamento dos domingos e feriados deste setor.' : ''), 'error');
         }
@@ -6544,6 +6559,16 @@ try {
   const { scheduleScope, scheduleScopedSchedules, scheduleScopedAbsences, scheduleScopedCoverageRequirements } = useScheduleWorkspace(
     scheduleUser, employeesList, departmentsList, workSchedules, absences, automaticScheduleRules.coverageRequirements, getUserDepts,
   );
+  const presenceReady = Boolean(authReady && presenceSync?.ready && presenceSync.company === activeCompany?.id && presenceSync.uid === currentUser?.id && presenceSync.uid === dbUser?.uid);
+  const operationalPresence = useMemo(() => presenceReady ? confirmedDailyPresence(presenceList) : [], [presenceReady, presenceList]);
+  const schedulePresence = useMemo(() => confirmedDailyPresence(presenceReady ? presenceList : [], { visibleEmployeeIds: scheduleScope.employeeIds, allowedDepartmentIds: scheduleScope.allDepartments ? null : scheduleScope.departmentIds }),
+    [presenceReady, presenceList, scheduleScope]);
+  const reviewAttendanceFrom = (date, employeeId = '', department = '') => {
+    if (!canUsePersonnel || !canOpenModule('management')) return;
+    setAttendanceReportTarget({ company: activeCompany?.id, date, employeeId, department, version: globalThis.crypto.randomUUID() });
+    setMgmtSubTab('hr-absences');
+    setActiveTab('management');
+  };
   const isProductionSupervisor = Boolean(currentUser?.role && /encarregado.*produ|produ.*encarregado/i.test(currentUser.role));
   const canAccessProductivity = Boolean(currentUser && (currentUser.isAdmin || currentUser.prodGroup || isProductionSupervisor));
   const canManageAllProductivity = Boolean(currentUser && (currentUser.isAdmin || isProductionSupervisor));
@@ -8371,6 +8396,11 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
 
   const openCareerApplications = useCallback((vacancyId, applicationId = '', {stage = 'all', queue = 'all', source = 'all'} = {}) => {
     setCareerWorkspace('triage');
+    if (applicationId && activeCompany?.id) {
+      setCareerApplicationSelection({ companyId: activeCompany.id, applicationId, vacancyId });
+      setCareerScrollTarget({ applicationId });
+      return;
+    }
     setCareerApplicationSelection(null);
     setCareerQueueFilter(queue);
     setCareerSourceFilter(source);
@@ -8379,9 +8409,8 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
     setCareerStageFilter(stage);
     setCareerFitFilter('all');
     setCareerCityFilter('all');
-    if (applicationId) setCareerViewMode('list');
     setCareerScrollTarget({applicationId});
-  }, []);
+  }, [activeCompany?.id]);
 
   const sectorsReleased = tabReleased('sectors');
   const openLinkedSectorPost = useEffectEvent(post => openSectorPublication(post));
@@ -8424,14 +8453,16 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
   useEffect(() => {
     if (!careerScrollTarget || activeTab !== 'careers' || careerWorkspace !== 'triage') return;
     const application = careerScrollTarget.applicationId && document.getElementById(`career-application-${careerScrollTarget.applicationId}`);
-    const target = application || document.getElementById('career-application-results');
-    target?.focus({preventScroll: true});
-    target?.scrollIntoView({
+    const target = application || document.getElementById('career-application-results')
+      || document.getElementById('career-application-unavailable');
+    if (!target) return;
+    target.focus({preventScroll: true});
+    target.scrollIntoView({
       block: 'start',
       behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
     });
     setCareerScrollTarget(null);
-  }, [careerScrollTarget, activeTab, careerWorkspace, careerViewMode]);
+  }, [careerScrollTarget, activeTab, careerWorkspace, careerViewMode, careerAgendaState, careerApplications]);
 
   const openCareerVacancy = vacancy => {
     setCareerVacancyDetailId(vacancy.id);
@@ -9179,8 +9210,10 @@ const notificationsToShow = [...notificationItems]
     }
   };
   const careerComparisonApplications = careerApplications.filter(application => careerComparisonIds.includes(application.id));
-  const careerApplicationDetail = careerApplicationSelection && careerApplicationSelection.companyId === activeCompany?.id
-    ? careerApplications.find(application => application.id === careerApplicationSelection.applicationId)
+  const careerDetailSelected = careerApplicationSelection?.companyId === activeCompany?.id && Boolean(careerApplicationSelection);
+  const careerApplicationDetail = careerDetailSelected && careerAgendaState === 'ready'
+    ? careerApplications.find(application => application.id === careerApplicationSelection.applicationId
+      && (!careerApplicationSelection.vacancyId || application.vacancyId === careerApplicationSelection.vacancyId))
     : undefined;
   const openCareerApplicationDetail = applicationId => {
     setCareerApplicationSelection({ companyId: activeCompany.id, applicationId });
@@ -9188,9 +9221,9 @@ const notificationsToShow = [...notificationItems]
   };
   const returnToCareerBoard = () => {
     setCareerApplicationSelection(null);
-    setCareerScrollTarget({ applicationId: careerApplicationDetail.id });
+    setCareerScrollTarget({ applicationId: careerApplicationSelection.applicationId });
   };
-  const renderCareerCandidateCard = application => (
+  const renderCareerCandidateCard = (application, inProfile = false) => (
     <CareerCandidateCard key={`${activeCompany.id}-${application.id}`} application={application} title={careerOpportunityTitle(application)}
       retentionLabel={formatCareerDate(applicationRetentionMs(application))}
       expiring={applicationRetentionMs(application) <= careerRetentionLimit} expired={applicationRetentionMs(application) <= careerNow}
@@ -9198,6 +9231,7 @@ const notificationsToShow = [...notificationItems]
       onCompare={checked => setCareerComparisonIds(previous => checked ? [...previous.filter(id => careerApplications.some(item => item.id === id)), application.id].slice(0, 3) : previous.filter(id => id !== application.id))}
       refreshingFit={careerFitRefreshingId} analyzing={careerAiAnalyzingId} vacancy={careerVacanciesById.get(application.vacancyId)}
       onRefreshFit={() => handleRefreshCareerFit(application)} onDownload={() => handleDownloadCareerResume(application)}
+      now={careerNow} inProfile={inProfile} onOpenProfile={inProfile ? undefined : () => openCareerApplicationDetail(application.id)}
       onAssessment={() => handleGenerateCareerAssessment(application)} onAcknowledge={() => acknowledgeCareerUpdate(application)}
       onExtend={() => handleExtendCareerRetention(application)}
       onInterviewReview={currentUser.isAdmin || currentUser.isDeveloper || effectiveAccessProfile.canEdit !== false ? assessment => saveInterviewReview(application, assessment) : undefined}
@@ -11685,13 +11719,16 @@ const handleDownload = async (fileUrl, fileName) => {
                   {!careerVacancyDetail && !careerVisibleVacancies.length && <p className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-600">Nenhuma vaga encontrada.</p>}
                 </section>
               )}
-              {careerWorkspace === 'triage' && (careerApplicationDetail ? (
+              {careerWorkspace === 'triage' && (careerDetailSelected ? (
                 <section aria-label="Candidatura selecionada" className="w-full max-w-3xl space-y-3">
                   <button type="button" onClick={returnToCareerBoard}
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-blue-800">
-                    <ChevronLeft aria-hidden="true" className="h-4 w-4" /> Voltar ao quadro
+                    <ChevronLeft aria-hidden="true" className="h-4 w-4" /> {careerViewMode === 'pipeline' ? 'Voltar ao quadro' : 'Voltar à lista'}
                   </button>
-                  {renderCareerCandidateCard(careerApplicationDetail)}
+                  {careerApplicationDetail ? renderCareerCandidateCard(careerApplicationDetail, true)
+                    : careerAgendaState === 'loading'
+                      ? <p role="status" className="rounded-xl bg-white p-4 text-sm text-slate-700">Carregando candidatura…</p>
+                      : <p id="career-application-unavailable" tabIndex={-1} className="rounded-xl bg-white p-4 text-sm text-slate-700">Candidatura indisponível para este acesso.</p>}
                 </section>
               ) : <>
                 <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Filtros da triagem">
@@ -11814,7 +11851,7 @@ const handleDownload = async (fileUrl, fileName) => {
                   </div>
                 )}
                 {careerViewMode === 'list' && <div className="grid items-start gap-3 lg:grid-cols-2">
-                  {careerFilteredApplications.map(renderCareerCandidateCard)}
+                  {careerFilteredApplications.map(application => renderCareerCandidateCard(application))}
                 </div>}
               </>)}
             </div>
@@ -11948,6 +11985,8 @@ const handleDownload = async (fileUrl, fileName) => {
                 company={timePilotCompany} uid={dbUser.uid} employees={employeesList}
                 absences={absences} absencesReady={scheduleCoverageSources.companyId === timePilotCompany && scheduleCoverageSources.absences === 'ready'}
                 medicalKinds={confidentialPersonnel ? medicalKinds : null} departments={departmentsList} getDepartments={getUserDepts}
+                dailyPresence={timePilotCompany === activeCompany?.id ? operationalPresence : []}
+                onReviewAttendance={canUsePersonnel && canOpenModule('management') ? reviewAttendanceFrom : undefined}
                 onCalendar={canOpenModule('scale') ? date => { setSelectedCalendarDay(date); setActiveTab('scale'); } : null}
                 onEmployee={canUsePersonnel && canOpenModule('management') ? person => { setActiveTab('management'); openTeamEmployeeView('hr-file', person.id); } : null}
                 admin={currentUser.isAdmin} canReview={canUsePersonnel}
@@ -11966,6 +12005,8 @@ const handleDownload = async (fileUrl, fileName) => {
                 onEdit: canEditCareerInterview ? openCareerInterview : undefined,
               } : undefined}
               schedules={scheduleScopedSchedules} absences={scheduleScopedAbsences} events={calendarEvents}
+              dailyPresence={schedulePresence} presenceReady={presenceReady}
+              onReviewAttendance={canUsePersonnel && canOpenModule('management') ? reviewAttendanceFrom : undefined}
               activityAgenda={canOpenModule('services') ? { forMonth: month => activityRowsForMonth(month).filter(row => row.activity.dueDate.startsWith(month)), onOpen: row => {
                 setActiveTab('services');
                 setServiceWorkspace('activities');
@@ -12006,11 +12047,13 @@ const handleDownload = async (fileUrl, fileName) => {
                   if (managementView === 'salary') setTeamSalaryView(view);
                   else openTeamSalary('', view);
                 } else if (view === 'salary' && managementView !== 'salary') openTeamSalary();
-                else setMgmtSubTab(view);
+                else { setAttendanceReportTarget(null); setMgmtSubTab(view); }
               }} />
           )}
           {activeTab === 'management' && managementView === 'hr-absences' && canUsePersonnel && dbUser?.uid === currentUser.id && authScope.companyId === activeCompany?.id && (
-            <EmployeeAbsenceReport key={`${activeCompany.id}|${dbUser.uid}`} records={absences} departments={departmentsList} today={todayStr}
+            <EmployeeAbsenceReport key={`${activeCompany.id}|${dbUser.uid}|${attendanceReportTarget?.version || ''}`} records={absences} departments={departmentsList} today={todayStr}
+              initialFilters={attendanceReportTarget?.company === activeCompany.id ? attendanceReportTarget : null}
+              dailyPresence={operationalPresence} presenceReady={presenceReady} employees={employeesList}
               medicalKinds={confidentialPersonnel ? medicalKinds : null} medicalLoading={privateAttendance.loading} medicalError={privateAttendance.error}
               onRegister={canRegisterMedicalAttendance ? openMedicalAttendance : undefined}
               status={scheduleCoverageSources.companyId === activeCompany.id ? scheduleCoverageSources.absences : 'loading'}
@@ -13538,14 +13581,15 @@ const handleDownload = async (fileUrl, fileName) => {
                   if (!isScheduleManager || isSavingScheduleProposal || !schedulePlanningDataReady() || automaticScheduleInput !== automaticScheduleProposalInput || (!currentUser.isAdmin && !currentUser.isDeveloper && (scheduleAccessProfile.canEdit === false || scheduleAccessProfile.canManageCalendar === false))) return;
                   setAutomaticScheduleProposal(result.rows);
                   setAutomaticScheduleOptimization({ before: result.before, swaps: result.swaps.length, limited: false });
+                  setCoverageDayTarget(null);
                   setAutomaticSchedulePreviewDate(result.week);
                   triggerNotification('Sugestões da IA aplicadas e fixadas na prévia. Revise o mês antes de publicar.');
                 }} /></Suspense>
                 <ScheduleOptimizationSummary before={automaticScheduleOptimization?.before} analysis={automaticScheduleCoverage} swaps={automaticScheduleOptimization?.swaps || 0} limited={automaticScheduleOptimization?.limited} requirements={scheduleScopedCoverageRequirements} fixedDays={automaticScheduleProposal.filter(isFixedProposalRow).length} selectedDate={automaticScheduleVisibleDate} departments={scheduleScope.departments} rows={automaticScheduleProposal} onSelectDate={reviewAutomaticScheduleDay} onReviewRules={canConfigureScheduleRules ? () => { setAutomaticScheduleRuleTab('rules'); automaticScheduleDayEditorRef.current?.closest('form')?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' }); } : undefined} onOptimize={reorganizeAutomaticSchedule} disabled={isSavingScheduleProposal || automaticScheduleInput !== automaticScheduleProposalInput} />
-                <ScheduleProposalCalendar rows={automaticScheduleProposal} analysis={automaticScheduleCoverage} issues={automaticScheduleIssues} selectedDate={automaticScheduleVisibleDate} onSelectDate={setAutomaticSchedulePreviewDate} onReviewIssue={openAutomaticScheduleProblem} onOpenDay={() => { automaticScheduleDayEditorRef.current?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' }); automaticScheduleDayEditorRef.current?.focus({ preventScroll: true }); }} disabled={isSavingScheduleProposal} />
+                <ScheduleProposalCalendar rows={automaticScheduleProposal} analysis={automaticScheduleCoverage} issues={automaticScheduleIssues} selectedDate={automaticScheduleVisibleDate} onSelectDate={date => { setCoverageDayTarget(null); setAutomaticSchedulePreviewDate(date); }} onReviewIssue={openAutomaticScheduleProblem} onOpenDay={() => { automaticScheduleDayEditorRef.current?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' }); automaticScheduleDayEditorRef.current?.focus({ preventScroll: true }); }} disabled={isSavingScheduleProposal} />
                 {automaticScheduleIssues.length > 0 && <div className="m-3 space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3"><h5 className="text-xs font-bold text-amber-950">Validação da simulação · {automaticScheduleIssues.filter(issue => issue.blocking).length} bloqueio(s)</h5><ul className="max-h-44 space-y-1 overflow-auto text-[11px]">{automaticScheduleIssues.map((issue, index) => <li key={`${issue.key}-${index}`} className={issue.blocking ? 'text-rose-800' : 'text-amber-900'}><button type="button" className="text-left underline" onClick={() => openAutomaticScheduleProblem(issue)}>{issue.blocking ? 'Resolver: ' : 'Conferir: '}{issue.message}</button></li>)}</ul></div>}
                 <div className="grid grid-cols-2 gap-2 p-3 sm:grid-cols-4"><div className="rounded-xl border border-blue-100 bg-blue-50 p-3"><span className="text-[8px] font-black uppercase text-blue-700">Equipe no quadro</span><strong className="mt-1 block text-xl text-blue-950">{automaticScheduleVisibleRows.length}</strong></div><div className="rounded-xl border border-emerald-100 bg-emerald-50 p-3"><span className="text-[8px] font-black uppercase text-emerald-700">Em trabalho</span><strong className="mt-1 block text-xl text-emerald-950">{automaticScheduleWorkingRows.length}</strong></div><div className="rounded-xl border border-amber-100 bg-amber-50 p-3"><span className="text-[8px] font-black uppercase text-amber-700">Folgas / ausências</span><strong className="mt-1 block text-xl text-amber-950">{automaticScheduleVisibleRows.length - automaticScheduleWorkingRows.length}</strong></div><div className="rounded-xl border border-violet-100 bg-violet-50 p-3"><span className="text-[8px] font-black uppercase text-violet-700">Carga da equipe</span><strong className="mt-1 block text-xl text-violet-950">{scheduleDurationToText(automaticScheduleDayHours)}</strong></div></div>
-                <ScheduleDayEditor onCorrect={openAutomaticScheduleProblem} onReviewRule={reviewScheduleRuleOrigin} problem={automaticScheduleProblem} issues={automaticScheduleIssues} onClearProblem={() => setAutomaticScheduleProblem(null)} onOptimize={reorganizeAutomaticSchedule} sectionRef={automaticScheduleDayEditorRef} key={automaticScheduleProposalInput} rows={automaticScheduleVisibleRows} date={automaticScheduleVisibleDate} departments={scheduleScope.departments} disabled={isSavingScheduleProposal} canConfigureRules={canConfigureScheduleRules} onChange={updateAutomaticScheduleRow} onStatusChange={changeAutomaticScheduleStatus} onToggleLock={toggleAutomaticScheduleDayLock} onRepeatOvertime={repeatAutomaticScheduleOvertime} onCreateRule={createRecurringRuleFromDay} getHours={automaticScheduleRowHours} formatDuration={scheduleDurationToText} parseHours={scheduleTextToHours} intervalMinutes={scheduleIntervalMinutes} renderTable={() => (<div className="max-h-[430px] overflow-auto border-y border-emerald-100 bg-white"><table className="w-full min-w-[1320px] text-left text-[10px]"><thead className="sticky top-0 z-10 bg-slate-100 text-slate-600"><tr><th className="px-3 py-2.5">Colaborador</th><th className="px-3 py-2.5">Regra aplicada / motivo</th><th className="px-2 py-2.5">Status</th><th className="px-2 py-2.5">Entrada</th><th className="px-2 py-2.5">Saída prevista<br/><span className="font-medium text-slate-400">sem hora extra</span></th><th className="px-2 py-2.5">Início intervalo</th><th className="px-2 py-2.5">Fim intervalo</th><th className="px-2 py-2.5">Hora extra<br/><span className="font-medium text-slate-400">hh:mm</span></th><th className="px-2 py-2.5">Saída final</th><th className="px-3 py-2.5 text-right">Carga do dia</th></tr></thead><tbody>{automaticScheduleVisibleRows.map(renderAutomaticScheduleRow)}</tbody></table></div>)} />
+                <ScheduleDayEditor coverageFocus={coverageDayTarget} onClearCoverageFocus={() => setCoverageDayTarget(null)} onCorrect={openAutomaticScheduleProblem} onReviewRule={reviewScheduleRuleOrigin} problem={automaticScheduleProblem} issues={automaticScheduleIssues} onClearProblem={() => setAutomaticScheduleProblem(null)} onOptimize={reorganizeAutomaticSchedule} sectionRef={automaticScheduleDayEditorRef} key={automaticScheduleProposalInput} rows={automaticScheduleVisibleRows} date={automaticScheduleVisibleDate} departments={scheduleScope.departments} disabled={isSavingScheduleProposal} canConfigureRules={canConfigureScheduleRules} onChange={updateAutomaticScheduleRow} onStatusChange={changeAutomaticScheduleStatus} onToggleLock={toggleAutomaticScheduleDayLock} onRepeatOvertime={repeatAutomaticScheduleOvertime} onCreateRule={createRecurringRuleFromDay} getHours={automaticScheduleRowHours} formatDuration={scheduleDurationToText} parseHours={scheduleTextToHours} intervalMinutes={scheduleIntervalMinutes} renderTable={rows => (<div className="max-h-[430px] overflow-auto border-y border-emerald-100 bg-white"><table className="w-full min-w-[1320px] text-left text-[10px]"><thead className="sticky top-0 z-10 bg-slate-100 text-slate-600"><tr><th className="px-3 py-2.5">Colaborador</th><th className="px-3 py-2.5">Regra aplicada / motivo</th><th className="px-2 py-2.5">Status</th><th className="px-2 py-2.5">Entrada</th><th className="px-2 py-2.5">Saída prevista<br/><span className="font-medium text-slate-400">sem hora extra</span></th><th className="px-2 py-2.5">Início intervalo</th><th className="px-2 py-2.5">Fim intervalo</th><th className="px-2 py-2.5">Hora extra<br/><span className="font-medium text-slate-400">hh:mm</span></th><th className="px-2 py-2.5">Saída final</th><th className="px-3 py-2.5 text-right">Carga do dia</th></tr></thead><tbody>{rows.map(renderAutomaticScheduleRow)}</tbody></table></div>)} />
                 <div className="p-3"><h5 className="text-[9px] font-black uppercase tracking-wide text-slate-500">Carga total no período por colaborador</h5><div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">{automaticScheduleEmployeeTotals.map(item => <div key={item.userId} className={`rounded-xl border bg-white p-3 ${Math.abs(item.balance) < 0.02 ? 'border-emerald-200' : item.balance < 0 ? 'border-rose-200' : 'border-violet-200'}`}><strong className="block truncate text-[10px] text-slate-800">{item.userName}</strong><div className="mt-1 flex items-end justify-between gap-2"><span className="text-sm font-black text-slate-950">{scheduleDurationToText(item.total)}</span><span className={`rounded-full px-2 py-0.5 text-[8px] font-black ${Math.abs(item.balance) < 0.02 ? 'bg-emerald-100 text-emerald-800' : item.balance < 0 ? 'bg-rose-100 text-rose-800' : 'bg-violet-100 text-violet-800'}`}>{Math.abs(item.balance) < 0.02 ? 'CARGA OK' : item.balance > 0 ? `EXTRA ${scheduleDurationToText(item.projectedOvertime)}` : `FALTA ${scheduleDurationToText(item.missingHours)}`}</span></div><small className="mt-1 block text-[8px] text-slate-500">Meta {scheduleDurationToText(item.target)} · jornada base {scheduleDurationToText(item.regular)} · complemento sugerido {scheduleDurationToText(item.extra)}</small></div>)}</div></div>
                 {automaticScheduleEmployeeTotals.some(item => item.missingHours > 0.02) && <p className="m-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[10px] font-semibold text-amber-800">Há colaboradores com carga abaixo da meta. Confira as folgas e jornadas especiais antes de publicar. Com conjuntos de regras, horários reduzidos são preservados e não recebem complemento automático.</p>}
                 {automaticScheduleProposal.some(isProtectedProposalRow) && <p className="m-3 rounded-xl border border-cyan-100 bg-cyan-50 p-3 text-[10px] font-semibold text-cyan-900">Marcações manuais e ausências existentes serão preservadas. Apenas os blocos automáticos liberados dentro do período serão substituídos.</p>}
