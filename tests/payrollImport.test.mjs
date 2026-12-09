@@ -152,3 +152,29 @@ test('confronta INSS, FGTS, bases, proventos, descontos e totais do PDF por cola
   assert.equal(entry.comparison.find(row => row.key === 'irrfBase').status, 'Em branco nos dois');
   assert.ok(entry.issues.includes('Campo sem vínculo: Rubrica sem cadastro'));
 });
+
+test('vincula rubricas de envelope de pagamento sem confundir referência com valor', async () => {
+  const { buildPdfBatchSheet } = await import('../src/payrollPdfRows.js');
+  const { buildBatch, suggestBatchColumns, unmappedBatchColumns } = await import('../src/payrollBatch.js');
+  const employees = [{ id: 'ana', name: 'Ana Silva' }, { id: 'bia', name: 'Bia Souza' }];
+  const data = buildPdfBatchSheet([{ title: 'Página fictícia', rows: [
+    'Ana Silva', '101 SALARIO NORMAL 28 Dias  2.800,00',
+    '102 DSR S/HORAS EXTRAS 004:27  22,35', '102 DSR S/HORAS EXTRAS 008:55  66,77',
+    '103 FERIADO TRABALHADO 007:20 hs  80,15', '104 PG IND. DOMINGO TRABALHADO 2 Dias  40,12',
+    '105 ASSIDUIDADE CCT  115,45', '106 DESCONTO ADIANTAMENTO SALARIAL  300,00',
+    '107 MENSALIDADE SINDICAL  12,56', '108 DESC. QUEBRA DE CAIXA  14,01',
+    '109 LICENCA MEDICA- DIURNA 2 Dias  120,00', '110 DESCONTO MERCADORIAS  13,12',
+    '111 Empréstimo Crédito do Trabalhador  114,00',
+    'Bia Souza', '101 SALARIO NORMAL 30 Dias  3.000,00', '112 Horas extras 50% 004:27 hs  101,05',
+  ] }], employees).data;
+  const [headings, ...rows] = data;
+  const columns = suggestBatchColumns(headings);
+  const entries = buildBatch(rows, columns, employees, {}, '2026-12', {}, headings);
+  assert.deepEqual(entries.map(entry => entry.employee.id), ['ana', 'bia']);
+  assert.deepEqual(entries[0].values, { base: '2800.00', weeklyRest: '89.12', holiday: '80.15',
+    sunday: '40.12', attendance: '115.45', advance: '300.00', union: '12.56', cashDifference: '14.01' });
+  assert.deepEqual(entries[1].values, { base: '3000.00', overtime50: '101.05' });
+  assert.equal(headings.filter(label => label === 'SALARIO NORMAL').length, 1);
+  assert.deepEqual(unmappedBatchColumns(headings, rows, columns).map(row => row.label),
+    ['LICENCA MEDICA- DIURNA 2 Dias', 'DESCONTO MERCADORIAS', 'Empréstimo Crédito do Trabalhador']);
+});

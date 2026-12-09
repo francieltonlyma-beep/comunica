@@ -6,6 +6,23 @@ const amountPattern = new RegExp(amount, 'gi');
 const isMoney = new RegExp(`^${amount}$`, 'i');
 const reportedFields = new Set(payrollTotalFields.map(([key]) => key));
 const footerFields = new Set([...reportedFields, 'inssBase', 'fgtsBase', 'irrfBase', 'fgts']);
+// Accounting reports print a quantity in the description column. Remove it only
+// when the remaining description is a recognized payroll line.
+const pdfAliases = new Map([
+  ['dsr s horas extras', 'DSR sobre horas extras'],
+  ['feriado trabalhado', 'Feriado'],
+  ['pg ind domingo trabalhado', 'Domingos'],
+  ['assiduidade cct', 'Assiduidade'],
+  ['desconto adiantamento salarial', 'Adiantamento'],
+  ['mensalidade sindical', 'Sindicato'],
+  ['desc quebra de caixa', 'Quebra de caixa descontada'],
+]);
+const referenceSuffix = /\s+(?:\d+(?:[,.]\d+)?\s*(?:dias?|h(?:oras?|s)?|unidades?)|\d{1,4}:\d{2}(?::\d{2})?\s*(?:h(?:oras?|s)?)?)$/iu;
+
+function canonicalPdfRubric(label) {
+  const exact = value => pdfAliases.get(payrollLabelKey(value)) || (suggestPayrollField(value) ? value : '');
+  return exact(label) || exact(label.replace(referenceSuffix, '').trim()) || label;
+}
 
 export function readPdfTextRows(items) {
   const fragments = items.filter(item => item.str?.trim()).sort((a, b) =>
@@ -50,8 +67,9 @@ export function suggestPdfPayrollLines(rows) {
     const values = trailingAmounts.exec(text);
     if (!values) return [];
     const label = text.slice(0, values.index).replace(/^\d{1,8}(?:\s*[-–.]\s*|\s+)/, '')
-      .replace(/(?:\s{2,}\d+|\s+\d+:\d{2})$/, '').trim();
-    const trimmedLabel = suggestPayrollField(label) ? label : label.replace(/\s+\d+(?:[,.]\d+)?%$/, '').trim();
+      .replace(/\s{2,}\d+$/, '').trim();
+    const canonical = canonicalPdfRubric(label);
+    const trimmedLabel = suggestPayrollField(canonical) ? canonical : canonical.replace(/\s+\d+(?:[,.]\d+)?%$/, '').trim();
     if (!/^[\p{L}]/u.test(trimmedLabel) || trimmedLabel.match(amountPattern) ||
         (!suggestPayrollField(trimmedLabel) && /^(?:valor liquido|salario liquido|liquido|saldo|totais|pagamento|data|empresa|funcionario|colaborador|matricula|competencia|base inss|base fgts|base irrf)\b/.test(payrollLabelKey(trimmedLabel)))) return [];
     return [[trimmedLabel, ...values[1].match(amountPattern)]];
