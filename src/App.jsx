@@ -25,6 +25,7 @@ import ScheduleShiftEditor from './ScheduleShiftEditor.jsx';
 import { normalizeScheduleShifts } from './scheduleShifts.js';
 import { CoverageRequirementEditor } from './ScheduleCoveragePanel.jsx';
 import { scheduleDepartmentScope, schedulePublicationDepartments, scopedScheduleSources } from './scheduleScope.js';
+import { pointDepartments } from './timePunchLocation.js';
 import ConversationInvites from './ConversationInvites.jsx';
 import React, { Suspense, lazy, useState, useEffect, useEffectEvent, useRef, useCallback } from 'react';
 const ScheduleConfigurationAudit = lazy(() => import('./ScheduleConfigurationAudit.jsx'));
@@ -8439,6 +8440,12 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
     }, () => setTimePilotSetting({ company: timePilotCompany, error: true }));
   }, [timePilotCompany]);
   const timePilotEnabled = timePilotSetting?.company === timePilotCompany && timePilotSetting.enabled;
+  const canReviewCompanyPoint = canUsePersonnel || Boolean(!currentUser?.isDeveloper &&
+    /recursos humanos|(^|[^a-z])rh([^a-z]|$)/i.test(currentUser?.role || ''));
+  const pointManagerDepartments = !canReviewCompanyPoint && !currentUser?.isDeveloper &&
+    /gerente/i.test(currentUser?.role || '') && currentUser.permissions?.canEdit !== false &&
+    currentUser.permissions?.canManageCalendar !== false
+    ? scheduleDepartmentScope(currentUser, pointDepartments) : [];
   const canOpenModule = moduleId => tabReleased(moduleId) && (moduleId === 'time-pilot'
     ? Boolean(timePilotCompany && timePilotEnabled) : moduleId === 'management' ? currentUser?.isAdmin || canUsePersonnel : moduleId === 'integra' || isFleetTab(moduleId)
     ? canOpenIntegra && (moduleId === 'integra' || canOpenFleetTab(moduleId, fleetManager))
@@ -12164,7 +12171,8 @@ const handleDownload = async (fileUrl, fileName) => {
                 onReviewAttendance={canUsePersonnel && canOpenModule('management') ? reviewAttendanceFrom : undefined}
                 onCalendar={canOpenModule('scale') ? date => { setSelectedCalendarDay(date); setActiveTab('scale'); } : null}
                 onEmployee={canUsePersonnel && canOpenModule('management') ? person => { setActiveTab('management'); openTeamEmployeeView('hr-file', person.id); } : null}
-                admin={currentUser.isAdmin} canReview={canUsePersonnel}
+                admin={currentUser.isAdmin} canReviewCompany={canReviewCompanyPoint} canClose={canUsePersonnel}
+                managerDepartments={pointManagerDepartments}
                 settings={timePilotSetting?.company === timePilotCompany ? timePilotSetting : null} />
             </Suspense>
           )}

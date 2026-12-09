@@ -925,7 +925,7 @@ service cloud.firestore {
         allow read: if kind == 'schedules' && access(company) && (scheduleDepartmentInScope(app, company, resource.data)
           || (delegatedSchedulePublisher(app, company) && resource.data.get('dept', '') in schedulePublicationDepartments(app, company))
           || (app == 'comunica-salvador' && member(company) && timePilotEnabled()
-            && (resource.data.userId == request.auth.uid || personnelAccess(false))));
+            && (resource.data.userId == request.auth.uid || pointReviewAccess(resource.data.userId))));
         allow read: if kind == 'scheduleSwapRequests' && access(company) && ((schedulePlanningManager(app, company) && canManageCalendar(app, company))
           || resource.data.get('requesterId', '') == request.auth.uid || resource.data.get('targetUserId', '') == request.auth.uid);
         allow read: if kind == 'documents' && documentAudience(app, company, resource.data);
@@ -1423,6 +1423,56 @@ service cloud.firestore {
       function timePilotEnabled() {
         return get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/timePilot/config).data.enabled == true;
       }
+      function pointDepartmentIds(profile) {
+        return profile.get('depts', []).concat(profile.get('departments', []))
+          .concat([profile.get('dept', ''), profile.get('department', '')]).toSet().difference([''].toSet());
+      }
+      function pointCompanyAccess() {
+        let profile = get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data;
+        return personnelAccess(false) || (app == 'comunica-salvador' && member(company)
+          && profile.get('role', '').lower().matches('.*recursos humanos.*|(^|.*[^a-z])rh([^a-z].*|$)'));
+      }
+      function pointManagerDepartments(profile) {
+        let permissions = profile.get('permissions', {});
+        let delegated = profile.get('scheduleDepartmentIds', []);
+        return profile.get('role', '').lower().matches('.*gerente.*') && permissions.get('canEdit', true) == true
+          && permissions.get('canManageCalendar', true) == true
+          ? (delegated.size() > 0 ? delegated.toSet().difference([''].toSet()) : pointDepartmentIds(profile)) : [].toSet();
+      }
+      function pointReviewAccess(uid) {
+        return app == 'comunica-salvador' && member(company)
+          && (pointCompanyAccess() || pointManagerCanReview(uid));
+      }
+      function pointManagerCanReview(uid) {
+        let manager = get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data;
+        let employee = get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(uid)).data;
+        return pointManagerDepartments(manager).hasAny(pointDepartmentIds(employee));
+      }
+      function pointAreaAccess(department) {
+        let profile = get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data;
+        return app == 'comunica-salvador' && member(company) && (pointCompanyAccess()
+          || (department != '' && department in pointManagerDepartments(profile)
+            && exists(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/departments/$(department))));
+      }
+      function validPointArea(d) {
+        return d.keys().hasOnly(['name', 'latitude', 'longitude', 'radius', 'updatedAt', 'updatedBy'])
+          && d.name is string && d.name.size() > 0 && d.name.size() <= 100
+          && d.latitude is number && d.latitude >= -90 && d.latitude <= 90
+          && d.longitude is number && d.longitude >= -180 && d.longitude <= 180
+          && d.radius is int && d.radius >= 20 && d.radius <= 1000
+          && d.updatedAt == request.time && d.updatedBy == request.auth.uid;
+      }
+      match /timePunchAreas/company {
+        allow get: if pointAreaAccess('');
+        allow create, update: if pointAreaAccess('') && timePilotEnabled() && validPointArea(request.resource.data);
+        allow delete: if pointAreaAccess('') && timePilotEnabled();
+      }
+      match /timePunchDepartments/{department} {
+        allow get: if pointAreaAccess(department);
+        allow create, update: if pointAreaAccess(department) && timePilotEnabled() && validPointArea(request.resource.data)
+          && exists(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/departments/$(department));
+        allow delete: if pointAreaAccess(department) && timePilotEnabled();
+      }
       match /timePilot/parameters {
         allow get: if app == 'comunica-salvador' && member(company);
         allow create, update: if app == 'comunica-salvador' && admin(app, company)
@@ -1448,24 +1498,20 @@ service cloud.firestore {
           return !exists(path) || (d.reason.size() >= get(path).data.reasonLength
             && (get(path).data.adjustmentDays == 0 || d.occurredAt >= request.time - duration.value(get(path).data.adjustmentDays, 'd')));
         }
-        function validPilotRecord(d) {
-          return d.createdAt == request.time && (
-            (d.kind == 'punch' && d.keys().hasOnly(['kind', 'createdAt', 'occurredAt', 'punchType'])
-              && d.get('punchType', 'entry') in ['entry','breakStart','breakEnd','exit']
-              && d.occurredAt == request.time)
-            || (d.kind == 'adjustment' && d.keys().hasOnly(['kind', 'createdAt', 'occurredAt', 'reason', 'status', 'punchType', 'workStart'])
-              && (d.keys().hasAny(['punchType', 'workStart'])
-                ? d.punchType in ['entry','breakStart','breakEnd','exit'] && d.workStart is timestamp
-                  && d.workStart <= d.occurredAt && d.occurredAt < d.workStart + duration.value(2, 'd')
-                : true)
-              && d.occurredAt is timestamp && d.occurredAt <= request.time
-              && d.status == 'pending' && d.reason is string && d.reason.size() >= 4 && d.reason.size() <= 500 && adjustmentAllowed(d))
-          );
+        function validPilotAdjustment(d) {
+          return d.createdAt == request.time && d.kind == 'adjustment'
+            && d.keys().hasOnly(['kind', 'createdAt', 'occurredAt', 'reason', 'status', 'punchType', 'workStart'])
+            && (d.keys().hasAny(['punchType', 'workStart'])
+              ? d.punchType in ['entry','breakStart','breakEnd','exit'] && d.workStart is timestamp
+                && d.workStart <= d.occurredAt && d.occurredAt < d.workStart + duration.value(2, 'd')
+              : true)
+            && d.occurredAt is timestamp && d.occurredAt <= request.time
+            && d.status == 'pending' && d.reason is string && d.reason.size() >= 4 && d.reason.size() <= 500 && adjustmentAllowed(d);
         }
-        allow read: if pilotMember() && (request.auth.uid == uid || personnelAccess(false));
+        allow read: if pilotMember() && (request.auth.uid == uid || pointReviewAccess(uid));
         allow create: if pilotMember() && request.auth.uid == uid && timePilotEnabled()
-          && recordId.matches("^[A-Za-z0-9]{20}$") && validPilotRecord(request.resource.data);
-        allow update: if personnelAccess(false) && timePilotEnabled() && request.auth.uid != uid
+          && recordId.matches("^[A-Za-z0-9]{20}$") && validPilotAdjustment(request.resource.data);
+        allow update: if pointReviewAccess(uid) && timePilotEnabled() && request.auth.uid != uid
           && resource.data.kind == 'adjustment' && resource.data.status == 'pending'
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewedAt', 'reviewedBy', 'reviewReason'])
           && request.resource.data.status in ['approved', 'rejected']
@@ -1495,7 +1541,7 @@ service cloud.firestore {
             && validTotals(d.totals) && d.fingerprint is string && d.fingerprint.matches('[a-f0-9]{64}');
         }
         function canReadClosure() {
-          return app == 'comunica-salvador' && member(company) && (request.auth.uid == uid || personnelAccess(false));
+          return app == 'comunica-salvador' && member(company) && (request.auth.uid == uid || pointReviewAccess(uid));
         }
         function canWriteClosure() {
           return personnelAccess(false) && timePilotEnabled() && request.auth.uid != uid;

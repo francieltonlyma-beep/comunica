@@ -4,6 +4,7 @@ import {CallableRequest, HttpsError} from 'firebase-functions/v2/https';
 import {generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse} from '@simplewebauthn/server';
 
 import {automaticPunchType, punchDays} from './timePunch.js';
+import {confirmPunchLocation, punchAreaDepartments} from './timePunchLocation.js';
 
 const origins = new Set(['https://comunica-info.web.app', 'https://comunica-info.firebaseapp.com']);
 const lifetime = 120000;
@@ -46,6 +47,11 @@ export async function timeDevice(db: Firestore, request: CallableRequest) {
           throw new HttpsError('already-exists', 'Já existe um registro com esse identificador.');
         }
       }
+      const sectors = tenant.collection('timePunchDepartments');
+      const locations = await tx.getAll(tenant.collection('timePunchAreas').doc('company'),
+        ...punchAreaDepartments(profile.data() || {}).map(department => sectors.doc(department)));
+      confirmPunchLocation(data.position, locations.slice(1).filter(doc => doc.exists).map(doc => doc.data()),
+        locations[0].data());
       const now = new Date();
       const {previousStart} = punchDays(now);
       const history = await tx.get(records.where('occurredAt', '>=', previousStart).orderBy('occurredAt'));

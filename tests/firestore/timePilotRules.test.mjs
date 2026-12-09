@@ -30,15 +30,23 @@ try {
     const db = context.firestore();
     await setDoc(doc(db, base), {});
     await setDoc(doc(db, '_platformSupport', supportId), {enabled:true,appId:'comunica-salvador'});
-    for (const uid of ['admin', 'person', 'peer', 'hr']) {
-      await setDoc(doc(db, base, 'users', uid), { isAdmin: uid === 'admin', permissions: { personnel: uid === 'hr' } });
+    for (const uid of ['admin', 'person', 'peer', 'hr', 'hr-role', 'manager', 'limited-manager']) {
+      const role = uid.endsWith('manager') ? 'Gerente' : uid === 'hr-role' ? 'Analista de RH' : '';
+      const departments = [uid === 'peer' ? 'other' : 'store'];
+      const permissions = { personnel: uid === 'hr', canManageCalendar: uid !== 'limited-manager' };
+      await setDoc(doc(db, base, 'users', uid), { isAdmin: uid === 'admin', role, departments, permissions });
     }
+    for (const department of ['store', 'other']) await setDoc(doc(db, base, 'departments', department), {});
+    await setDoc(record(db, 'person', 'mark'), { kind: 'punch', createdAt: new Date(), occurredAt: new Date() });
   });
 
   const person = client('person');
   const admin = client('admin');
   const hr = client('hr');
   const peer = client('peer');
+  const manager = client('manager');
+  const limitedManager = client('limited-manager');
+  const hrRole = client('hr-role');
   const outside = client('person', 'other-company');
   await assertSucceeds(getDoc(config(person)));
   await assertFails(getDoc(config(outside)));
@@ -57,7 +65,8 @@ try {
   await assertFails(setDoc(record(person, 'peer', 'mark'), punch()));
   await assertFails(setDoc(record(outside, 'person', 'mark'), punch()));
   await assertFails(setDoc(record(person, 'person', 'invalid'), { ...punch(), occurredAt: new Date(0) }));
-  await assertSucceeds(setDoc(record(person, 'person', 'mark'), punch()));
+  await assertFails(setDoc(record(person, 'person', 'bypass'), punch()));
+  await assertSucceeds(getDoc(record(person, 'person', 'mark')));
   await assertFails(updateDoc(record(admin, 'person', 'mark'), review('admin')));
   await assertFails(deleteDoc(record(admin, 'person', 'mark')));
   await assertFails(deleteDoc(record(person, 'person', 'mark')));
@@ -85,7 +94,7 @@ try {
   await assertFails(setDoc(record(person, 'person', 'short'), { ...recent, reason: 'curto' }));
   await assertFails(setDoc(record(person, 'person', 'expired'), { ...recent, occurredAt: new Date(0) }));
   await assertSucceeds(setDoc(record(person, 'person', 'recent'), recent));
-  await assertSucceeds(setDoc(record(person, 'person', 'entry'), { ...punch(), punchType: 'entry' }));
+  await assertFails(setDoc(record(person, 'person', 'entry'), { ...punch(), punchType: 'entry' }));
   await assertFails(setDoc(record(person, 'person', 'invalidtype'), { ...punch(), punchType: 'invalid' }));
   const typed = record(person, 'person', 'typed');
   const workStart = new Date(recent.occurredAt.toISOString().slice(0, 10) + 'T00:00:00Z');
@@ -95,11 +104,37 @@ try {
   await assertFails(updateDoc(record(hr, 'person', 'typed'), review('hr')));
   await assertSucceeds(updateDoc(record(hr, 'person', 'typed'), { ...review('hr'), reviewReason: 'Horário confirmado' }));
 
+  const companyArea = db => doc(db, base, 'timePunchAreas', 'company');
+  const sectorArea = (db, sector = 'store') => doc(db, base, 'timePunchDepartments', sector);
+  const area = actor => ({ name: 'Loja', latitude: -25.5, longitude: -54.5, radius: 100, updatedAt: serverTimestamp(), updatedBy: actor });
+  await assertFails(setDoc(companyArea(person), area('person')));
+  await assertFails(setDoc(companyArea(manager), area('manager')));
+  await assertSucceeds(setDoc(companyArea(admin), area('admin')));
+  await assertSucceeds(setDoc(companyArea(hrRole), area('hr-role')));
+  await assertFails(getDoc(companyArea(outside)));
+  await assertFails(setDoc(sectorArea(limitedManager), area('limited-manager')));
+  await assertFails(setDoc(sectorArea(manager, 'other'), area('manager')));
+  await assertFails(setDoc(sectorArea(manager), { ...area('manager'), radius: 0 }));
+  await assertSucceeds(setDoc(sectorArea(manager), area('manager')));
+  await assertFails(deleteDoc(sectorArea(peer)));
+  await assertFails(setDoc(record(person, 'person', 'fakeLocation'), { ...punch(), position: area('person') }));
+
+  const scopedReview = { ...review('manager'), reviewReason: 'Batida confirmada' };
+  await assertSucceeds(setDoc(record(person, 'person', 'manual'), recent));
+  await assertSucceeds(setDoc(record(peer, 'peer', 'manual'), recent));
+  await assertFails(getDoc(record(manager, 'peer', 'manual')));
+  await assertFails(updateDoc(record(manager, 'peer', 'manual'), scopedReview));
+  await assertFails(updateDoc(record(limitedManager, 'person', 'manual'), { ...scopedReview, reviewedBy: 'limited-manager' }));
+  await assertSucceeds(getDoc(record(manager, 'person', 'manual')));
+  await assertSucceeds(updateDoc(record(manager, 'person', 'manual'), scopedReview));
+  await assertSucceeds(updateDoc(record(hrRole, 'peer', 'manual'), { ...scopedReview, status: 'rejected', reviewedBy: 'hr-role' }));
+
   const schedule = db => doc(db, base, 'schedules', 'person-shift');
   await env.withSecurityRulesDisabled(context => setDoc(schedule(context.firestore()), { userId: 'person', dept: 'store' }));
   const userSchedules = db => query(collection(db, base, 'schedules'), where('userId', '==', 'person'));
   await assertSucceeds(getDocs(userSchedules(person)));
   await assertSucceeds(getDocs(userSchedules(hr)));
+  await assertSucceeds(getDocs(userSchedules(manager)));
   await assertFails(getDocs(userSchedules(peer)));
 
   const closure = (db, uid = 'person') => doc(db, base, 'timePilotUsers', uid, 'closures', '2026-01');

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
 import { httpsCallable } from 'firebase/functions';
+import { getPunchPosition } from './timePunchLocation.js';
 
 export default function TimeDeviceButton({ functionsClient, company, busy, save, onPunch }) {
   const [available, setAvailable] = useState(false);
@@ -17,7 +18,8 @@ export default function TimeDeviceButton({ functionsClient, company, busy, save,
       const {data} = await call({company, action: 'begin'});
       const registration = data.mode === 'register';
       const response = registration ? await startRegistration({optionsJSON: data.options}) : await startAuthentication({optionsJSON: data.options});
-      const {data: result} = await call({company, action: 'finish', response});
+      const position = registration ? undefined : await getPunchPosition();
+      const {data: result} = await call({company, action: 'finish', response, ...(position && {position})});
       if (registration) return 'Chave cadastrada. Toque novamente para registrar sua primeira batida verificada.';
       return onPunch(result.punchType);
     }, '');
