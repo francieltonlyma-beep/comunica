@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { planPayrollImport } from './payrollBatch.js';
+import { payrollFields } from './payrollModel.js';
 import { savePayrollRevision } from './payrollPersistence.js';
 
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -8,19 +9,27 @@ const control = 'rounded-lg border border-slate-400 bg-transparent p-2 dark:bg-s
 
 export default function PayrollBatchImport({ db, company, uid, month, employees, records, entries, header, busy, onSaving, onLink }) {
   const [excluded, setExcluded] = useState({});
+  const [drafts, setDrafts] = useState({});
+  const [confirming, setConfirming] = useState(false);
   const [saved, setSaved] = useState({});
   const [failed, setFailed] = useState({});
   const [status, setStatus] = useState('');
-  const planned = entries.map(entry => planPayrollImport(entry, records[`${entry.employee?.id}_${month}`]));
-  const isReady = entry => !entry.blocked && entry.changes.length > 0 && !saved[entry.employee.id];
+  const planned = entries.map(entry => planPayrollImport(entry, records[`${entry.employee?.id}_${month}`], drafts[entry.index]));
+  const waitingForRevision = entry => (saved[entry.employee?.id] ?? 0) > entry.revision;
+  const isReady = entry => !entry.blocked && entry.changes.length > 0 && !waitingForRevision(entry);
   const selected = planned.filter(entry => isReady(entry) && !excluded[entry.index]);
   const updates = selected.filter(entry => entry.revision > 0).length;
   const pending = planned.filter(entry => entry.blocked).length;
+  const withWarnings = selected.filter(entry => entry.warnings.length).length;
+  const period = month.split('-').reverse().join('/');
+
+  function editRubric(index, key, value) {
+    setDrafts(current => ({ ...current, [index]: { ...current[index], [key]: value } }));
+  }
 
   async function saveBatch() {
     if (busy || !selected.length) return;
-    const period = month.split('-').reverse().join('/');
-    if (!window.confirm(`Gravar ${selected.length} apurações de ${period}, incluindo ${updates} atualizações? Apenas as rubricas vinculadas e preenchidas serão gravadas.`)) return;
+    setConfirming(false);
     onSaving(true);
     const completed = {};
     const failures = {};
@@ -31,12 +40,14 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
         const group = selected.slice(start, start + 5);
         const result = await Promise.allSettled(group.map(async entry => savePayrollRevision({
           db, company, uid, month, person: entry.employee.id, baseRevision: entry.revision, values: entry.values,
-          changeReason: 'Importação de rubricas por planilha',
+          changeReason: entry.warnings.length
+            ? `Importação de rubricas por planilha com pendências: ${entry.warnings.join(' · ')}`.slice(0, 1500)
+            : 'Importação de rubricas por planilha',
         })));
         result.forEach((item, index) => {
           const { index: row, employee } = group[index];
           if (item.status === 'fulfilled') {
-            completed[employee.id] = true;
+            completed[employee.id] = group[index].revision + 1;
             count += 1;
           } else {
             failures[row] = item.reason?.message === 'payroll-revision-conflict'
@@ -59,13 +70,24 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h5 className="text-base font-semibold">Prévia da importação</h5>
-        <p>{selected.length} para gravar · {updates} para atualizar · {pending} com pendências</p>
+        <p>{selected.length} para gravar · {updates} para atualizar · {withWarnings} com divergências · {pending} bloqueadas</p>
       </div>
-      <button type="button" onClick={saveBatch} disabled={busy || !selected.length}
+      <button type="button" onClick={() => setConfirming(true)} disabled={busy || !selected.length}
         className="rounded-lg bg-blue-800 px-4 py-2 font-semibold text-white disabled:opacity-50">
         {busy ? 'Processando…' : 'Gravar apurações selecionadas'}
       </button>
     </div>
+    {confirming && <section className="space-y-2 rounded-lg border border-blue-300 p-3">
+      <p>Gravar {selected.length} apurações da competência {period}?</p>
+      {withWarnings > 0 && <p>{withWarnings} com divergências. As rubricas válidas serão gravadas e as pendências ficarão no histórico.</p>}
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={saveBatch} disabled={busy || !selected.length}
+          className="rounded-lg bg-blue-800 px-4 py-2 font-semibold text-white disabled:opacity-50">
+          {withWarnings ? 'Confirmar gravação com divergências' : 'Confirmar gravação'}
+        </button>
+        <button type="button" onClick={() => setConfirming(false)} className={control}>Voltar à revisão</button>
+      </div>
+    </section>}
     <p role="status" aria-live="polite">{status}</p>
     <div className="max-h-[32rem] overflow-auto rounded-lg border border-slate-300 dark:border-slate-700">
       <table className="w-full text-left">
@@ -76,10 +98,13 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
         <tbody>{planned.map(entry => {
           const name = entry.name || entry.code || `Linha ${header + entry.index + 2}`;
           const applied = saved[entry.employee?.id];
-          const rowStatus = applied ? 'Gravada' : entry.blocked || (entry.changes.length
+          const rowStatus = waitingForRevision(entry) ? 'Gravada' : entry.blocked || (entry.changes.length
             ? entry.revision ? 'Atualizar apuração' : 'Criar apuração'
-            : 'Sem alterações');
-          const totalsWarnings = entry.issues.filter(issue => issue.includes('difere da soma'));
+            : applied ? 'Gravada' : 'Sem alterações');
+          const draft = drafts[entry.index] ?? {};
+          const editable = payrollFields.filter(([key]) => Object.hasOwn(entry.valuesFromFile, key) ||
+            entry.pendingFields.has(key) || Object.hasOwn(draft, key));
+          const totals = entry.totalsDifferences;
           return <tr key={entry.index} className="border-t border-slate-200 align-top dark:border-slate-700">
             <td className="p-2">
               {isReady(entry) && <input type="checkbox" aria-label={`Gravar rubricas de ${name}`}
@@ -101,18 +126,42 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
             </th>
             <td className="p-2">{rowStatus}{failed[entry.index] && <p className="text-red-700 dark:text-red-300">{failed[entry.index]}</p>}</td>
             <td className="p-2">
-              {entry.changes.length > 0 && <details>
-                <summary className="cursor-pointer">{entry.changes.length} para gravar</summary>
-                <ul className="mt-2 space-y-1">{entry.changes.map(change => <li key={change.key}>
-                  {change.label} · {display(change.before)} → {display(change.after)}
-                </li>)}</ul>
-              </details>}
-              {totalsWarnings.length > 0 && <details className="mt-2 text-amber-800 dark:text-amber-200">
-                <summary className="cursor-pointer">Totais divergentes no arquivo</summary>
-                <ul className="mt-1 space-y-1">{totalsWarnings.map(issue => <li key={issue}>{issue}</li>)}</ul>
-              </details>}
-              {entry.invalidRubric && <ul className="mt-1">{entry.issues.filter(issue => issue.startsWith('Valor inválido')).map(issue =>
-                <li key={issue}>{issue}</li>)}</ul>}
+              <details>
+                <summary className="cursor-pointer font-semibold text-blue-700 dark:text-blue-300">Conferir e corrigir rubricas</summary>
+                {totals.length > 0 && <ul className="mt-2 space-y-1 text-amber-800 dark:text-amber-200">
+                  {totals.map(total => <li key={total.key}>
+                    {total.label} · Arquivo {display(total.received)} · Apuração {display(total.projected)} · Diferença {display(total.difference)}
+                  </li>)}
+                </ul>}
+                {entry.net < 0 && <p className="mt-2 text-amber-800 dark:text-amber-200">Descontos excedem os proventos.</p>}
+                <div className="mt-2 grid gap-2 sm:grid-cols-2">{editable.map(([key, label]) => {
+                  const previous = records[`${entry.employee?.id}_${month}`]?.values?.[key];
+                  const original = entry.valuesFromFile[key];
+                  const unresolved = entry.pendingFields.has(key);
+                  return <label key={key} className="block min-w-0 space-y-1">
+                    <span className="block font-medium">{label}</span>
+                    <span className="block text-xs">Salvo {previous || 'em branco'} · Arquivo {original ?? (unresolved ? 'inválido' : 'em branco')}</span>
+                    <input className={`${control} block w-full`} inputMode="decimal" aria-label={`${label} para ${name}`}
+                      value={draft[key] ?? (unresolved ? '' : original ?? '')} disabled={busy || waitingForRevision(entry)} aria-invalid={unresolved}
+                      onChange={event => {
+                        const value = event.target.value;
+                        editRubric(entry.index, key, value);
+                      }} />
+                    {unresolved && <span className="block text-xs text-amber-800 dark:text-amber-200">Pendente. Informe um valor válido para incluir esta rubrica.</span>}
+                  </label>;
+                })}</div>
+                <label className="mt-2 block">Incluir outra rubrica
+                  <select value="" className={`${control} block max-w-full`} disabled={busy || waitingForRevision(entry)}
+                    onChange={event => {
+                      const key = event.target.value;
+                      if (key) editRubric(entry.index, key, entry.values[key] ?? '');
+                    }}>
+                    <option value="">Selecione a rubrica</option>
+                    {payrollFields.filter(([key]) => !editable.some(([field]) => key === field))
+                      .map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                  </select>
+                </label>
+              </details>
             </td>
           </tr>;
         })}</tbody>

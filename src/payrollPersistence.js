@@ -8,7 +8,7 @@ export function savePayrollRevision({ db, company, uid, person, month, baseRevis
     if ((saved?.revision || 0) !== baseRevision) throw new Error('payroll-revision-conflict');
     const revision = baseRevision + 1;
     const nextValues = payrollValuesForSave(saved?.values, values);
-    const changed = saved && payrollRevisionChanges(saved.values, nextValues).length > 0;
+    const changed = !saved || payrollRevisionChanges(saved.values, nextValues).length > 0;
     const data = {
       person, month, values: nextValues, note: (note ?? saved?.note ?? '').trim(), revision,
       updatedBy: uid, updatedAt: serverTimestamp(),

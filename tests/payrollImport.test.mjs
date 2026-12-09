@@ -239,7 +239,7 @@ test('prepara importação da equipe preservando rubricas existentes e limitando
   assert.equal(planPayrollImport(entries[0], { values: ana.values }).changes.length, 0);
 });
 
-test('bloqueia valores inválidos, vínculos incertos, duplicidades e líquido negativo em lote', async () => {
+test('preserva bloqueios de vínculo e permite importar rubricas válidas com pendências', async () => {
   const { buildBatch, planPayrollImport, suggestBatchColumns } = await import('../src/payrollBatch.js');
   const employees = [{ id: '1', name: 'Ana' }, { id: '2', name: 'Bia' }, { id: '3', name: 'Caio' }, { id: '4', name: 'Diego' }];
   const headings = ['Nome', 'Matrícula', 'Salário-base', 'INSS'];
@@ -249,7 +249,26 @@ test('bloqueia valores inválidos, vínculos incertos, duplicidades e líquido n
   ];
   const entries = buildBatch(rows, suggestBatchColumns(headings), employees, {}, '2026-10', {}, headings, true);
   assert.deepEqual(entries.map(entry => planPayrollImport(entry).blocked), [
-    'Vínculo do colaborador pendente', 'Valor de rubrica inválido', 'Colaborador em mais de uma linha',
-    'Colaborador em mais de uma linha', 'Descontos excedem os proventos',
+    'Vínculo do colaborador pendente', '', 'Colaborador em mais de uma linha',
+    'Colaborador em mais de uma linha', '',
   ]);
+  const partial = planPayrollImport(entries[1], { values: { base: '2300.00' } });
+  assert.equal(partial.values.base, '2300.00');
+  assert.equal(partial.values.inss, '100.00');
+  assert.match(partial.warnings[0], /Salário-base/);
+  const corrected = planPayrollImport(entries[1], undefined, { base: '2.450,50' });
+  assert.equal(corrected.values.base, '2450.50');
+  assert.deepEqual(corrected.warnings, []);
+  assert.match(planPayrollImport(entries[4]).warnings[0], /Descontos excedem/);
+});
+
+test('recalcula as diferenças entre o total recebido e as rubricas corrigidas na prévia', async () => {
+  const { buildBatch, planPayrollImport, suggestBatchColumns } = await import('../src/payrollBatch.js');
+  const headings = ['Nome', 'Salário-base', 'INSS', 'Líquido'];
+  const [entry] = buildBatch([['Ana', 2200, 100, 2000]], suggestBatchColumns(headings), [{ id: '1', name: 'Ana' }],
+    {}, '2026-11', {}, headings, true);
+  const plan = planPayrollImport(entry);
+  assert.equal(plan.blocked, '');
+  assert.deepEqual(plan.totalsDifferences.map(item => [item.key, item.received, item.projected]), [['net', 200000, 210000]]);
+  assert.deepEqual(planPayrollImport(entry, undefined, { inss: '200,00' }).totalsDifferences, []);
 });
