@@ -1,5 +1,5 @@
 const SOURCES_BY_TAB = {
-  dashboard: ['events', 'absences', 'presence', 'announcements', 'polls'],
+  dashboard: ['events', 'absences', 'presence', 'announcements', 'posts', 'polls'],
   announcements: ['announcements'],
   polls: ['polls'],
   sectors: ['posts'],

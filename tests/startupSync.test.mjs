@@ -4,7 +4,7 @@ import { scheduleStartupRange, startupSources, startupStatus } from '../src/star
 import { scopedScheduleSources } from '../src/scheduleScope.js';
 
 test('the dashboard does not subscribe to conversation or activity history at startup', () => {
-  assert.deepEqual(startupSources('dashboard'), ['events', 'absences', 'presence', 'announcements', 'polls']);
+  assert.deepEqual(startupSources('dashboard'), ['events', 'absences', 'presence', 'announcements', 'posts', 'polls']);
   assert.deepEqual(startupSources('inbox'), ['messages']);
   assert.deepEqual(startupSources('my-development'), []);
   assert.ok(startupSources('dashboard', { notifications: true }).includes('messages'));

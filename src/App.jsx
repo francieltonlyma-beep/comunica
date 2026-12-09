@@ -887,6 +887,7 @@ const handleDownload = async (fileOrUrl, fallbackName = "anexo") => {
   const [scheduleSwapRequests, setScheduleSwapRequests] = useState([]);
   const [deletingScheduleId, setDeletingScheduleId] = useState('');
   const [documentsList, setDocumentsList] = useState([]);
+  const [dashboardDocuments, setDashboardDocuments] = useState(null);
   const [pollsList, setPollsList] = useState([]);
   const [vacanciesList, setVacanciesList] = useState([]);
   const [careerApplications, setCareerApplications] = useState([]);
@@ -2711,14 +2712,19 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
   useEffect(() => {
     if (!liveSessionKey || paintedSession !== liveSessionKey || !functionsClient) return;
     let cancelled = false;
+    setDashboardDocuments({ session: liveSessionKey, status: 'loading' });
     httpsCallable(functionsClient, 'listCompanyDocuments')({companyId: activeCompany.id})
       .then(result => {
-        if (!cancelled) setDocumentsList(Array.isArray(result.data?.documents) ? result.data.documents : []);
+        if (!cancelled) {
+          setDocumentsList(Array.isArray(result.data?.documents) ? result.data.documents : []);
+          setDashboardDocuments({ session: liveSessionKey, status: 'ready' });
+        }
       })
       .catch(error => {
         console.error('Falha ao carregar documentos autorizados', error);
         if (!cancelled) {
           setDocumentsList([]);
+          setDashboardDocuments({ session: liveSessionKey, status: 'error' });
           triggerNotification('Não foi possível carregar os documentos autorizados.', 'error');
         }
       });
@@ -9199,7 +9205,10 @@ const notificationsToShow = [...notificationItems]
     ...liveTenantStatus,
     inbox: unreadSummaryReady ? 'ready' : liveTenantStatus.messages,
     activities: startupInboxResult?.value ? 'ready' : liveTenantStatus.activities,
-  }, ['inbox', 'activities', 'polls']);
+    documents: dashboardDocuments?.session === liveSessionKey ? dashboardDocuments.status : 'loading',
+  }, ['inbox', 'activities', 'polls', 'documents']);
+  const dashboardFeedState = startupStatus(liveTenantStatus, ['announcements', 'posts', 'polls']);
+  const dashboardReadState = startupStatus(liveTenantStatus, ['announcements', 'users']);
   const firstScreenSources = ['users', ...startupSources(activeTab)];
   const firstScreenReady = startupStatus(liveTenantStatus, firstScreenSources) === 'ready' &&
     (activeTab !== 'dashboard' || (dashboardAlertsState === 'ready' && dashboardAttendanceState === 'ready')) &&
@@ -9314,7 +9323,7 @@ const notificationsToShow = [...notificationItems]
     canOpenModule('services') && dashboardActivityMetrics.active ? { id: 'activities', label: 'Atividades pendentes', detail: `${dashboardActivityMetrics.active} atividade(s) pendente(s)`, icon: ListChecks, action: () => { setServiceWorkspace('activities'); setServiceActivityStatusFilter('active'); setServiceActivityPeriodFilter('all'); setActiveTab('services'); } } : null,
     { id: 'inbox', label: 'Caixa de entrada', detail: unreadSummaryReady ? `${dashboardConversationCount} conversa(s) em andamento` : 'Consultar conversas', icon: MessageSquare, action: () => setActiveTab('inbox') },
     canOpenModule('documents') ? { id: 'documents', label: 'Documentos', detail: pendingDocumentReads ? `${pendingDocumentReads} leitura(s) pendente(s)` : 'Consultar arquivos', icon: FileText, action: () => setActiveTab('documents') } : null,
-    canOpenModule('scale') ? { id: 'calendar', label: 'Calendário', detail: `${dashboardUpcomingEvents.length} evento(s) futuro(s)`, icon: Calendar, action: () => setActiveTab('scale') } : null,
+    canOpenModule('scale') ? { id: 'calendar', label: 'Calendário', detail: dashboardEventsState === 'ready' ? `${dashboardUpcomingEvents.length} evento(s) futuro(s)` : 'Consultar agenda', icon: Calendar, action: () => setActiveTab('scale') } : null,
     canOpenModule('careers') ? { id: 'careers', label: 'Recrutamento', detail: `${receivedCareerCount} candidatura(s) recebida(s)`, icon: Briefcase, action: () => { setActiveTab('careers'); openCareerApplications('all', '', {stage: 'received'}); } } : null,
     currentUser?.isAdmin ? { id: 'team', label: 'Gestão da equipe', detail: `${employeesList.length} colaborador(es)`, icon: Users, action: () => setActiveTab('management') } : null,
   ].filter(Boolean);
@@ -10999,7 +11008,7 @@ const notificationsToShow = [...notificationItems]
               {currentUser.isAdmin && (
                 <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                   <div className="flex items-center justify-between"><div><h3 className="text-sm font-extrabold text-slate-800">Visão gerencial</h3><p className="mt-1 text-xs text-slate-500">Indicadores dos últimos 30 dias.</p></div><TrendingUp className="h-6 w-6 text-slate-700" /></div>
-                  <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4"><div className="rounded-xl bg-slate-50 p-3"><span className="block text-[10px] font-bold uppercase text-slate-400">Equipe</span><strong className="text-lg text-slate-800">{employeesList.length}</strong></div><div className="rounded-xl bg-slate-50 p-3"><span className="block text-[10px] font-bold uppercase text-slate-400">Presenciais</span><strong className="text-lg text-slate-800">{activePresences}</strong></div><div className="rounded-xl bg-slate-50 p-3"><span className="block text-[10px] font-bold uppercase text-slate-400">Leitura (30 dias)</span><strong className="text-lg text-slate-800">{recentReadRate}%</strong><small className="block text-[9px] text-slate-400">{recentReadConfirmations} confirmações</small></div><div className="rounded-xl bg-slate-50 p-3"><span className="block text-[10px] font-bold uppercase text-slate-400">Enquetes</span><strong className="text-lg text-slate-800">{pollsList.length}</strong></div></div>
+                  <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4"><div className="rounded-xl bg-slate-50 p-3"><span className="block text-[10px] font-bold uppercase text-slate-400">Equipe</span><strong className="text-lg text-slate-800">{startupCounter(liveTenantStatus.users, employeesList.length)}</strong></div><div className="rounded-xl bg-slate-50 p-3"><span className="block text-[10px] font-bold uppercase text-slate-400">Presenciais</span><strong className="text-lg text-slate-800">{startupCounter(dashboardAttendanceState, activePresences)}</strong></div><div className="rounded-xl bg-slate-50 p-3"><span className="block text-[10px] font-bold uppercase text-slate-400">Leitura (30 dias)</span><strong className="text-lg text-slate-800">{startupCounter(dashboardReadState, `${recentReadRate}%`)}</strong><small className="block text-[9px] text-slate-400">{dashboardReadState === 'ready' && `${recentReadConfirmations} confirmações`}</small></div><div className="rounded-xl bg-slate-50 p-3"><span className="block text-[10px] font-bold uppercase text-slate-400">Enquetes</span><strong className="text-lg text-slate-800">{startupCounter(liveTenantStatus.polls, pollsList.length)}</strong></div></div>
                   {recentAnnouncementsForReport.length > 0 && <div className="mt-4 border-t border-slate-100 pt-3"><p className="mb-2 text-[10px] font-bold uppercase text-slate-400">Leitura por comunicado</p><div className="flex flex-col gap-2">{recentAnnouncementsForReport.slice(0, 4).map(announcement => { const count = announcement.readBy?.length || 0; const rate = usersList.length ? Math.round((count / usersList.length) * 100) : 0; return <div key={announcement.id} className="flex items-center gap-3 text-xs"><span className="w-44 truncate font-semibold text-slate-700">{announcement.title}</span><div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-blue-600" style={{ width: `${rate}%` }} /></div><span className="w-16 text-right text-[10px] font-bold text-slate-600">{count}/{usersList.length}</span></div> })}</div></div>}
                 </div>
               )}
@@ -11090,7 +11099,7 @@ const notificationsToShow = [...notificationItems]
                   ))}
                   {dashboardFeedItems.length === 0 && (
                     <div className="bg-white p-8 rounded-2xl border border-slate-200 shadow-sm text-center text-slate-400 text-xs italic">
-                      Seu feed está vazio. Não há novos destaques para o seu perfil.
+                      {startupCounter(dashboardFeedState, 'Seu feed está vazio. Não há novos destaques para o seu perfil.')}
                     </div>
                   )}
                 </div>
