@@ -209,6 +209,11 @@ try {
   assert.equal(importedRevision.values.advanceOutsideCash, '300');
   assert.equal(importedRevision.changeReason, 'Importação de rubricas por planilha');
   await assertFails(savePayrollRevision({ ...importCycle('hr'), baseRevision: 5,
+    values: { ...importValues, paymentBank: 1901 } }));
+  await assertFails(savePayrollRevision({ ...importCycle('hr'), baseRevision: 5,
+    values: { ...importValues, paymentBank: '1900#0' } }));
+
+  await assertFails(savePayrollRevision({ ...importCycle('hr'), baseRevision: 5,
     values: { ...importValues, outsidePay: '1000#0' } }));
   const pendingReason = 'Importação de rubricas por planilha com pendências: Total de proventos';
   await assertSucceeds(savePayrollRevision({ ...importCycle('hr'), month: '2026-11', baseRevision: 0, changeReason: pendingReason }));

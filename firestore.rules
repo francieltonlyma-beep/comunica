@@ -1284,11 +1284,14 @@ service cloud.firestore {
           && changeId == request.resource.data.person + '_' + request.resource.data.effective
           && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;
       }
-      function payrollAmounts(a, b, c, d, e) {
-        // Cinco valores concatenados, cada um vazio ou com até duas casas decimais.
+      function payrollAmounts(values) {
+        // O separador e a contagem fixa por mapa impedem que um campo simule mais de um valor.
+        let amounts = values.values();
+        let serialized = amounts.join('#');
         let amount = '((0|[1-9][0-9]{0,7})([.][0-9]{1,2})?)?';
-        return (a + '#' + b + '#' + c + '#' + d + '#' + e)
-          .matches('^(' + amount + '#){4}' + amount + '$');
+        // O join converte valores numéricos em texto. A ida e volta mantém o tipo original.
+        return amounts.concat(['~']) == (serialized + '#~').split('#')
+          && serialized.matches('^(' + amount + '#){' + string(amounts.size() - 1) + '}' + amount + '$');
       }
       function validPayrollCycle(d, employee, period) {
         let values = d.values;
@@ -1300,18 +1303,8 @@ service cloud.firestore {
           && d.note is string && d.note.size() <= 1500
           && changeReason is string && changeReason.size() <= 1500
           && values is map && values.keys().hasOnly(['base','functionBonus','cashBonus','hazard','night','sunday','workedDayOff','holiday','attendance','commission','salesBonus','award','supplement','unregisteredDays','otherEarning','absence','cashDifference','transport','union','health','alimony','purchases','pharmacy','credit','advance','advanceOutside','inss','irrf','otherDeduction','fgts','employerInss','thirteenth','vacation','otherEmployer','overtime50','overtime100','overtimeOther','weeklyRest','vacationPay','vacationThird','thirteenthPay','foodDeduction','inssBase','fgtsBase','irrfBase','outsideBase','outsidePay','outsideAdvance','outsideDeduction','advanceBank','advanceCash','advanceOutsideBank','advanceOutsideCash','paymentBank','paymentCash','paymentOutsideBank','paymentOutsideCash'])
-          && payrollAmounts(values.base, values.functionBonus, values.cashBonus, values.hazard, values.night)
-          && payrollAmounts(values.sunday, values.workedDayOff, values.holiday, values.attendance, values.commission)
-          && payrollAmounts(values.salesBonus, values.award, values.supplement, values.unregisteredDays, values.otherEarning)
-          && payrollAmounts(values.absence, values.cashDifference, values.transport, values.union, values.health)
-          && payrollAmounts(values.alimony, values.purchases, values.pharmacy, values.credit, values.advance)
-          && payrollAmounts(values.advanceOutside, values.inss, values.irrf, values.otherDeduction, values.fgts)
-          && payrollAmounts(values.employerInss, values.thirteenth, values.vacation, values.otherEmployer, values.get('overtime50', ''))
-          && payrollAmounts(values.get('overtime100', ''), values.get('overtimeOther', ''), values.get('weeklyRest', ''), values.get('vacationPay', ''), values.get('vacationThird', ''))
-          && payrollAmounts(values.get('thirteenthPay', ''), values.get('foodDeduction', ''), values.get('inssBase', ''), values.get('fgtsBase', ''), values.get('irrfBase', ''))
-          && payrollAmounts(values.get('outsideBase', ''), values.get('outsidePay', ''), values.get('outsideAdvance', ''), values.get('outsideDeduction', ''), '')
-          && payrollAmounts(values.get('advanceBank', ''), values.get('advanceCash', ''), values.get('advanceOutsideBank', ''), values.get('advanceOutsideCash', ''), values.get('paymentBank', ''))
-          && payrollAmounts(values.get('paymentCash', ''), values.get('paymentOutsideBank', ''), values.get('paymentOutsideCash', ''), '', '')
+          && values.keys().hasAll(['base','functionBonus','cashBonus','hazard','night','sunday','workedDayOff','holiday','attendance','commission','salesBonus','award','supplement','unregisteredDays','otherEarning','absence','cashDifference','transport','union','health','alimony','purchases','pharmacy','credit','advance','advanceOutside','inss','irrf','otherDeduction','fgts','employerInss','thirteenth','vacation','otherEmployer'])
+          && payrollAmounts(values)
           && d.updatedBy == request.auth.uid && d.updatedAt == request.time
           && d.revision is int && d.revision == (resource == null ? 1 : resource.data.revision + 1);
       }
