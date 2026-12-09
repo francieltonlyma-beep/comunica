@@ -2331,11 +2331,12 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
     (authScope.isDeveloper || authScope.companyId === liveCompanyId) ? `${liveCompanyId}|${dbUser.uid}` : '';
   const liveTenantStatus = liveDataStatus.companyId === liveCompanyId ? liveDataStatus : {};
   const startupInboxResult = startupInbox?.session === liveSessionKey ? startupInbox : null;
-  const needsMessageHistory = showMessagesModal || showNotificationsDropdown || Boolean(pendingMessageNavigation) ||
-    currentUser?.isDeveloper || appId !== 'comunica-salvador' || !functionsClient || startupInboxResult?.error === true;
+  const needsDetailedOverview = currentUser?.isDeveloper || appId !== 'comunica-salvador' ||
+    !functionsClient || startupInboxResult?.error === true;
   const requestedSources = startupSources(activeTab, {
-    notifications: showNotificationsDropdown || startupInboxResult?.error === true,
-    messageDetails: needsMessageHistory,
+    notifications: showNotificationsDropdown,
+    messageDetails: showMessagesModal || Boolean(pendingMessageNavigation) || (activeTab === 'dashboard' && needsDetailedOverview),
+    activityDetails: activeTab === 'dashboard' && needsDetailedOverview,
     sectorLink: Boolean(pendingSectorPost),
   }).join('|');
 
@@ -2353,10 +2354,10 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
   }, [activeTab, liveSessionKey, paintedSession]);
 
   useEffect(() => {
-    if (!functionsClient || appId !== 'comunica-salvador' || supportSession || !liveSessionKey ||
+    if (needsDetailedOverview || supportSession || !liveSessionKey ||
       activeTab === 'tab-unavailable' || paintedSession !== liveSessionKey ||
       (activeTab !== 'dashboard' && requestedSources.split('|').includes('messages')) ||
-      (liveTenantStatus.messages === 'ready' && liveTenantStatus.activities === 'ready') || startupInboxResult?.error) return;
+      (liveTenantStatus.messages === 'ready' && liveTenantStatus.activities === 'ready')) return;
     let current = true;
     let pending = false;
     let refreshQueued = false;
@@ -2388,8 +2389,8 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
       document.removeEventListener('visibilitychange', refreshVisible);
       window.removeEventListener('online', refreshVisible);
     };
-  }, [activeTab, liveSessionKey, liveTenantStatus.messages, liveTenantStatus.activities, paintedSession, requestedSources,
-    startupInboxResult?.error, startupInboxRevision, supportSession]);
+  }, [activeTab, liveSessionKey, liveTenantStatus.messages, liveTenantStatus.activities, needsDetailedOverview, paintedSession,
+    requestedSources, startupInboxRevision, supportSession]);
 
   useEffect(() => {
     const isMatchingSession = dbUser && currentUser?.id === dbUser.uid && liveCompanyId && (authScope.isDeveloper || authScope.companyId === liveCompanyId);
@@ -2708,7 +2709,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
   }, [dbUser, activeCompany?.id, currentUser?.isAdmin, currentUser?.isDeveloper, showControlCenter, controlCenterTab]);
 
   useEffect(() => {
-    if (!isFirebaseAvailable || !authReady || !functionsClient || !dbUser || currentUser?.id !== dbUser.uid || !activeCompany?.id || (!authScope.isDeveloper && authScope.companyId !== activeCompany.id)) return;
+    if (!liveSessionKey || paintedSession !== liveSessionKey || !functionsClient) return;
     let cancelled = false;
     httpsCallable(functionsClient, 'listCompanyDocuments')({companyId: activeCompany.id})
       .then(result => {
@@ -2722,7 +2723,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
         }
       });
     return () => { cancelled = true; };
-  }, [authReady, authScope.companyId, authScope.isDeveloper, activeCompany?.id, currentUser?.id, currentUser?.isAdmin, currentUser?.isDeveloper, dbUser]);
+  }, [liveSessionKey, paintedSession, activeCompany?.id, currentUser?.isAdmin, liveDataAttempt]);
 
   useEffect(() => {
     setVacanciesList([]);

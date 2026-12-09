@@ -11,11 +11,12 @@ const SOURCES_BY_TAB = {
   'time-pilot': ['absences', 'presence'],
 };
 
-export function startupSources(tab, { notifications = false, messageDetails = false, sectorLink = false } = {}) {
+export function startupSources(tab, { notifications = false, messageDetails = false, activityDetails = false, sectorLink = false } = {}) {
   return [...new Set([
     ...(SOURCES_BY_TAB[tab] || []),
     ...(notifications ? ['messages', 'activities', 'announcements', 'posts', 'polls'] : []),
     ...(messageDetails ? ['messages'] : []),
+    ...(activityDetails ? ['activities'] : []),
     ...(sectorLink ? ['posts'] : []),
   ])];
 }
