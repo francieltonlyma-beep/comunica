@@ -59,7 +59,7 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h5 className="text-base font-semibold">Prévia da importação</h5>
-        <p>{selected.length} selecionadas · {updates} atualizações · {pending} pendências</p>
+        <p>{selected.length} para gravar · {updates} para atualizar · {pending} com pendências</p>
       </div>
       <button type="button" onClick={saveBatch} disabled={busy || !selected.length}
         className="rounded-lg bg-blue-800 px-4 py-2 font-semibold text-white disabled:opacity-50">
@@ -79,6 +79,7 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
           const rowStatus = applied ? 'Gravada' : entry.blocked || (entry.changes.length
             ? entry.revision ? 'Atualizar apuração' : 'Criar apuração'
             : 'Sem alterações');
+          const totalsWarnings = entry.issues.filter(issue => issue.includes('difere da soma'));
           return <tr key={entry.index} className="border-t border-slate-200 align-top dark:border-slate-700">
             <td className="p-2">
               {isReady(entry) && <input type="checkbox" aria-label={`Gravar rubricas de ${name}`}
@@ -105,6 +106,10 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
                 <ul className="mt-2 space-y-1">{entry.changes.map(change => <li key={change.key}>
                   {change.label} · {display(change.before)} → {display(change.after)}
                 </li>)}</ul>
+              </details>}
+              {totalsWarnings.length > 0 && <details className="mt-2 text-amber-800 dark:text-amber-200">
+                <summary className="cursor-pointer">Totais divergentes no arquivo</summary>
+                <ul className="mt-1 space-y-1">{totalsWarnings.map(issue => <li key={issue}>{issue}</li>)}</ul>
               </details>}
               {entry.invalidRubric && <ul className="mt-1">{entry.issues.filter(issue => issue.startsWith('Valor inválido')).map(issue =>
                 <li key={issue}>{issue}</li>)}</ul>}

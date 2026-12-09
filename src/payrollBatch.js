@@ -16,7 +16,7 @@ const headers = new Map([
   ['gratificacao de funcao 40', 'functionBonus'], ['quebra de caixa 10', 'cashBonus'],
   ['insalubridade s salario minimo', 'hazard'], ['falta', 'absence'], ['quebra de caixa descontar', 'cashDifference'],
   ['compras farmacia', 'pharmacy'], ['compras crediario', 'credit'], ['adto salarial', 'advance'],
-  ['adto fora', 'advanceOutside'], ['irrf', 'irrf'], ['inss', 'inss'],
+  ['irrf', 'irrf'], ['inss', 'inss'],
   ['13 e encargos', 'thirteenth'], ['ferias 1 3', 'vacation'], ['dias trab sem registro', 'unregisteredDays'],
   ['meta vendas lojas', 'salesBonus'], ['liquido', 'net'], ['liquido a receber', 'net'], ['valor liquido', 'net'],
 ]);
@@ -83,7 +83,9 @@ export function buildBatch(rows, columns, employees, records, month, overrides, 
     const name = String(identity('name') ?? '').trim();
     const code = codeKey(identity('code'));
     const hasRubric = importing && columns.some((key, column) => rubrics.has(key) && row[column] != null && row[column] !== '');
-    if ((!name && !code && !hasRubric) || /^(total|subtotal|totais|total geral)$/.test(nameKey(name))) return [];
+    const repeatedHeader = importing && columns.some((key, col) => (key === 'name' || key === 'code') &&
+      nameKey(row[col]) && nameKey(row[col]) === nameKey(headings[col]));
+    if (repeatedHeader || (!name && !code && !hasRubric) || /^(total|subtotal|totais|total geral)$/.test(nameKey(name))) return [];
     const byCode = code && unique(employees.filter(person =>
       [person.matricula, person.registrationNumber, person.employeeNumber, person.id].some(value => codeKey(value) === code)));
     const byName = name && unique(employees.filter(person => nameKey(person.name) === nameKey(name)));

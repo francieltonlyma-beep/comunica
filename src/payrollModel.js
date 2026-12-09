@@ -27,6 +27,10 @@ const additionalPayrollFields = [
   ['thirteenthPay', '13º salário pago', 'earning'], ['foodDeduction', 'Vale-alimentação / refeição', 'deduction'],
   ['inssBase', 'Base de cálculo do INSS', 'reference'], ['fgtsBase', 'Base de cálculo do FGTS', 'reference'],
   ['irrfBase', 'Base de cálculo do IRRF', 'reference'],
+  ['outsideBase', 'Salário-base fora do contracheque (referência)', 'outside'],
+  ['outsidePay', 'Complemento fora do contracheque', 'outside'],
+  ['outsideAdvance', 'Adiantamento do complemento', 'outside'],
+  ['outsideDeduction', 'Descontos sobre o complemento', 'outside'],
 ];
 
 export const payrollFields = [...originalPayrollFields, ...additionalPayrollFields];
@@ -40,6 +44,19 @@ export function payrollTotals(values) {
   return { gross: gross / 100, deductions: deductions / 100, net: (gross - deductions) / 100,
     employer: employer / 100, totalCost: (gross + employer) / 100,
     taxes: ['inss', 'irrf', 'fgts', 'employerInss'].reduce((n, key) => n + cents(values[key]), 0) / 100 };
+}
+
+export function payrollOutsideTotals(values, official = payrollTotals(values)) {
+  const cents = value => Math.round(Number(value || 0) * 100);
+  const complement = cents(values.outsidePay);
+  const advance = cents(values.outsideAdvance);
+  const deduction = cents(values.outsideDeduction);
+  const balance = complement - advance - deduction;
+  return {
+    complement: complement / 100, advance: advance / 100, deduction: deduction / 100,
+    balance: balance / 100, totalPayable: (cents(official.net) + balance) / 100,
+    costWithComplement: (cents(official.totalCost) + complement) / 100,
+  };
 }
 
 export function validPayroll(values) {
