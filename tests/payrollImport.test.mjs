@@ -213,3 +213,43 @@ test('lê o modelo de rubricas e restringe a aba exportada à pessoa e ao mês',
   const { lines } = suggestSpreadsheetRubrics(fromCells(rubrics), ana, employees, '2026-10');
   assert.deepEqual(lines.map(line => [line.field, line.amounts[0].value]), [['inss', '200.00']]);
 });
+
+test('prepara importação da equipe preservando rubricas existentes e limitando a competência', async () => {
+  const { buildBatch, planPayrollImport, suggestBatchColumns } = await import('../src/payrollBatch.js');
+  const month = '2026-10';
+  const employees = [{ id: 'ana', name: 'Ana' }, { id: 'bia', name: 'Bia' }, { id: 'caio', name: 'Caio' }];
+  const headers = ['Colaborador', 'ID do colaborador', 'Competência', 'Salário-base', 'Farmácia', 'Líquido'];
+  const records = {};
+  records['ana_2026-10'] = { values: { base: '2000', pharmacy: '20', fgts: '160' }, revision: 3 };
+  const rows = [
+    ['Ana', 'ana', '10/2026', 2100, null, 2100],
+    ['Bia', 'bia', new Date(Date.UTC(2026, 9, 1)), 1700, 25, 1675],
+    ['Caio', 'caio', '2026-11', 1950, 20, 1930],
+  ];
+  const entries = buildBatch(rows, suggestBatchColumns(headers), employees, records, month, {}, headers, true);
+  const [ana, bia, caio] = entries.map(entry => planPayrollImport(entry, records[`${entry.employee.id}_${month}`]));
+  assert.deepEqual(ana.changes.map(change => change.key), ['base']);
+  assert.equal(ana.values.pharmacy, '20');
+  assert.equal(ana.values.fgts, '160');
+  assert.equal(ana.net, 2080);
+  assert.equal(bia.blocked, '');
+  assert.equal(bia.revision, 0);
+  assert.equal(bia.net, 1675);
+  assert.match(caio.blocked, /Competência/);
+  assert.equal(planPayrollImport(entries[0], { values: ana.values }).changes.length, 0);
+});
+
+test('bloqueia valores inválidos, vínculos incertos, duplicidades e líquido negativo em lote', async () => {
+  const { buildBatch, planPayrollImport, suggestBatchColumns } = await import('../src/payrollBatch.js');
+  const employees = [{ id: '1', name: 'Ana' }, { id: '2', name: 'Bia' }, { id: '3', name: 'Caio' }, { id: '4', name: 'Diego' }];
+  const headings = ['Nome', 'Matrícula', 'Salário-base', 'INSS'];
+  const rows = [
+    ['Ana', 'errada', 2100, 100], ['Bia', '2', 'inválido', 100],
+    ['Caio', '3', 2300, 0], ['Caio', '3', 2100, 100], ['Diego', '4', null, 150],
+  ];
+  const entries = buildBatch(rows, suggestBatchColumns(headings), employees, {}, '2026-10', {}, headings, true);
+  assert.deepEqual(entries.map(entry => planPayrollImport(entry).blocked), [
+    'Vínculo do colaborador pendente', 'Valor de rubrica inválido', 'Colaborador em mais de uma linha',
+    'Colaborador em mais de uma linha', 'Descontos excedem os proventos',
+  ]);
+});

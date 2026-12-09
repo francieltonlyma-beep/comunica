@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { collection, doc, onSnapshot, runTransaction, serverTimestamp } from 'firebase/firestore';
+import { collection, onSnapshot } from 'firebase/firestore';
 import PurchaseSelect from './PurchaseSelect.jsx';
-import { emptyPayroll, payrollFields, payrollRevisionChanges, payrollTotals, payrollValuesForSave, validPayroll } from './payrollModel.js';
+import { emptyPayroll, payrollFields, payrollRevisionChanges, payrollTotals, validPayroll } from './payrollModel.js';
+import { savePayrollRevision } from './payrollPersistence.js';
 import { payrollWorkbook } from './payrollExcel.js';
 import PayrollBatchReview from './PayrollBatchReview.jsx';
 import PayrollSpreadsheetImport from './PayrollSpreadsheetImport.jsx';
@@ -10,7 +11,8 @@ const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL
 const groups = [['earning', 'Proventos'], ['deduction', 'Descontos'], ['employer', 'Encargos'], ['reference', 'Bases de cálculo']];
 const views = [
   ['edit', 'Lançar rubricas'],
-  ['spreadsheet', 'Importar planilha (.xlsx)'],
+  ['team-import', 'Importar equipe (.xlsx)'],
+  ['spreadsheet', 'Importar individual (.xlsx)'],
   ['pdf', 'Conferir PDF individual'],
   ['batch', 'Conferir folha da equipe'],
 ];
@@ -103,6 +105,7 @@ export default function PayrollWorkspace({ db, company, uid, employees, today })
   const validMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(month);
   const employee = employees.find(item => item.id === person);
   const canEdit = recordsReady && validMonth && Boolean(employee);
+  const teamView = view === 'team-import' || view === 'batch';
   const importing = view === 'spreadsheet' || view === 'pdf';
   const savedCount = recordsReady ? employees.filter(employee => records[`${employee.id}_${month}`]).length : 0;
   async function exportExcel() {
@@ -131,19 +134,7 @@ export default function PayrollWorkspace({ db, company, uid, employees, today })
     if (!window.confirm(`Salvar apuração de ${employee.name} para ${month.split('-').reverse().join('/')}?`)) return;
     setBusy(true);
     try {
-      const ref = doc(db, 'artifacts', 'comunica-salvador', 'public', 'data', 'companies', company, 'payrollCycles', `${person}_${month}`);
-      await runTransaction(db, async transaction => {
-        const previous = await transaction.get(ref);
-        const saved = previous.data();
-        if ((saved?.revision || 0) !== baseRevision) throw new Error('payroll-revision-conflict');
-        const revision = baseRevision + 1;
-        const nextValues = payrollValuesForSave(saved?.values, values);
-        const changed = saved && payrollRevisionChanges(saved.values, nextValues).length > 0;
-        const data = { person, month, values: nextValues, note: note.trim(), revision, updatedBy: uid, updatedAt: serverTimestamp(),
-          ...(changed && changeReason.trim() ? { changeReason: changeReason.trim() } : {}) };
-        transaction.set(ref, data);
-        transaction.set(doc(ref, 'history', String(revision)), data);
-      });
+      await savePayrollRevision({ db, company, uid, person, month, baseRevision, values, note, changeReason });
       setBaseRevision(baseRevision + 1);
       setChangeReason('');
       setDirty(false);
@@ -170,25 +161,28 @@ export default function PayrollWorkspace({ db, company, uid, employees, today })
       <label className="text-sm font-semibold">Competência
         <input type="month" value={month} onChange={e => choose(person, e.target.value)} disabled={busy} className={`${fieldClass} mt-1`} />
       </label>
-      <div className="text-sm"><p className="mb-1 font-semibold">Colaborador</p>
+      {!teamView && <div className="text-sm"><p className="mb-1 font-semibold">Colaborador</p>
         <PurchaseSelect label="Colaborador da folha" searchPlaceholder="Buscar por nome" value={person} onChange={id => choose(id, month)}
           disabled={busy} placeholder="Selecione um colaborador" options={employees.map(p => [p.id, p.name])} />
-      </div>
+      </div>}
     </div>
-    <nav aria-label="Ações da folha" className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+    <nav aria-label="Ações da folha" className="grid grid-cols-2 gap-2 lg:grid-cols-5">
       {views.map(([key, label]) => <button key={key} type="button" aria-pressed={view === key}
         onClick={() => setView(key)} disabled={busy}
         className={view === key
           ? 'rounded-lg border border-blue-800 bg-blue-800 px-3 py-2 text-sm font-semibold text-white'
           : secondaryButton}>{label}</button>)}
     </nav>
-    {view !== 'batch' && !canEdit && <p className="rounded-lg bg-slate-50 p-3 text-sm dark:bg-slate-800">
+    {!teamView && !canEdit && <p className="rounded-lg bg-slate-50 p-3 text-sm dark:bg-slate-800">
       {validMonth ? (employee ? 'Aguardando as apurações da competência.' : 'Selecione um colaborador para continuar.') : 'Informe uma competência válida.'}
     </p>}
-    {view === 'batch' && (!recordsReady || !validMonth) && <p className="text-sm">Informe a competência e aguarde o carregamento das apurações.</p>}
+    {teamView && (!recordsReady || !validMonth) && <p className="text-sm">Informe a competência e aguarde o carregamento das apurações.</p>}
     {recordsReady && validMonth && <div hidden={view !== 'batch'}>
       <PayrollBatchReview key={company + month} {...{ db, company, uid, month, employees, records }} />
     </div>}
+    {view === 'team-import' && recordsReady && validMonth &&
+      <PayrollBatchReview key={company + month} {...{ db, company, uid, month, employees, records }}
+        importing onSaving={setBusy} />}
     {canEdit && importing && <div>
       <PayrollSpreadsheetImport key={`${company}_${person}_${month}_${view === 'pdf' ? 'pdf' : 'spreadsheet'}`}
         company={company} month={month} employee={employee} employees={employees} format={view === 'pdf' ? 'pdf' : 'spreadsheet'}
