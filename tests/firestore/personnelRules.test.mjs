@@ -215,6 +215,16 @@ try {
 
   await assertFails(savePayrollRevision({ ...importCycle('hr'), baseRevision: 5,
     values: { ...importValues, outsidePay: '1000#0' } }));
+  const withReferences = { ...importCycle('hr'), baseRevision: 5, references: { sunday: 'days:2', holiday: 'hours:7.5', absence: 'minutes:15' }, changeReason: 'Referência revisada' };
+  await assertFails(savePayrollRevision({ ...withReferences, references: { sunday: 'days:-2' } }));
+  await assertFails(savePayrollRevision({ ...withReferences, references: { paymentCash: 'money:20' } }));
+  await assertSucceeds(savePayrollRevision(withReferences));
+  const referenceRevision = (await getDoc(ref(client('hr'), payrollPath + '/history/6'))).data();
+  assert.deepEqual(referenceRevision.references, withReferences.references);
+  assert.equal(referenceRevision.changeReason, withReferences.changeReason);
+  await assertSucceeds(savePayrollRevision({ ...importCycle('hr'), baseRevision: 6, values: { ...importValues, pharmacy: '27' } }));
+  const preserved = (await getDoc(ref(client('hr'), payrollPath + '/history/7'))).data();
+  assert.deepEqual(preserved.references, withReferences.references);
   const pendingReason = 'Importação de rubricas por planilha com pendências: Total de proventos';
   await assertSucceeds(savePayrollRevision({ ...importCycle('hr'), month: '2026-11', baseRevision: 0, changeReason: pendingReason }));
   const firstImport = await getDoc(ref(client('hr'), 'payrollCycles/person_2026-11/history/1'));
