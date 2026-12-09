@@ -107,7 +107,7 @@ test('notification and HR profile entry branches before resetting the return fil
   const app = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
   const link = app.slice(app.indexOf('  const openCareerApplications ='), app.indexOf('  const sectorsReleased ='));
   const detailBranch = link.slice(0, link.indexOf('    setCareerApplicationSelection(null);'));
-  assert.match(detailBranch, /if \(applicationId && activeCompany\?\.id\)[\s\S]*companyId: activeCompany\.id, applicationId, vacancyId[\s\S]*return;/);
+  assert.match(detailBranch, /if \(applicationId && careerApplicationCompanyId\)[\s\S]*companyId: careerApplicationCompanyId, applicationId, vacancyId[\s\S]*return;/);
   assert.doesNotMatch(detailBranch, /setCareer(?:ViewMode|\w*Filter|CandidateSearch)\(/);
   assert.doesNotMatch(link, /setCareerViewMode\(/);
   assert.match(app, /onOpenProfile=\{inProfile \? undefined : \(\) => openCareerApplicationDetail\(application\.id\)\}/);
