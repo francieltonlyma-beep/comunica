@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { savePayrollRevision } from '../../src/payrollPersistence.js';
 import { emptyPayroll } from '../../src/payrollModel.js';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
@@ -192,6 +193,17 @@ try {
   await assertFails(getDoc(ref(client('general'), payrollPath)));
   await assertFails(getDoc(ref(client('hr', 'other'), payrollPath)));
   await assertSucceeds(getDoc(ref(client('admin'), payrollPath + '/history/1')));
+  const importValues = { ...correction, pharmacy: '25' };
+  const importCycle = uid => ({ db: client(uid), company, uid, person: 'person', month: '2026-10',
+    baseRevision: 4, values: importValues, changeReason: 'Importação de rubricas por planilha' });
+  await assertFails(savePayrollRevision(importCycle('general')));
+  await assertSucceeds(savePayrollRevision(importCycle('hr')));
+  await assert.rejects(savePayrollRevision(importCycle('hr')), /payroll-revision-conflict/);
+  const importedRevision = (await getDoc(ref(client('hr'), payrollPath + '/history/5'))).data();
+  assert.equal(importedRevision.note, 'Fechamento');
+  assert.equal(importedRevision.values.pharmacy, '25');
+  assert.equal(importedRevision.values.fgts, '167');
+  assert.equal(importedRevision.changeReason, 'Importação de rubricas por planilha');
   const batchReview = 'payrollBatchReviews/sample';
   const review = uid => ({ key: 'sample', decision: 'reviewed', evidence: '{}', month: '2026-10', person: 'person', note: 'Conferida',
     updatedBy: uid, updatedAt: serverTimestamp() });

@@ -1,5 +1,5 @@
 import { comparePayroll, parsePayrollAmount, payrollLabelKey, payrollTotalFields, suggestPayrollField, suggestPayrollLines } from './payrollImport.js';
-import { payrollFields, payrollTotals } from './payrollModel.js';
+import { emptyPayroll, payrollFields, payrollRevisionChanges, payrollTotals, validPayroll } from './payrollModel.js';
 
 export const batchColumns = [
   ['name', 'Nome do colaborador'], ['code', 'Matrícula'],
@@ -9,7 +9,7 @@ export const batchColumns = [
 const headers = new Map([
   ['nome', 'name'], ['nome do colaborador', 'name'], ['nome do empregado', 'name'], ['nome do funcionario', 'name'],
   ['colaborador', 'name'], ['funcionario', 'name'], ['empregado', 'name'],
-  ['matricula', 'code'], ['chapa', 'code'],
+  ['matricula', 'code'], ['chapa', 'code'], ['id do colaborador', 'code'],
   ['bruto', 'gross'], ['total proventos', 'gross'], ['total de proventos', 'gross'], ['total vencimentos', 'gross'],
   ['descontos', 'deductions'], ['total descontos', 'deductions'], ['total de descontos', 'deductions'],
   ['salario bruto do mes', 'gross'], ['salario liq folha', 'net'],
@@ -38,12 +38,11 @@ const cents = value => Math.round(Number(value) * 100);
 
 // O importador individual também aceita abas com identidade do colaborador.
 export function suggestSpreadsheetRubrics(rows, employee, employees, month) {
-  const header = findBatchHeader(rows.map(row =>
-    row.map(cell => nameKey(cell) === 'id do colaborador' ? 'Matrícula' : cell)));
+  const header = findBatchHeader(rows);
   const headings = rows[header] ?? [];
   const columns = suggestBatchColumns(headings);
   const nameColumn = columns.indexOf('name');
-  const codeColumn = headings.findIndex(heading => ['matricula', 'chapa', 'id do colaborador'].includes(nameKey(heading)));
+  const codeColumn = columns.indexOf('code');
   if (nameColumn < 0 && codeColumn < 0) return { lines: suggestPayrollLines(rows) };
 
   const monthColumn = headings.findIndex(heading => nameKey(heading) === 'competencia');
@@ -76,31 +75,41 @@ export function suggestSpreadsheetRubrics(rows, employee, employees, month) {
   }) };
 }
 
-export function buildBatch(rows, columns, employees, records, month, overrides, headings = []) {
+export function buildBatch(rows, columns, employees, records, month, overrides, headings = [], importing = false) {
+  if (importing && !columns.includes('name') && !columns.includes('code')) return [];
+  const periodColumn = importing ? headings.findIndex(heading => nameKey(heading) === 'competencia') : -1;
   const entries = rows.flatMap((row, index) => {
     const identity = key => row[columns.indexOf(key)];
     const name = String(identity('name') ?? '').trim();
     const code = codeKey(identity('code'));
-    if ((!name && !code) || /^(total|subtotal|totais|total geral)$/.test(nameKey(name))) return [];
+    const hasRubric = importing && columns.some((key, column) => rubrics.has(key) && row[column] != null && row[column] !== '');
+    if ((!name && !code && !hasRubric) || /^(total|subtotal|totais|total geral)$/.test(nameKey(name))) return [];
     const byCode = code && unique(employees.filter(person =>
       [person.matricula, person.registrationNumber, person.employeeNumber, person.id].some(value => codeKey(value) === code)));
     const byName = name && unique(employees.filter(person => nameKey(person.name) === nameKey(name)));
     const conflicting = byCode && name && nameKey(byCode.name) !== nameKey(name);
     const employee = Object.hasOwn(overrides, index) ? employees.find(person => person.id === overrides[index])
-      : conflicting ? undefined : byCode || byName;
+      : conflicting || (importing && code && !byCode) ? undefined : byCode || byName;
     const record = employee && records[`${employee.id}_${month}`];
     const values = {};
     const official = {};
     const issues = [];
+    let invalidRubric = false;
+    const period = row[periodColumn];
+    const periodText = period instanceof Date && Number.isFinite(period.valueOf()) ? period.toISOString().slice(0, 7) : String(period ?? '').trim();
+    const wrongPeriod = periodColumn >= 0 && ![month, month.split('-').reverse().join('/')].includes(periodText);
     columns.forEach((key, col) => {
-      if (key === 'name' || key === 'code' || row[col] == null || row[col] === '') return;
+      if (key === 'name' || key === 'code' || col === periodColumn || row[col] == null || row[col] === '') return;
       const parsed = parsePayrollAmount(row[col]);
       if (!key) {
         if (parsed !== '') issues.push(`Campo sem vínculo: ${headings[col] || `coluna ${col + 1}`}`);
         return;
       }
       if (parsed === '') {
-        if (!/^[-–—]$/.test(String(row[col]).trim())) issues.push(`Valor inválido na coluna ${col + 1}`);
+        if (!/^[-–—]$/.test(String(row[col]).trim())) {
+          issues.push(`Valor inválido em ${headings[col] || `coluna ${col + 1}`}`);
+          if (rubrics.has(key)) invalidRubric = true;
+        }
         return;
       }
       if (rubrics.has(key)) values[key] = ((cents(values[key] || 0) + cents(parsed)) / 100).toFixed(2);
@@ -127,7 +136,7 @@ export function buildBatch(rows, columns, employees, records, month, overrides, 
     });
     return [{ index, name, code, employee, revision: record?.revision ?? 0, comparison: [...comparison, ...officialComparison],
       differences: [...differences, ...officialComparison.filter(row => row.status !== 'Igual')], issues,
-      values, official, calculated, saved }];
+      values, official, calculated, saved, invalidRubric, wrongPeriod }];
   });
   const counts = new Map();
   for (const entry of entries) {
@@ -139,6 +148,20 @@ export function buildBatch(rows, columns, employees, records, month, overrides, 
     if (entry.duplicateEmployee) entry.issues.push('Colaborador vinculado a mais de uma linha');
   }
   return entries;
+}
+
+export function planPayrollImport(entry, previous) {
+  const values = { ...emptyPayroll, ...previous?.values, ...entry.values };
+  const net = payrollTotals(values).net;
+  const changes = payrollRevisionChanges(previous?.values ?? emptyPayroll, values);
+  let blocked = '';
+  if (entry.wrongPeriod) blocked = 'Competência da linha diferente ou ausente';
+  else if (!entry.employee) blocked = 'Vínculo do colaborador pendente';
+  else if (entry.duplicateEmployee) blocked = 'Colaborador em mais de uma linha';
+  else if (entry.invalidRubric || !validPayroll(values)) blocked = 'Valor de rubrica inválido';
+  else if (!Object.keys(entry.values).length) blocked = 'Nenhuma rubrica preenchida';
+  else if (net < 0) blocked = 'Descontos excedem os proventos';
+  return { ...entry, values, net, changes, blocked };
 }
 
 export function hasPendingBatchEntry(entry, decision) {
