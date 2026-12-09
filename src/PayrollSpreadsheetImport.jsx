@@ -1,14 +1,20 @@
 import { useState } from 'react';
 import { payrollFields, validPayroll, emptyPayroll } from './payrollModel.js';
-import { comparePayroll, comparePayrollTotals, payrollLabelKey, payrollTotalFields, suggestPayrollLines } from './payrollImport.js';
+import { comparePayroll, comparePayrollTotals, payrollLabelKey, payrollTotalFields } from './payrollImport.js';
+import { suggestSpreadsheetRubrics } from './payrollBatch.js';
+import { payrollImportTemplate } from './payrollExcel.js';
 import { suggestPdfPayrollLines } from './payrollPdfRows.js';
 
 const importFields = [...payrollFields, ...payrollTotalFields];
+const writableFields = new Set(payrollFields.map(([key]) => key));
+const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 
-export default function PayrollSpreadsheetImport({ company, personName, savedValues, month, onApply }) {
+export default function PayrollSpreadsheetImport({ company, employee, employees, savedValues, month, format, onApply }) {
   const [sheets, setSheets] = useState([]);
   const [sheetIndex, setSheetIndex] = useState(0);
-  const [isPdf, setIsPdf] = useState(false);
+  const isPdf = format === 'pdf';
+  const [fileName, setFileName] = useState('');
+  const [downloading, setDownloading] = useState(false);
   const [lines, setLines] = useState([]);
   const [onlyDifferences, setOnlyDifferences] = useState(true);
   const [query, setQuery] = useState('');
@@ -25,22 +31,33 @@ export default function PayrollSpreadsheetImport({ company, personName, savedVal
     } catch { return suggestions; }
   }
 
+  async function downloadTemplate() {
+    setDownloading(true);
+    try {
+      const { default: writeExcel } = await import('write-excel-file/browser');
+      await writeExcel(payrollImportTemplate()).toFile('modelo-rubricas.xlsx');
+    } catch {
+      setMessage('Não foi possível baixar o modelo. Tente novamente.');
+    } finally {
+      setDownloading(false);
+    }
+  }
+
   async function load(event) {
     const file = event.target.files?.[0];
     event.target.value = '';
-    setLines([]); setSheets([]); setMessage('');
     if (!file) return;
-    const pdf = /\.pdf$/i.test(file.name);
-    setIsPdf(pdf);
-    if ((!pdf && !/\.xlsx$/i.test(file.name)) || file.size > 10 * 1024 * 1024) {
-      setMessage('Escolha um PDF ou Excel (.xlsx) de até 10 MB.');
+    setLines([]); setSheets([]); setMessage(''); setQuery(''); setFileName('');
+    const extension = isPdf ? /\.pdf$/i : /\.xlsx$/i;
+    if (!extension.test(file.name) || file.size > 10 * 1024 * 1024) {
+      setMessage(isPdf ? 'Escolha um PDF de até 10 MB.' : 'Escolha uma planilha .xlsx de até 10 MB.');
       return;
     }
     setBusy(true);
-    setMessage('Lendo o arquivo da contabilidade…');
+    setMessage('Lendo o arquivo…');
     try {
       let available;
-      if (pdf) {
+      if (isPdf) {
         const { readPayrollPdf } = await import('./payrollPdf.js');
         available = (await readPayrollPdf(file)).map(page => ({
           title: page.title, suggestions: suggestPdfPayrollLines(page.rows),
@@ -52,18 +69,23 @@ export default function PayrollSpreadsheetImport({ company, personName, savedVal
       } else {
         const { default: readExcelFile } = await import('read-excel-file/browser');
         const parsed = await readExcelFile(file);
-        available = parsed.filter(sheet => Array.isArray(sheet.data) && sheet.data.length);
+        available = parsed.filter(sheet => Array.isArray(sheet.data) && sheet.data.length).map(sheet => ({
+          ...sheet, ...suggestSpreadsheetRubrics(sheet.data, employee, employees, month),
+        }));
         if (!available.length) throw new Error('empty');
       }
       setSheets(available);
-      if (pdf && available.length > 1) {
+      setFileName(file.name);
+      if (isPdf && available.length > 1) {
         setSheetIndex(-1);
         setMessage('Selecione a página do colaborador para comparar as rubricas.');
       } else {
-        showSheet(available[0], 0, pdf);
+        const recognized = isPdf ? 0 : available.findIndex(sheet => sheet.lines.some(line => writableFields.has(line.field)));
+        const index = Math.max(0, recognized);
+        showSheet(available[index], index);
       }
     } catch (error) {
-      if (!pdf) setMessage('Não foi possível ler esta planilha. Verifique se é um .xlsx válido e sem senha.');
+      if (!isPdf) setMessage('Não foi possível ler esta planilha. Verifique se é um .xlsx válido e sem senha.');
       else if (error.message === 'page-limit') setMessage('O PDF tem mais de 150 páginas. Selecione um arquivo menor com as páginas da folha que quer conferir.');
       else if (error.name === 'PasswordException') setMessage('O PDF está protegido por senha. Selecione uma cópia sem senha.');
       else setMessage('Não foi possível ler este PDF. Confira se o arquivo abre normalmente.');
@@ -72,13 +94,14 @@ export default function PayrollSpreadsheetImport({ company, personName, savedVal
     }
   }
 
-  function showSheet(sheet, index, pdf) {
+  function showSheet(sheet, index) {
     setSheetIndex(index);
-    const suggestions = withRememberedMappings(pdf ? sheet.suggestions : suggestPayrollLines(sheet.data));
+    setQuery('');
+    const suggestions = withRememberedMappings(isPdf ? sheet.suggestions : sheet.lines);
     setLines(suggestions);
     setMessage(suggestions.length
       ? `Confira ${suggestions.length} linhas sugeridas. A leitura fica neste aparelho.`
-      : `Nenhuma rubrica reconhecida nesta ${pdf ? 'página' : 'aba'}.`);
+      : sheet.message || `Nenhuma rubrica com valor nesta ${isPdf ? 'página' : 'aba'}.`);
   }
 
   function edit(row, patch) {
@@ -88,49 +111,70 @@ export default function PayrollSpreadsheetImport({ company, personName, savedVal
   const mapped = lines.filter(line => line.field);
   const rubricComparison = comparePayroll(savedValues, mapped, !onlyDifferences);
   const comparison = [...rubricComparison, ...comparePayrollTotals(savedValues, mapped)];
-  const writable = mapped.filter(line => payrollFields.some(([key]) => key === line.field));
+  const writable = mapped.filter(line => writableFields.has(line.field));
   const imported = Object.fromEntries(rubricComparison.filter(row => row.received !== null)
     .map(row => [row.key, (row.received / 100).toFixed(2)]));
   const invalid = !validPayroll({ ...emptyPayroll, ...imported });
   const isDifference = row => row.status !== 'Igual' && row.status !== 'Em branco nos dois';
   const differences = comparison.filter(isDifference).length;
   const matches = comparison.filter(row => row.status === 'Igual').length;
-  const format = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
-  const display = value => value === null ? '—' : format.format(value / 100);
+  const display = value => value === null ? '—' : currency.format(value / 100);
 
   function apply() {
     if (!writable.length || invalid) return;
-    if (!window.confirm(`Aplicar ${writable.length} linhas à apuração de ${personName}? Confira o colaborador e a competência. As rubricas mapeadas serão atualizadas no formulário para revisão.`)) return;
+    if (!window.confirm(`Aplicar ${writable.length} linhas à apuração de ${employee.name} em ${month.split('-').reverse().join('/')}? Confira o colaborador e a competência. As rubricas mapeadas serão atualizadas no formulário para revisão.`)) return;
     try {
       const saved = JSON.parse(window.localStorage.getItem(mappingKey) || '{}');
       for (const line of mapped) saved[payrollLabelKey(line.label)] = line.field;
       window.localStorage.setItem(mappingKey, JSON.stringify(saved));
     } catch { /* A importação funciona mesmo se o navegador impedir armazenamento local. */ }
     onApply(imported);
-    setMessage(`${writable.length} linhas aplicadas ao formulário. Confira os totais e salve quando estiver correto. As rubricas reconhecidas serão sugeridas novamente neste navegador.`);
   }
 
-  return <details className="rounded-xl border border-slate-200 p-3 dark:border-slate-700">
-    <summary className="cursor-pointer font-semibold">Conferir e importar folha da contabilidade</summary>
-    <div className="mt-3 space-y-3 text-sm">
-      <p className="text-slate-600 dark:text-slate-300">{personName} · {month.split('-').reverse().join('/')}. Aceita PDF com texto selecionável ou Excel (.xlsx). Confira se o trecho escolhido contém apenas rubricas deste colaborador e desta competência.</p>
-      <p className="text-xs text-slate-500 dark:text-slate-400">As correções de nomes de rubricas são lembradas apenas neste navegador, para as próximas folhas da empresa.</p>
-      <label className="block font-medium">Selecionar PDF ou Excel<input type="file" accept=".pdf,.xlsx,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={busy} onChange={load} className="mt-1 block w-full text-sm" /></label>
+  return <section className="space-y-3 rounded-xl border border-slate-200 p-4 text-sm dark:border-slate-700">
+      <h4 className="text-base font-semibold">{isPdf ? 'Conferir PDF individual' : 'Preencher rubricas por planilha'}</h4>
+      <p className="text-slate-600 dark:text-slate-300">{employee.name} · {month.split('-').reverse().join('/')}</p>
+      <p>{isPdf
+        ? 'Use um PDF com texto selecionável e escolha a página do colaborador para comparar as rubricas.'
+        : 'Use o modelo com as colunas Rubrica e Valor ou uma planilha com uma linha por colaborador e uma coluna por rubrica. Confira a prévia antes de preencher a apuração.'}</p>
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="cursor-pointer rounded-lg bg-blue-800 px-4 py-2 font-semibold text-white focus-within:ring-2 focus-within:ring-blue-500 focus-within:ring-offset-2">
+          {isPdf ? 'Selecionar PDF' : 'Selecionar planilha (.xlsx)'}
+          <input type="file" accept={isPdf ? '.pdf,application/pdf' : '.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}
+            disabled={busy} onChange={load} className="sr-only" />
+        </label>
+        {!isPdf && <button type="button" disabled={downloading} onClick={downloadTemplate}
+          className="rounded-lg border border-slate-400 px-4 py-2 font-semibold disabled:opacity-50">
+          {downloading ? 'Gerando modelo…' : 'Baixar modelo Excel'}
+        </button>}
+        {fileName && <span className="break-all">{fileName}</span>}
+      </div>
       {sheets.length > 1 && <label className="block font-medium">{isPdf ? 'Página do PDF' : 'Aba'}<select value={sheetIndex} onChange={event => {
         const index = Number(event.target.value);
-        showSheet(sheets[index], index, isPdf);
+        showSheet(sheets[index], index);
       }} className="ml-2 rounded-lg border bg-white p-2 text-slate-900 dark:bg-slate-800 dark:text-white">
         {isPdf && <option value={-1} disabled>Selecione a página</option>}
         {sheets.map((sheet, index) => <option key={index} value={index}>{sheet.title || sheet.sheet || `Aba ${index + 1}`}</option>)}
       </select></label>}
       {message && <p role="status">{message}</p>}
       {lines.length > 0 && <>
-        <nav aria-label="Atalhos da conferência" className="flex flex-wrap gap-3">
-          <a className="underline" href="#payroll-comparison">Ir para comparação</a>
-          <a className="underline" href="#payroll-mapping">Ir para mapeamento</a>
-        </nav>
-        <section id="payroll-comparison" tabIndex={-1} className="scroll-mt-24 space-y-2">
-          <h4 className="font-semibold">Apuração salva × folha recebida</h4>
+        <section className="space-y-2">
+        <label className="block font-medium">Buscar rubrica no arquivo<input type="search" value={query} onChange={event => setQuery(event.target.value)} className="block w-full rounded-lg border bg-transparent p-2" /></label>
+        <div className="max-h-80 space-y-2 overflow-auto">{lines.filter(line => payrollLabelKey(line.label).includes(payrollLabelKey(query))).map(line => <div key={line.row} className="grid gap-2 rounded-lg border border-slate-200 p-2 dark:border-slate-700 sm:grid-cols-[1fr_1fr_8rem] sm:items-center">
+          <span title={line.label}>{line.label}</span>
+          <label>Rubrica<select value={line.field} onChange={event => edit(line.row, { field: event.target.value })} className="block w-full rounded-lg border bg-white p-2 text-slate-900 dark:bg-slate-800 dark:text-white">
+            <option value="">Ignorar esta linha</option>{importFields.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select></label>
+          <label>Valor<select value={line.amountIndex} onChange={event => edit(line.row, { amountIndex: Number(event.target.value) })} className="block w-full rounded-lg border bg-white p-2 text-slate-900 dark:bg-slate-800 dark:text-white">
+            {line.amounts.map((amount, index) => <option key={index} value={index}>{Number(amount.value).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}{!isPdf && ` · col. ${amount.col + 1}`}</option>)}
+          </select></label>
+        </div>)}</div>
+        </section>
+        {invalid && <p role="alert">Confira a soma dos valores em cada rubrica antes de aplicar.</p>}
+        <p>{writable.length} linhas serão aplicadas. Totais informados no documento entram apenas na conferência. Rubricas repetidas serão somadas.</p>
+        <button type="button" disabled={!writable.length || invalid} onClick={apply} className="rounded-xl bg-blue-800 px-4 py-2 font-semibold text-white disabled:opacity-50">Preencher rubricas no formulário</button>
+        <details id="payroll-comparison" open={isPdf} className="scroll-mt-24 space-y-2 rounded-lg border p-3">
+          <summary className="cursor-pointer font-semibold">Comparar com a apuração salva</summary>
           {!savedValues && <p>Sem apuração salva disponível para esta competência.</p>}
           <p aria-live="polite">{differences} divergências · {matches} iguais · {lines.length - mapped.length} linhas sem vínculo</p>
           <label className="flex items-center gap-2"><input type="checkbox" checked={onlyDifferences} onChange={event => setOnlyDifferences(event.target.checked)} /> Mostrar só divergências</label>
@@ -143,23 +187,7 @@ export default function PayrollSpreadsheetImport({ company, personName, savedVal
                   <td className="whitespace-nowrap p-2">{display(row.difference)}</td><td className="p-2">{row.status}</td></tr>)}</tbody>
             </table>
           </div>
-        </section>
-        <section id="payroll-mapping" tabIndex={-1} className="scroll-mt-24 space-y-2">
-        <label className="block font-medium">Buscar rubrica no arquivo<input type="search" value={query} onChange={event => setQuery(event.target.value)} className="block w-full rounded-lg border bg-transparent p-2" /></label>
-        <div className="max-h-80 space-y-2 overflow-auto">{lines.filter(line => payrollLabelKey(line.label).includes(payrollLabelKey(query))).map(line => <div key={line.row} className="grid gap-2 rounded-lg border border-slate-200 p-2 dark:border-slate-700 sm:grid-cols-[1fr_1fr_8rem] sm:items-center">
-          <span title={line.label}>{!isPdf && `Linha ${line.row}: `}{line.label}</span>
-          <label>Rubrica<select value={line.field} onChange={event => edit(line.row, { field: event.target.value })} className="block w-full rounded-lg border bg-white p-2 text-slate-900 dark:bg-slate-800 dark:text-white">
-            <option value="">Ignorar esta linha</option>{importFields.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-          </select></label>
-          <label>Valor<select value={line.amountIndex} onChange={event => edit(line.row, { amountIndex: Number(event.target.value) })} className="block w-full rounded-lg border bg-white p-2 text-slate-900 dark:bg-slate-800 dark:text-white">
-            {line.amounts.map((amount, index) => <option key={index} value={index}>{Number(amount.value).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}{!isPdf && ` · col. ${amount.col + 1}`}</option>)}
-          </select></label>
-        </div>)}</div>
-        </section>
-        {invalid && <p role="alert">Confira a soma dos valores em cada rubrica antes de aplicar.</p>}
-        <p>{writable.length} linhas serão aplicadas. Totais informados no documento entram apenas na conferência. Rubricas repetidas serão somadas.</p>
-        <button type="button" disabled={!writable.length || invalid} onClick={apply} className="rounded-xl bg-blue-800 px-4 py-2 font-semibold text-white disabled:opacity-50">Aplicar ao formulário para revisar</button>
+        </details>
       </>}
-    </div>
-  </details>;
+  </section>;
 }

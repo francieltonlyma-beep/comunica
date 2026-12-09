@@ -207,7 +207,7 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
     finally { setBusy(false); }
   }
 
-  return <details className="space-y-3 rounded-xl border p-3" onKeyDown={event => {
+  return <section className="space-y-3 rounded-xl border p-4" onKeyDown={event => {
     if (!event.altKey || !book.length) return;
     if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
       event.preventDefault();
@@ -215,7 +215,7 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
     }
     if (event.code === 'KeyF') { event.preventDefault(); searchRef.current?.focus(); }
   }}>
-    <summary className="cursor-pointer font-semibold">Conferir folha da equipe em lote</summary>
+    <h4 className="text-base font-semibold">Conferir folha da equipe em lote</h4>
     <label className="block">PDF ou Excel da contabilidade<input className="block max-w-full" type="file" accept=".pdf,.xlsx,application/pdf" disabled={busy} onChange={read} /></label>
     <p role="status" aria-live="polite">{status}</p>
     {reviews.length > 0 && <details className="rounded-lg border p-3">
@@ -340,7 +340,7 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
           <button type="button" className={action} disabled={busy || !active.employee} onClick={() => review('corrected')}>Registrar correção no histórico</button>}
       </>}
     </>}
-  </details>;
+  </section>;
 }
 
 function VersionRows({ rows }) {

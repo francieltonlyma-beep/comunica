@@ -28,3 +28,7 @@ export function payrollWorkbook(month, employees, records) {
       ]))),
   ];
 }
+
+export function payrollImportTemplate() {
+  return [sheet('Rubricas', ['Rubrica', 'Valor'], payrollFields.map(([, label]) => [label, null]))];
+}
