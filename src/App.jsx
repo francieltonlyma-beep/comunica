@@ -2317,8 +2317,9 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
     }
   }, [activeCompany, authReady, authScope.companyId, currentUser, dbUser, publicComputer]);
 
+  const liveCompanyId = activeCompany?.id || '';
   useEffect(() => {
-    const isMatchingSession = dbUser && currentUser?.id === dbUser.uid && activeCompany && (authScope.isDeveloper || authScope.companyId === activeCompany.id);
+    const isMatchingSession = dbUser && currentUser?.id === dbUser.uid && liveCompanyId && (authScope.isDeveloper || authScope.companyId === liveCompanyId);
     setPresenceSync(null);
     if (!isFirebaseAvailable || !authReady || !isMatchingSession) {
       setDepartmentsList([]); setUsersList([]); setRolesList([]); setAnnouncements([]);
@@ -2326,17 +2327,25 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
       setStandaloneActivities([]); setActivityTemplates([]); setPresenceList([]);
       setCalendarEvents([]); setAbsences([]); setWorkSchedules([]);
       setScheduleSwapRequests([]); setPollsList([]);
-      setLiveDataStatus({ companyId: activeCompany?.id || '', users: 'loading', messages: 'loading', activities: 'loading' });
+      setLiveDataStatus({ companyId: liveCompanyId, users: 'loading', messages: 'loading', activities: 'loading' });
       return;
     }
 
-    setLiveDataStatus({ companyId: activeCompany.id, users: 'loading', messages: 'loading', activities: 'loading' });
+    setLiveDataStatus({ companyId: liveCompanyId, users: 'loading', messages: 'loading', activities: 'loading' });
     const requiredSources = new Set(['users', 'messages', 'activities', 'posts']);
     const markSource = (name, status) => {
       if (!requiredSources.has(name)) return;
-      setLiveDataStatus(previous => ({ ...previous, companyId: activeCompany.id, [name]: status }));
+      setLiveDataStatus(previous => previous.companyId === liveCompanyId && previous[name] === status
+        ? previous : { ...previous, companyId: liveCompanyId, [name]: status });
     };
-    const getCollectionPath = (name) => getTenantCollection(name);
+    const markCoverageSource = (name, status) => {
+      setScheduleCoverageSources(previous => {
+        const sameCompany = previous.companyId === liveCompanyId;
+        if (sameCompany && previous[name] === status) return previous;
+        return { ...(sameCompany ? previous : {}), companyId: liveCompanyId, [name]: status };
+      });
+    };
+    const getCollectionPath = name => collection(db, 'artifacts', appId, 'public', 'data', 'companies', liveCompanyId, name);
 
     const setupSync = (collectionName, setState) => {
       const publicDirectory = collectionName === 'users' && !currentUser?.isAdmin && !currentUser?.isDeveloper;
@@ -2346,10 +2355,18 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
         : colRef;
       const affectsCoverage = ['users', 'departments', 'absences'].includes(collectionName);
       const isPresence = collectionName === 'presence';
+      let receivedRecords = false;
       return onSnapshot(source, { includeMetadataChanges: affectsCoverage || isPresence || requiredSources.has(collectionName) }, (snapshot) => {
         markSource(collectionName, snapshot.metadata.fromCache ? 'cache' : 'ready');
-        if (isPresence) setPresenceSync({ company: activeCompany.id, uid: dbUser.uid, ready: !snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites });
-        if (affectsCoverage) setScheduleCoverageSources(previous => ({ ...(previous.companyId === activeCompany.id ? previous : {}), companyId: activeCompany.id, [collectionName]: snapshot.metadata.fromCache ? 'loading' : 'ready' }));
+        if (isPresence) {
+          const ready = !snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites;
+          setPresenceSync(previous => previous?.company === liveCompanyId && previous.uid === dbUser.uid && previous.ready === ready
+            ? previous : { company: liveCompanyId, uid: dbUser.uid, ready });
+        }
+        if (affectsCoverage) markCoverageSource(collectionName, snapshot.metadata.fromCache ? 'loading' : 'ready');
+        // Metadata-only confirmations still update readiness without rebuilding the list.
+        if (receivedRecords && snapshot.docChanges().length === 0) return;
+        receivedRecords = true;
         if (!snapshot.empty) {
           const list = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
 
@@ -2370,21 +2387,20 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
         console.error(`Falha ao sincronizar ${collectionName}`, error);
         markSource(collectionName, 'error');
         if (isPresence) setPresenceSync(null);
-        if (affectsCoverage) setScheduleCoverageSources(previous => ({ ...(previous.companyId === activeCompany.id ? previous : {}), companyId: activeCompany.id, [collectionName]: 'error' }));
+        if (affectsCoverage) markCoverageSource(collectionName, 'error');
         setState([]);
         triggerNotification('Não foi possível carregar ' + collectionName + '. Confira sua conexão e permissão.', 'error');
       });
 
-    }; // 3. Faltava fechar a função setupSync principal
+    };
 
-    // A partir daqui, você continua com as chamadas normais (dentro do seu useEffect):
     const unsubDepts = setupSync('departments', setDepartmentsList);
     const unsubUsers = setupSync('users', setUsersList);
     const unsubRoles = setupSync('roles', setRolesList);
     const unsubAnn = setupSync('announcements', setAnnouncements);
     const unsubSectorProfile = currentUser.isDeveloper ? () => {} : onSnapshot(doc(getCollectionPath('users'), dbUser.uid), snapshot => {
-      setSectorProfile({companyId: activeCompany.id, uid: dbUser.uid, profile: snapshot.data() || null});
-    }, () => setSectorProfile({companyId: activeCompany.id, uid: dbUser.uid, profile: null}));
+      setSectorProfile({companyId: liveCompanyId, uid: dbUser.uid, profile: snapshot.data() || null});
+    }, () => setSectorProfile({companyId: liveCompanyId, uid: dbUser.uid, profile: null}));
     const unsubPosts = setupSync('posts', setSectorPosts);
     const unsubMessages = setupSync('messages', setPrivateMessages);
     setStandaloneActivities([]);
@@ -2396,15 +2412,27 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
     ];
     const activitySnapshots = new Map();
     let activitySyncFailed = false;
+    let activityRecordsChanged = true;
+    let showingActivities = false;
     const stopActivities = activitySources.map((source, index) => onSnapshot(source, { includeMetadataChanges: true }, snapshot => {
       if (activitySyncFailed) return;
+      activityRecordsChanged ||= snapshot.docChanges().length > 0;
       activitySnapshots.set(index, snapshot);
       if (activitySnapshots.size < activitySources.length) return;
       const snapshots = [...activitySnapshots.values()];
       const cached = snapshots.some(item => item.metadata.fromCache);
-      const records = snapshots.flatMap(item => item.docs.map(record => ({ ...record.data(), id: record.id })));
-      setStandaloneActivities(cached ? [] : sortCollectionRecords([...new Map(records.map(record => [record.id, record])).values()]));
       markSource('activities', cached ? 'cache' : 'ready');
+      if (cached) {
+        if (showingActivities) setStandaloneActivities([]);
+        showingActivities = false;
+        return;
+      }
+      if (!showingActivities || activityRecordsChanged) {
+        const records = snapshots.flatMap(item => item.docs.map(record => ({ ...record.data(), id: record.id })));
+        setStandaloneActivities(sortCollectionRecords([...new Map(records.map(record => [record.id, record])).values()]));
+        activityRecordsChanged = false;
+        showingActivities = true;
+      }
     }, error => {
       activitySyncFailed = true;
       setStandaloneActivities([]);
@@ -2433,7 +2461,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
       unsubDocuments();
       unsubPolls();
     };
-  }, [authReady, authScope.companyId, authScope.isDeveloper, dbUser, activeCompany, currentUser?.id, currentUser?.isAdmin, currentUser?.isDeveloper, currentUser?.prodGroup, currentUser?.role, liveDataAttempt]);
+  }, [authReady, authScope.companyId, authScope.isDeveloper, dbUser, liveCompanyId, currentUser?.id, currentUser?.isAdmin, currentUser?.isDeveloper, liveDataAttempt]);
 
   const liveSectorProfile = sectorProfile?.companyId === activeCompany?.id && sectorProfile?.uid === currentUser?.id ? sectorProfile?.profile : undefined;
   const scheduleUser = currentUser?.isDeveloper ? currentUser : liveSectorProfile === undefined ? currentUser : liveSectorProfile;
@@ -2451,17 +2479,24 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
     const sources = scopedScheduleSources(reference, scope, { query, where });
     const snapshots = new Map();
     let failed = false;
-    const markStatus = status => setScheduleCoverageSources(previous => ({
-      ...(previous.companyId === scheduleCompanyId ? previous : {}), companyId: scheduleCompanyId, schedules: status,
-    }));
+    let recordsChanged = true;
+    const markStatus = status => setScheduleCoverageSources(previous => {
+      const sameCompany = previous.companyId === scheduleCompanyId;
+      if (sameCompany && previous.schedules === status) return previous;
+      return { ...(sameCompany ? previous : {}), companyId: scheduleCompanyId, schedules: status };
+    });
     markStatus(sources.length ? 'loading' : 'ready');
     const unsubscribe = sources.map((source, index) => onSnapshot(source, { includeMetadataChanges: true }, snapshot => {
       if (failed) return;
+      recordsChanged ||= snapshot.docChanges().length > 0;
       snapshots.set(index, snapshot);
       if (snapshots.size !== sources.length) return;
       const received = [...snapshots.values()];
-      setWorkSchedules(sortCollectionRecords(received.flatMap(part => part.docs.map(item => ({ id: item.id, ...item.data() })))));
       markStatus(received.some(part => part.metadata.fromCache) ? 'loading' : 'ready');
+      if (recordsChanged) {
+        setWorkSchedules(sortCollectionRecords(received.flatMap(part => part.docs.map(item => ({ id: item.id, ...item.data() })))));
+        recordsChanged = false;
+      }
     }, error => {
       if (failed) return;
       failed = true;
