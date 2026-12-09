@@ -7,6 +7,7 @@ import { httpsCallable } from 'firebase/functions';
 import TimeDeviceButton from './TimeDeviceButton.jsx';
 import TimePunchAreas from './TimePunchAreas.jsx';
 import { getPunchPosition, pointDepartments } from './timePunchLocation.js';
+import { brandedCsvRows, reportSignature } from './reportBrand.js';
 import TimeRecordParameters from './TimeRecordParameters.jsx';
 import { isMissedWork, MEDICAL_ATTENDANCE_LABELS } from './employeeAttendance.js';
 import { calendarRecordsForDay, shiftCalendarDate } from './scheduleCalendarModel.js';
@@ -70,8 +71,8 @@ function PointClock() {
 }
 
 function receipt(row) {
-  download(`batida-piloto-${row.id}.txt`,
-    `Comunica Gestão — comprovante de teste\nBatida: ${datetime.format(row.occurredAt.toDate())} (Brasília)\nIdentificador: ${row.id}\nUso exclusivo para validação do piloto.\n`,
+  download(`comunica-batida-piloto-${row.id}.txt`,
+    `Comunica Gestão — comprovante de teste\nBatida: ${datetime.format(row.occurredAt.toDate())} (Brasília)\nIdentificador: ${row.id}\nUso exclusivo para validação do piloto.\n${reportSignature}\n`,
     'text/plain;charset=utf-8');
 }
 
@@ -375,7 +376,7 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
       .map(row => [date.date, datetime.format(row.occurredAt.toDate()), punchTypes[row.punchType || row.inferredType] || 'A classificar',
         row.kind === 'punch' ? 'Batida original' : 'Ajuste aprovado', row.verification === 'webauthn' ? 'Aparelho' : '—', row.id]));
     const csv = [['Jornada', 'Data e hora (Brasília)', 'Tipo', 'Origem', 'Verificação', 'Identificador'], ...marks];
-    download(`espelho-piloto-${month}.csv`, ['\uFEFF', csv.map(row => row.map(csvCell).join(';')).join('\r\n')], 'text/csv;charset=utf-8');
+    download(`comunica-espelho-piloto-${month}.csv`, ['\uFEFF', brandedCsvRows(csv).map(row => row.map(csvCell).join(';')).join('\r\n')], 'text/csv;charset=utf-8');
   }
 
   function exportPayroll() {
@@ -384,7 +385,7 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
       ['Competência', 'ID do colaborador', 'Colaborador', 'Revisão', 'Minutos previstos', 'Minutos trabalhados', 'Minutos justificados', 'Saldo em minutos'],
       [month, target, person?.name, closure.revision, closure.totals.planned, closure.totals.worked, closure.totals.justified, closure.totals.balance],
     ];
-    download(`resumo-ponto-${month}.csv`, ['\uFEFF', csv.map(row => row.map(csvCell).join(';')).join('\r\n')], 'text/csv;charset=utf-8');
+    download(`comunica-resumo-ponto-${month}.csv`, ['\uFEFF', brandedCsvRows(csv).map(row => row.map(csvCell).join(';')).join('\r\n')], 'text/csv;charset=utf-8');
   }
 
   return (

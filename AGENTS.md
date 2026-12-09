@@ -27,4 +27,5 @@ Faça alterações pequenas, focadas e verificáveis, preservando o comportament
 ## Verificações
 - Scripts disponíveis na raiz: `npm run lint`, `npm run build`, `npm run build:staging`.
 - Use `npm ci` quando houver lockfile compatível; não atualize dependências sem necessidade.
+- Identifique relatórios, modelos e materiais gerados pelo app com a marca Comunica e o endereço oficial. Reuse `src/reportBrand.js` e `src/reportWorkbook.js` conforme o formato. Preserve a autoria de anexos recebidos.
 - A automação de CI deve verificar sem publicar, usando permissões mínimas.

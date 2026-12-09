@@ -4,6 +4,7 @@ import PurchaseSelect from './PurchaseSelect.jsx';
 import { emptyPayroll, payrollFields, payrollOutsideTotals, payrollRevisionChanges, payrollTotals, validPayroll } from './payrollModel.js';
 import { savePayrollRevision } from './payrollPersistence.js';
 import { payrollWorkbook } from './payrollExcel.js';
+import { saveReportWorkbook } from './reportWorkbook.js';
 import PayrollBatchReview from './PayrollBatchReview.jsx';
 import PayrollSpreadsheetImport from './PayrollSpreadsheetImport.jsx';
 import PayrollTaxEstimate from './PayrollTaxEstimate.jsx';
@@ -26,7 +27,7 @@ const normalizeAmount = input => {
   return value.includes(',') ? value.replace(/\./g, '').replace(',', '.') : value;
 };
 
-export default function PayrollWorkspace({ db, company, uid, employees, today }) {
+export default function PayrollWorkspace({ db, company, companyName, uid, employees, today }) {
   const [view, setView] = useState('edit');
   const [month, setMonth] = useState(today.slice(0, 7));
   const [person, setPerson] = useState('');
@@ -114,16 +115,7 @@ export default function PayrollWorkspace({ db, company, uid, employees, today })
     if (!recordsReady || !savedCount || exporting) return;
     setExporting(true);
     try {
-      const { default: writeExcelFile } = await import('write-excel-file/browser');
-      const blob = await writeExcelFile(payrollWorkbook(month, employees, records)).toBlob();
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `apuracao-folha-${month}.xlsx`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+      await saveReportWorkbook(payrollWorkbook(month, employees, records, { companyName }), `comunica-apuracao-folha-${month}.xlsx`);
       setStatus(`Excel gerado com ${savedCount} apurações salvas de ${month.split('-').reverse().join('/')}.`);
     } catch { setStatus('Não foi possível gerar o Excel. Tente novamente.'); }
     finally { setExporting(false); }
@@ -180,10 +172,10 @@ export default function PayrollWorkspace({ db, company, uid, employees, today })
     </p>}
     {teamView && (!recordsReady || !validMonth) && <p className="text-sm">Informe a competência e aguarde o carregamento das apurações.</p>}
     {recordsReady && validMonth && <div hidden={view !== 'batch'}>
-      <PayrollBatchReview key={company + month} {...{ db, company, uid, month, employees, records }} />
+      <PayrollBatchReview key={company + month} {...{ db, company, companyName, uid, month, employees, records }} />
     </div>}
     {view === 'team-import' && recordsReady && validMonth &&
-      <PayrollBatchReview key={company + month} {...{ db, company, uid, month, employees, records }}
+      <PayrollBatchReview key={company + month} {...{ db, company, companyName, uid, month, employees, records }}
         importing onSaving={setBusy} />}
     {canEdit && importing && <div>
       <PayrollSpreadsheetImport key={`${company}_${person}_${month}_${view === 'pdf' ? 'pdf' : 'spreadsheet'}`}

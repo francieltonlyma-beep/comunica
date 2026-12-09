@@ -4,6 +4,7 @@ import { batchColumns, buildBatch, compareBatchVersions, findBatchHeader, hasPen
 import { payrollLabelKey, payrollTotalFields } from './payrollImport.js';
 import PayrollBatchImport from './PayrollBatchImport.jsx';
 import { buildPdfBatchSheet } from './payrollPdfRows.js';
+import { reportCurrency, reportTable, saveReportWorkbook } from './reportWorkbook.js';
 
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const amount = value => value == null ? '—' : money.format(value / 100);
@@ -14,7 +15,7 @@ const decisionLabel = decision => ({ accepted: 'Diferença aceita', corrected: '
 const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
   byte => byte.toString(16).padStart(2, '0')).join('');
 
-export default function PayrollBatchReview({ db, company, uid, month, employees, records, importing = false, onSaving }) {
+export default function PayrollBatchReview({ db, company, companyName, uid, month, employees, records, importing = false, onSaving }) {
   const [original, setOriginal] = useState(null);
   const [fileName, setFileName] = useState('');
   const [book, setBook] = useState([]);
@@ -197,17 +198,20 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
   async function exportPending() {
     setBusy(true);
     try {
-      const { default: writeExcel } = await import('write-excel-file/browser');
       const rows = entries.filter(pending).flatMap(entry => {
         const name = entry.employee?.name || entry.name || entry.code;
         return [
-          ...entry.differences.map(diff => [name, diff.label, diff.status, diff.previous == null ? null : diff.previous / 100,
-            diff.received == null ? null : diff.received / 100, diff.difference / 100]),
+          ...entry.differences.map(diff => [name, diff.label, diff.status, diff.previous == null ? null : reportCurrency(diff.previous / 100),
+            diff.received == null ? null : reportCurrency(diff.received / 100), reportCurrency(diff.difference / 100)]),
           ...entry.issues.map(issue => [name, '', issue, null, null, null]),
         ];
       });
-      await writeExcel([['Colaborador', 'Rubrica', 'Pendência', 'Apuração', 'Folha recebida', 'Diferença'], ...rows])
-        .toFile(`pendencias-folha-${month}.xlsx`);
+      const context = [companyName, `Competência ${month.split('-').reverse().join('/')}`].filter(Boolean).join('  |  ');
+      await saveReportWorkbook([reportTable({
+        name: 'Pendências', title: 'Pendências da folha', context,
+        headers: ['Colaborador', 'Rubrica', 'Pendência', 'Apuração', 'Folha recebida', 'Diferença'],
+        widths: [40, 37, 48, 19, 19, 18], wrap: [2], rows,
+      })], `comunica-pendencias-folha-${month}.xlsx`);
     } catch { setStatus('Não foi possível exportar as pendências.'); }
     finally { setBusy(false); }
   }

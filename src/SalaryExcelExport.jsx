@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { collection, getDocsFromServer } from 'firebase/firestore';
 import { salaryExcelOptions, salaryWorkbook } from './salaryExcel.js';
+import { saveReportWorkbook } from './reportWorkbook.js';
 
-export default function SalaryExcelExport({ db, company, roles, standard, employees, today, initialScope }) {
+export default function SalaryExcelExport({ db, company, companyName, roles, standard, employees, today, initialScope }) {
   const [scope, setScope] = useState(salaryExcelOptions[initialScope] ? initialScope : 'all');
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
@@ -20,25 +21,16 @@ export default function SalaryExcelExport({ db, company, roles, standard, employ
     const companyPath = ['artifacts', 'comunica-salvador', 'public', 'data', 'companies', company];
 
     try {
-      const [planSnapshot, changeSnapshot, { default: writeExcelFile }] = await Promise.all([
+      const [planSnapshot, changeSnapshot] = await Promise.all([
         scope !== 'compensation' && getDocsFromServer(collection(db, ...companyPath, 'salaryPlans')),
         (scope === 'all' || scope === 'compensation') && getDocsFromServer(collection(db, ...companyPath, 'salaryChanges')),
-        import('write-excel-file/browser'),
       ]);
       if (request.signal.aborted) return;
       const records = Object.fromEntries(planSnapshot ? planSnapshot.docs.map(item => [item.id, item.data()]) : []);
       const changes = changeSnapshot ? changeSnapshot.docs.map(item => item.data()) : [];
-      const sheets = salaryWorkbook(scope, { roles, records, standard, employees, changes });
-      const blob = await writeExcelFile(sheets).toBlob();
+      const sheets = salaryWorkbook(scope, { roles, records, standard, employees, changes, companyName });
+      await saveReportWorkbook(sheets, `comunica-${salaryExcelOptions[scope].filename}-${today}.xlsx`, request.signal);
       if (request.signal.aborted) return;
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${salaryExcelOptions[scope].filename}-${today}.xlsx`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 30000);
       setStatus('Arquivo Excel gerado.');
     } catch {
       if (!request.signal.aborted) setStatus('Não foi possível exportar. Confira sua conexão e seu acesso aos dados salariais.');

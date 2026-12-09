@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { summarizeSurvey, roundSurveyScore, surveyScoreTone, filterSurveyDetails } from './surveyAnalysis.js';
+import { brandedCsvRows, reportBrand } from './reportBrand.js';
 
 const number = new Intl.NumberFormat('pt-BR');
 const score = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -83,10 +84,10 @@ export default function SurveyAnalysis({ report, onClose }) {
         for (const option of q.options) rows.push([report.title, topic.title, q.question, option.label, option.count, option.percentage, q.average ?? '']);
       }
     }
-    const url = URL.createObjectURL(new Blob(['\uFEFF' + rows.map(row => row.map(cell).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+    const url = URL.createObjectURL(new Blob(['\uFEFF' + brandedCsvRows(rows).map(row => row.map(cell).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'analise-pesquisa.csv';
+    link.download = 'comunica-analise-pesquisa.csv';
     link.click();
     URL.revokeObjectURL(url);
   }
@@ -98,7 +99,8 @@ export default function SurveyAnalysis({ report, onClose }) {
       <button type="button" className="survey-close" ref={closeButton} onClick={onClose}>Fechar análise ×</button>
       <header className="survey-analysis-header">
         <div>
-          <p className="survey-eyebrow">Análise de resultados · RH</p>
+          <p className="survey-eyebrow">{reportBrand.name} · Análise de resultados</p>
+          <p><a href={reportBrand.site}>{reportBrand.site}</a></p>
           <h2 className="survey-report-title" id={titleId}>{report.title}</h2>
           <p>Resultados agregados por pesquisa, tópico e pergunta. {report.isAnonymous ? 'As respostas não serão vinculadas a identificadores diretos.' : 'A identificação interna dos participantes está habilitada.'}</p>
         </div>
