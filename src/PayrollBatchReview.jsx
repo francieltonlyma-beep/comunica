@@ -140,7 +140,7 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
   }
 
   async function saveTemplate() {
-    if (!templateName.trim() || !signatures.length) return;
+    if (!templateName.trim() || !signatures.length || busy) return;
     setBusy(true);
     try {
       const name = templateName.trim();
@@ -236,6 +236,7 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
           {item.note && <p>{item.note}</p>}
           {item.evidence && <details><summary>Valores registrados</summary><ReviewEvidence evidence={item.evidence} /></details>}</li>)}</ul>
     </details>}
+    {book.length === 0 && <p className="text-sm text-slate-600 dark:text-slate-300">Selecione um arquivo para criar ou aplicar um modelo de colunas da contabilidade.</p>}
     {book.length > 0 && <fieldset disabled={busy} className="min-w-0 space-y-3">
       <div className="flex flex-wrap items-end gap-2">
         {!fromPdf && <><label>Aba<select className={control + ' block max-w-64'} value={sheet} onChange={event => {
@@ -246,10 +247,23 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
           const next = Number(event.target.value) - 1;
           if (data[next]) configure(data, sheet, next);
         }} /></label></>}
-        <label>Modelo da contabilidade<select className={control + ' block max-w-64'} value={templateId} onChange={event => setTemplateId(event.target.value)}>
-          <option value="">Selecionar</option>{templates.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-        <button type="button" className={action} disabled={!templateId || busy} onClick={applyTemplate}>Aplicar modelo</button>
       </div>
+      <section className="space-y-2 rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+        <h5 className="font-semibold">Modelo da contabilidade</h5>
+        <p className="text-sm">Salve o mapeamento atual para reutilizar as mesmas colunas nas próximas folhas.</p>
+        <div className="flex flex-wrap items-end gap-2">
+          <label>Nome do novo modelo<input className={control + ' block max-w-full'} maxLength={80} value={templateName}
+            onChange={event => setTemplateName(event.target.value)} /></label>
+          <button type="button" className={action} disabled={busy || !templateName.trim() || !signatures.length} onClick={saveTemplate}>
+            Criar modelo da contabilidade
+          </button>
+          {templates.length > 0 && <>
+            <label>Modelo salvo<select className={control + ' block max-w-64'} value={templateId} onChange={event => setTemplateId(event.target.value)}>
+              <option value="">Selecionar</option>{templates.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+            <button type="button" className={action} disabled={!templateId || busy} onClick={applyTemplate}>Aplicar modelo</button>
+          </>}
+        </div>
+      </section>
       {!importing && <>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className={action} disabled={busy || !entries.some(entry => entry.employee) || fileKey === original?.key} onClick={() => {
@@ -288,8 +302,6 @@ export default function PayrollBatchReview({ db, company, uid, month, employees,
             }}><option value="">Ignorar</option>{batchColumns.map(([key, title]) => <option key={key} value={key}>{title}</option>)}</select>
           </label>)}
         </div>
-        <label>Nome do modelo<input className={control + ' mx-2'} maxLength={80} value={templateName} onChange={event => setTemplateName(event.target.value)} /></label>
-        <button type="button" className={action} disabled={busy || !templateName.trim() || !signatures.length} onClick={saveTemplate}>Salvar modelo</button>
       </details>
       {importing
         ? <PayrollBatchImport key={JSON.stringify([fileKey, sheet, header, mapping])}

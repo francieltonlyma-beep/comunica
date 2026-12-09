@@ -208,6 +208,10 @@ try {
   assert.equal(importedRevision.changeReason, 'Importação de rubricas por planilha');
   await assertFails(savePayrollRevision({ ...importCycle('hr'), baseRevision: 5,
     values: { ...importValues, outsidePay: '1000#0' } }));
+  const pendingReason = 'Importação de rubricas por planilha com pendências: Total de proventos';
+  await assertSucceeds(savePayrollRevision({ ...importCycle('hr'), month: '2026-11', baseRevision: 0, changeReason: pendingReason }));
+  const firstImport = await getDoc(ref(client('hr'), 'payrollCycles/person_2026-11/history/1'));
+  assert.equal(firstImport.data().changeReason, pendingReason);
   const batchReview = 'payrollBatchReviews/sample';
   const review = uid => ({ key: 'sample', decision: 'reviewed', evidence: '{}', month: '2026-10', person: 'person', note: 'Conferida',
     updatedBy: uid, updatedAt: serverTimestamp() });

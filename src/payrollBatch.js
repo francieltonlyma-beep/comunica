@@ -96,7 +96,7 @@ export function buildBatch(rows, columns, employees, records, month, overrides, 
     const values = {};
     const official = {};
     const issues = [];
-    let invalidRubric = false;
+    const invalidFields = new Set();
     const period = row[periodColumn];
     const periodText = period instanceof Date && Number.isFinite(period.valueOf()) ? period.toISOString().slice(0, 7) : String(period ?? '').trim();
     const wrongPeriod = periodColumn >= 0 && ![month, month.split('-').reverse().join('/')].includes(periodText);
@@ -110,7 +110,7 @@ export function buildBatch(rows, columns, employees, records, month, overrides, 
       if (parsed === '') {
         if (!/^[-–—]$/.test(String(row[col]).trim())) {
           issues.push(`Valor inválido em ${headings[col] || `coluna ${col + 1}`}`);
-          if (rubrics.has(key)) invalidRubric = true;
+          if (rubrics.has(key)) invalidFields.add(key);
         }
         return;
       }
@@ -138,7 +138,7 @@ export function buildBatch(rows, columns, employees, records, month, overrides, 
     });
     return [{ index, name, code, employee, revision: record?.revision ?? 0, comparison: [...comparison, ...officialComparison],
       differences: [...differences, ...officialComparison.filter(row => row.status !== 'Igual')], issues,
-      values, official, calculated, saved, invalidRubric, wrongPeriod }];
+      values, official, calculated, saved, invalidFields: [...invalidFields], wrongPeriod }];
   });
   const counts = new Map();
   for (const entry of entries) {
@@ -152,18 +152,47 @@ export function buildBatch(rows, columns, employees, records, month, overrides, 
   return entries;
 }
 
-export function planPayrollImport(entry, previous) {
-  const values = { ...emptyPayroll, ...previous?.values, ...entry.values };
-  const net = payrollTotals(values).net;
+export function planPayrollImport(entry, previous, edits = {}) {
+  const pendingFields = new Set(entry.invalidFields ?? []);
+  const fields = {};
+  for (const [key, value] of Object.entries(entry.values)) {
+    if (!parsePayrollAmount(value)) pendingFields.add(key);
+    if (!pendingFields.has(key)) fields[key] = value;
+  }
+  for (const [key, raw] of Object.entries(edits)) {
+    if (!rubrics.has(key)) continue;
+    const parsed = parsePayrollAmount(raw);
+    if (raw === '' || parsed) {
+      fields[key] = parsed;
+      pendingFields.delete(key);
+    } else {
+      pendingFields.add(key);
+      delete fields[key];
+    }
+  }
+
+  const values = { ...emptyPayroll, ...previous?.values, ...fields };
+  const calculated = payrollTotals(values);
   const changes = payrollRevisionChanges(previous?.values ?? emptyPayroll, values);
+  const totalsDifferences = payrollTotalFields.flatMap(([key, label]) => {
+    const received = entry.official[key];
+    const projected = cents(calculated[key]);
+    return received == null || received === projected ? [] : [{ key, label, received, projected, difference: projected - received }];
+  });
+  const warnings = [...pendingFields].map(key => {
+    const [, label] = payrollFields.find(([field]) => field === key);
+    return `${label}: valor pendente de revisão`;
+  });
+  for (const total of totalsDifferences) warnings.push(`${total.label}: divergência com o arquivo`);
+  if (calculated.net < 0) warnings.push('Descontos excedem os proventos');
   let blocked = '';
   if (entry.wrongPeriod) blocked = 'Competência da linha diferente ou ausente';
   else if (!entry.employee) blocked = 'Vínculo do colaborador pendente';
   else if (entry.duplicateEmployee) blocked = 'Colaborador em mais de uma linha';
-  else if (entry.invalidRubric || !validPayroll(values)) blocked = 'Valor de rubrica inválido';
-  else if (!Object.keys(entry.values).length) blocked = 'Nenhuma rubrica preenchida';
-  else if (net < 0) blocked = 'Descontos excedem os proventos';
-  return { ...entry, values, net, changes, blocked };
+  else if (!validPayroll(values)) blocked = 'Valor fora do limite de uma rubrica';
+  else if (!Object.keys(fields).length) blocked = 'Nenhuma rubrica válida para gravar';
+
+  return { ...entry, valuesFromFile: entry.values, values, net: calculated.net, changes, blocked, warnings, totalsDifferences, pendingFields };
 }
 
 export function hasPendingBatchEntry(entry, decision) {
