@@ -1553,7 +1553,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
   const integraEnabled = useIntegraAccess(db, appId, activeCompany?.id, Boolean(dbUser));
 
   useEffect(() => {
-    if (dbLoading || !currentUser?.id || !activeCompany?.id || forcePinChange || activeTutorial) return undefined;
+    if (isDemoWorkspace || dbLoading || !currentUser?.id || !activeCompany?.id || forcePinChange || activeTutorial) return undefined;
     const onboardingKey = `comunica_guided_onboarding_20261020_v1_${currentUser.id}`;
     if (localStorage.getItem(onboardingKey)) return undefined;
     const timer = window.setTimeout(() => {
@@ -1568,7 +1568,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
     : '';
 
   useEffect(() => {
-    if (dbLoading || forcePinChange || activeTab !== 'services' || activeTutorial || !servicesTourReleaseKey) return undefined;
+    if (isDemoWorkspace || dbLoading || forcePinChange || activeTab !== 'services' || activeTutorial || !servicesTourReleaseKey) return undefined;
     if (localStorage.getItem(servicesTourReleaseKey)) return undefined;
     const timer = window.setTimeout(() => {
       setServiceWorkspace('requests');
@@ -1661,7 +1661,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
   }, [activeTab, dbUser, currentUser?.isDeveloper, supportCompanyHealth.generatedAt]);
 
   useEffect(() => {
-    if (!isFirebaseAvailable || !authReady || !dbUser || currentUser?.id !== dbUser.uid) {
+    if (isDemoWorkspace || !isFirebaseAvailable || !authReady || !dbUser || currentUser?.id !== dbUser.uid) {
       setPlatformUpdates([]);
       setPlatformUpdateReadIds(new Set());
       return undefined;

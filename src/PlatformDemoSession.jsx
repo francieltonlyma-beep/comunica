@@ -70,9 +70,9 @@ function DemoSession({ token, authorize, signIn, endSession, children }) {
 }
 
 export default function PlatformDemoSession(props) {
-  const [token, setToken] = useState(() => window.location.hash.slice(1));
+  const [token] = useState(() => window.location.hash.slice(1));
   useEffect(() => {
-    const readInvitation = () => setToken(window.location.hash.slice(1));
+    const readInvitation = () => window.location.reload();
     window.addEventListener('hashchange', readInvitation);
     return () => window.removeEventListener('hashchange', readInvitation);
   }, []);
