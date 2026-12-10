@@ -56,9 +56,9 @@
 
 /* Tema escuro persistente do Comunica. Mantém as cores semânticas de estado. */
 :root {
-  --comunica-page: #f1f5f9;
-  --comunica-surface: #f8fafc;
-  --comunica-surface-soft: #f3f6fa;
+  --comunica-page: #e7edf4;
+  --comunica-surface: #f0f4f9;
+  --comunica-surface-soft: #eaf0f6;
   --comunica-input: #ffffff;
   --comunica-text: #0f172a;
   --comunica-muted: #475569;
@@ -80,6 +80,15 @@
   --comunica-absence-text: #70458f;
   --comunica-chart-axis: #cbd5e1;
   --comunica-chart-series: #1d4ed8;
+  --comunica-header: #e1eaf4;
+  --comunica-logo-tile: #edf3fa;
+  --comunica-nav-control: #dce7f3;
+  --comunica-nav-border: #b6c6d8;
+  --comunica-nav-accent: #184980;
+  --comunica-nav-current: #173e67;
+  --comunica-nav-current-text: #ffffff;
+  --comunica-nav-current-muted: #daeaff;
+  --comunica-nav-current-line: #85b7ee;
 }
 html,
 body,
@@ -128,6 +137,15 @@ html.comunica-dark {
   --comunica-selected: #1c4067;
   --comunica-selected-text: #dbeafe;
   --comunica-selected-border: #6392c5;
+  --comunica-header: #16263c;
+  --comunica-logo-tile: #dce7f3;
+  --comunica-nav-control: #233954;
+  --comunica-nav-border: #415a77;
+  --comunica-nav-accent: #bfdbfe;
+  --comunica-nav-current: #244d77;
+  --comunica-nav-current-text: #ffffff;
+  --comunica-nav-current-muted: #dfedff;
+  --comunica-nav-current-line: #99caff;
 }
 html.comunica-dark,
 html.comunica-dark body {
@@ -339,6 +357,90 @@ html.comunica-dark .comunica-app [class~="disabled:bg-slate-200"]:disabled {
   color: var(--comunica-muted) !important;
 }
 html.comunica-dark .comunica-app :is(input[type="checkbox"], input[type="radio"]) { accent-color: #60a5fa; }
+
+/* Cabeçalho e navegação principal compartilham as cores do tema ativo. */
+html:root .comunica-app > header {
+  background: var(--comunica-header) !important;
+  border-color: var(--comunica-nav-border);
+  color: var(--comunica-text);
+}
+
+.comunica-app > header .select-none.bg-white {
+  background-color: var(--comunica-logo-tile) !important;
+  border-color: var(--comunica-nav-border) !important;
+}
+
+@media (min-width: 640px) {
+  .comunica-app > header [class~="sm:bg-white/90"] {
+    background-color: var(--comunica-surface);
+    border-color: var(--comunica-nav-border);
+  }
+}
+
+.comunica-app > header nav > button:not([aria-current="page"]) {
+  background-color: var(--comunica-surface) !important;
+}
+
+.comunica-app > header nav > button[aria-current="page"],
+#comunica-main-menu [data-navigation-item][aria-current="page"] {
+  background: var(--comunica-nav-current);
+  color: var(--comunica-nav-current-text);
+  border-color: var(--comunica-nav-current-line);
+}
+
+#comunica-main-menu nav,
+#comunica-main-menu [role="group"] {
+  background-color: var(--comunica-surface) !important;
+  border-color: var(--comunica-nav-border) !important;
+}
+
+#comunica-main-menu nav section > span {
+  color: var(--comunica-muted) !important;
+  font-size: .625rem;
+  line-height: 1.4;
+}
+
+#comunica-main-menu [data-navigation-item] {
+  transition-property: transform, box-shadow;
+}
+
+#comunica-main-menu [data-navigation-item]:not([aria-current="page"]) {
+  color: var(--comunica-text) !important;
+}
+
+#comunica-main-menu [data-navigation-item]:not([aria-current="page"]):hover {
+  background-color: var(--comunica-hover) !important;
+}
+
+#comunica-main-menu [data-navigation-item] > span:first-child {
+  background-color: var(--comunica-nav-control) !important;
+  color: var(--comunica-nav-accent) !important;
+}
+
+#comunica-main-menu [data-navigation-item] .min-w-0 > strong {
+  font-size: .75rem;
+  line-height: 1.3;
+}
+
+#comunica-main-menu [data-navigation-item] .min-w-0 > span {
+  color: var(--comunica-muted) !important;
+  font-size: .625rem;
+  line-height: 1.4;
+}
+
+#comunica-main-menu [data-navigation-item][aria-current="page"] {
+  box-shadow: inset 3px 0 var(--comunica-nav-current-line);
+}
+
+#comunica-main-menu [data-navigation-item][aria-current="page"] .min-w-0 > span,
+#comunica-main-menu [data-navigation-item][aria-current="page"] > svg {
+  color: var(--comunica-nav-current-muted) !important;
+}
+
+#comunica-main-menu [data-navigation-item][aria-current="page"] > .bg-white {
+  background-color: var(--comunica-nav-current-muted) !important;
+  color: #173e67 !important;
+}
 
 /* Acabamento global: navegação por teclado, carregamento e conectividade. */
 .skip-link {
