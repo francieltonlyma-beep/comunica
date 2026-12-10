@@ -57,3 +57,28 @@ test('o arquivo contábil contém só as rubricas da folha e seus totais', async
   assert(!JSON.stringify(reopened).includes('Complemento fora do contracheque'));
   assert(!JSON.stringify(reopened).includes('Pagamento em banco/Pix'));
 });
+
+test('a exportação parcial limita as rubricas e referências e não expõe os totais completos', async () => {
+  const workbook = payrollWorkbook('2026-10', employees, {
+    ...records, 'one_2026-10': { ...records['one_2026-10'], references: { base: 'days:30', pharmacy: 'money:8' } },
+  }, { accountingOnly: true, accountingFields: ['base', 'outsidePay', 'paymentBank', 'missing'] });
+  const reopened = await readExcel(await writeExcel(workbook, reportExcelOptions).toBuffer());
+  assert.deepEqual(reopened.map(item => item.sheet), ['Visão geral', 'Identificação', 'Rubricas', 'Referências', 'Dados para importação']);
+  assert.deepEqual(reopened[1].data[6], ['Ana', 'one', '2026-10']);
+  assert.deepEqual(reopened[2].data[6], ['Ana', 'Provento', 'Salário-base', 2000.10, '2026-10', 'one', 'C']);
+  assert.deepEqual(reopened[3].data[6], ['Ana', 'Salário-base', 'C', 30, 'dias', '2026-10', 'one']);
+  assert.deepEqual(reopened[4].data[5], ['Colaborador', 'ID do colaborador', 'Competência', 'Salário-base']);
+  assert.deepEqual(reopened[4].data[6], ['Ana', 'one', '2026-10', 2000.10]);
+  const contents = JSON.stringify(reopened);
+  for (const excluded of ['Farmácia', 'Complemento fora do contracheque', 'Pagamento em banco/Pix', 'Bruto da folha', 'Líquido estimado', 'Conferido']) {
+    assert(!contents.includes(excluded), excluded);
+  }
+  assert.match(contents, /Exportação parcial · sem totais da folha/);
+});
+
+test('rejeita seleção contábil vazia ou com apenas rubricas internas', () => {
+  assert.throws(() => payrollWorkbook('2026-10', employees, records, { accountingOnly: true, accountingFields: [] }), /no-accounting-fields/);
+  assert.throws(() => payrollWorkbook('2026-10', employees, records, { accountingOnly: true, accountingFields: ['paymentBank'] }), /no-accounting-fields/);
+  const workbook = payrollWorkbook('2026-10', employees, records, { accountingFields: ['base'] });
+  assert(workbook.some(item => item.sheet === 'Rateio'));
+});
