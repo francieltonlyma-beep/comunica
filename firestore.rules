@@ -1316,6 +1316,34 @@ service cloud.firestore {
           && d.updatedBy == request.auth.uid && d.updatedAt == request.time
           && d.revision is int && d.revision == (resource == null ? 1 : resource.data.revision + 1);
       }
+      // Optional company display aliases. Internal rubric IDs and accounting treatment stay fixed.
+      function validPayrollRubricLabel(key, data) {
+        return key in ['base','functionBonus','cashBonus','hazard','night','sunday','workedDayOff','holiday','attendance','commission','salesBonus','award','supplement','unregisteredDays','otherEarning','absence','cashDifference','transport','union','health','alimony','purchases','pharmacy','credit','advance','advanceOutside','inss','irrf','otherDeduction','fgts','employerInss','thirteenth','vacation','otherEmployer','overtime50','overtime100','overtimeOther','weeklyRest','vacationPay','vacationThird','thirteenthPay','foodDeduction','inssBase','fgtsBase','irrfBase','outsideBase','outsidePay','outsideAdvance','outsideDeduction','advanceBank','advanceCash','advanceOutsideBank','advanceOutsideCash','paymentBank','paymentCash','paymentOutsideBank','paymentOutsideCash']
+          && data.keys().hasOnly(['label','updatedBy','updatedAt'])
+          && data.label is string && data.label.size() > 0 && data.label.size() <= 80
+          && data.updatedBy == request.auth.uid && data.updatedAt == request.time;
+      }
+      match /payrollRubricLabels/{key} {
+        allow read: if personnelAccess(true);
+        allow create, update: if personnelAccess(true) && validPayrollRubricLabel(key, request.resource.data);
+        allow delete: if personnelAccess(true);
+      }
+      // Confidential recurring inputs, by employee and effective day. No changes to time or salary sources.
+      function validPayrollPreset(employee, preset, d) {
+        return d.keys().hasOnly(['field','effective','unit','value','enabled','updatedBy','updatedAt'])
+          && d.field in ['functionBonus','cashBonus','hazard','night','attendance','commission','salesBonus','award','supplement','otherEarning','transport','health','purchases','pharmacy','credit','foodDeduction','otherDeduction','otherEmployer']
+          && d.effective is string && d.effective.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$')
+          && preset == d.field + '_' + d.effective
+          && d.unit in ['brl','days','hours','minutes','percent']
+          && d.value is string && d.value.matches('^(0|[1-9][0-9]{0,7})([.][0-9]{1,2})?$')
+          && (d.unit != 'brl' || float(d.value) <= 10000000)
+          && d.enabled is bool && d.updatedBy == request.auth.uid && d.updatedAt == request.time
+          && exists(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(employee));
+      }
+      match /payrollEmployeeParameters/{employee}/presets/{preset} {
+        allow read: if personnelAccess(true);
+        allow create, update: if personnelAccess(true) && validPayrollPreset(employee, preset, request.resource.data);
+      }
       match /payrollReviewTemplates/{templateId} {
         allow read: if personnelAccess(true);
         allow create, update: if personnelAccess(true)

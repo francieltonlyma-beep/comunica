@@ -76,7 +76,7 @@ function receipt(row) {
     'text/plain;charset=utf-8');
 }
 
-export default function TimePilotWorkspace({ functionsClient, db, appId, company, uid, admin, canReviewCompany, canClose, managerDepartments, employees, settings, absences, absencesReady, medicalKinds, departments, getDepartments, onCalendar, onEmployee, initialEmployee, dailyPresence = [], onReviewAttendance }) {
+export default function TimePilotWorkspace({ functionsClient, db, appId, company, uid, admin, canReviewCompany, canClose, managerDepartments, employees, settings, absences, absencesReady, medicalKinds, departments, getDepartments, onCalendar, onEmployee, initialEmployee, initialMonth, dailyPresence = [], onReviewAttendance }) {
   const canReview = canReviewCompany || managerDepartments.length > 0;
   const managedDepartments = canReviewCompany ? departments : departments.filter(item => managerDepartments.includes(item.id));
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -87,7 +87,7 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
   const punchDialog = useRef(null);
   const [employee, setEmployee] = useState(initialEmployee || '');
   const [filter, setFilter] = useState('all');
-  const [month, setMonth] = useState(() => calendar.format(new Date()).slice(0, 7));
+  const [month, setMonth] = useState(() => /^\d{4}-(0[1-9]|1[0-2])$/.test(initialMonth || '') ? initialMonth : calendar.format(new Date()).slice(0, 7));
   const [read, setRead] = useState(null);
   const [scheduleRead, setScheduleRead] = useState(null);
   const [closureRead, setClosureRead] = useState(null);

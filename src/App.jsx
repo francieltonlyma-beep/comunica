@@ -8502,9 +8502,9 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
   const careerAgendaState = careerAgendaLoad?.companyId === activeCompany?.id && careerAgendaLoad?.uid === dbUser?.uid
     ? careerAgendaLoad?.state : 'loading';
   const pointContext = pointNavigation?.company === timePilotCompany && pointNavigation?.uid === dbUser?.uid ? pointNavigation : null;
-  const openPoint = employee => {
+  const openPoint = (employee, month) => {
     if (!canUsePersonnel || !canOpenModule('time-pilot') || !employeesList.some(person => person.id === employee && !person.isDeveloper)) return;
-    setPointNavigation({ company: timePilotCompany, uid: dbUser.uid, employee });
+    setPointNavigation({ company: timePilotCompany, uid: dbUser.uid, employee, month });
     setActiveTab('time-pilot');
   };
   const canPrepareAdmission = canOpenCareers && canUsePersonnel && canOpenModule('management') && currentUser?.isAdmin && authScope.companyId === activeCompany?.id;
@@ -12208,8 +12208,8 @@ const handleDownload = async (fileUrl, fileName) => {
 
           {activeTab === 'time-pilot' && canOpenModule('time-pilot') && (
             <Suspense fallback={<ModuleLoading label="o ponto e jornada" />}>
-              <TimePilotWorkspace functionsClient={functionsClient} key={JSON.stringify([timePilotCompany, dbUser.uid, pointContext?.employee, pointReminderLaunch])} db={db}
-                initialEmployee={pointContext?.employee} appId={appId}
+              <TimePilotWorkspace functionsClient={functionsClient} key={JSON.stringify([timePilotCompany, dbUser.uid, pointContext?.employee, pointContext?.month, pointReminderLaunch])} db={db}
+                initialEmployee={pointContext?.employee} initialMonth={pointContext?.month} appId={appId}
                 company={timePilotCompany} uid={dbUser.uid} employees={employeesList}
                 absences={absences} absencesReady={scheduleCoverageSources.companyId === timePilotCompany && scheduleCoverageSources.absences === 'ready'}
                 medicalKinds={confidentialPersonnel ? medicalKinds : null} departments={departmentsList} getDepartments={getUserDepts}
@@ -12355,6 +12355,7 @@ const handleDownload = async (fileUrl, fileName) => {
                 initialRoleId={managementView === 'salary' ? salaryRoleId : ''} salaryView={teamSalaryView} setSalaryView={setTeamSalaryView} suggestRaise={suggestedRaisePerson}
                 roles={rolesList} employees={employeesList} activeEmployees={activeEmployees} today={employeeStatusDay}
                 employeeId={personnelEmployee} selectEmployee={setPersonnelEmployee} openEmployee={openTeamEmployeeView}
+                openPayrollPoint={canOpenModule('time-pilot') ? openPoint : undefined}
                 departments={departmentsList} getDepartments={getUserDepts}
                 activities={reviewDemands}
                 openActivity={id => {

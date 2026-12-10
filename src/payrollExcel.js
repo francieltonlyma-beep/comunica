@@ -7,18 +7,23 @@ const groupLabels = {
   outside: 'Fora do contracheque', employer: 'Encargo da empresa',
 };
 
-export function payrollWorkbook(month, employees, records, { companyName, accountingOnly = false } = {}) {
+export const accountingPayrollFields = payrollFields.filter(([, , group]) => group !== 'payment' && group !== 'outside');
+
+export function payrollWorkbook(month, employees, records, { companyName, accountingOnly = false, accountingFields } = {}) {
   const period = month.split('-').reverse().join('/');
-  const context = [companyName, `Competência ${period}`].filter(Boolean).join('  |  ');
+  const chosen = accountingOnly && Array.isArray(accountingFields) ? new Set(accountingFields) : null;
+  const exportedFields = accountingOnly
+    ? accountingPayrollFields.filter(([key]) => !chosen || chosen.has(key))
+    : payrollFields;
+  if (chosen && !exportedFields.length) throw new Error('no-accounting-fields');
+  const partial = accountingOnly && exportedFields.length !== accountingPayrollFields.length;
+  const context = [companyName, `Competência ${period}`, partial && 'Seleção parcial de rubricas'].filter(Boolean).join('  |  ');
   const saved = employees.flatMap(employee => {
     const record = records[`${employee.id}_${month}`];
     if (!record) return [];
     const totals = payrollTotals(record.values);
     return [{ employee, record, totals, outside: payrollOutsideTotals(record.values, totals) }];
   });
-  const exportedFields = accountingOnly
-    ? payrollFields.filter(([, , group]) => group !== 'payment' && group !== 'outside')
-    : payrollFields;
   const total = (group, key) => money(saved.reduce((sum, item) => sum + Math.round(item[group][key] * 100), 0) / 100);
 
   const referenceRows = saved.flatMap(({ employee, record }) => exportedFields.flatMap(([key, label, group]) => {
@@ -28,6 +33,18 @@ export function payrollWorkbook(month, employees, records, { companyName, accoun
   }));
 
   return [
+    ...(partial ? [
+      reportOverview({ title: 'Seleção parcial de rubricas da folha', context, groups: [
+        { label: 'Exportação parcial · sem totais da folha', metrics: [
+          [['Colaboradores com apuração', saved.length], ['Rubricas selecionadas', exportedFields.length]],
+        ] },
+      ] }),
+      reportTable({ name: 'Identificação', title: 'Identificação dos colaboradores', context,
+        headers: ['Colaborador', 'ID do colaborador', 'Competência'],
+        widths: [39, 42, 16],
+        rows: saved.map(({ employee }) => [employee.name, employee.id, month]),
+      }),
+    ] : [
     reportOverview({ title: 'Apuração mensal da folha', context, groups: [
       { label: 'Folha apurada', metrics: [
         [['Colaboradores com apuração', saved.length], ['Bruto da folha', total('totals', 'gross')]],
@@ -49,6 +66,7 @@ export function payrollWorkbook(month, employees, records, { companyName, accoun
         ...(!accountingOnly ? [money(outside.totalPayable)] : []), money(totals.employer), money(totals.totalCost),
       ]),
     }),
+    ]),
     ...(!accountingOnly ? [reportTable({ name: 'Complementos', title: 'Complementos fora do contracheque', context,
       headers: ['Colaborador', 'Complemento (C)', 'Adiantamento (D)', 'Descontos (D)', 'Saldo do complemento', 'Total a pagar', 'Custo com complemento'],
       widths: [39, 17, 18, 17, 22, 19, 24],

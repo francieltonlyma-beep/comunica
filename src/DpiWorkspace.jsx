@@ -298,7 +298,7 @@ function Compensation({ db, company, uid, employees, roles, records, today, empl
     {person && <ul>{entries.filter(e => e.person === person).map(e => <li key={e.effective}>{e.effective.split('-').reverse().join('/')} · {money.format(e.amount)}</li>)}</ul>}<p role="status">{status}</p></section>;
 }
 
-export default function DpiWorkspace({ db, company, companyName, uid, roles, employees, activities, departments, getDepartments, openActivity, view, initialRoleId = '', salaryView, setSalaryView, employeeId = '', selectEmployee, openEmployee, activeEmployees, today, suggestRaise }) {
+export default function DpiWorkspace({ db, company, companyName, uid, roles, employees, activities, departments, getDepartments, openActivity, view, initialRoleId = '', salaryView, setSalaryView, employeeId = '', selectEmployee, openEmployee, activeEmployees, today, suggestRaise, openPayrollPoint }) {
   const [records, setRecords] = useState(null);
   const [error, setError] = useState(false);
   const [roleId, setRoleId] = useState(initialRoleId);
@@ -542,7 +542,14 @@ export default function DpiWorkspace({ db, company, companyName, uid, roles, emp
         <Compensation {...{db, company, uid, roles, records, today, employeeId, selectEmployee, openEmployee}}
           employees={sortedEmployees} openPlan={openSalaryEditor} visible={salaryView === 'compensation'} suggestRaise={suggestRaise === employeeId} />
       </div>
-      {salaryView === 'payroll' && <PayrollWorkspace {...{ db, company, companyName, uid, today }} employees={sortedEmployees} />}
+      {salaryView === 'payroll' && <PayrollWorkspace {...{ db, company, companyName, uid, today }} employees={sortedEmployees}
+        getSalaryPlan={person => {
+          const role = resolveEmployeeRole(person, roles);
+          return role ? { roleName: role.name, plan: records?.[role.id]?.plan } : null;
+        }}
+        onOpenPoint={openPayrollPoint}
+        onOpenMatrix={person => openSalaryEditor(resolveEmployeeRole(person, roles)?.id || standard.id)}
+        onOpenAdjustments={person => { selectEmployee(person); setSalaryView('compensation'); }} />}
       </>}
     </section>}
   </section>;

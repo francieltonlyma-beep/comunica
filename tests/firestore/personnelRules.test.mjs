@@ -229,6 +229,30 @@ try {
   await assertSucceeds(savePayrollRevision({ ...importCycle('hr'), month: '2026-11', baseRevision: 0, changeReason: pendingReason }));
   const firstImport = await getDoc(ref(client('hr'), 'payrollCycles/person_2026-11/history/1'));
   assert.equal(firstImport.data().changeReason, pendingReason);
+  const aliasPath = 'payrollRubricLabels/holiday';
+  const saveAlias = (uid, path = aliasPath, label = 'Feriado da equipe') =>
+    setDoc(ref(client(uid), path), { label, updatedBy: uid, updatedAt: serverTimestamp() });
+  await assertSucceeds(saveAlias('hr'));
+  await assertSucceeds(saveAlias('admin', aliasPath, 'Feriado trabalhado'));
+  await assertFails(saveAlias('general'));
+  await assertFails(saveAlias('hr', 'payrollRubricLabels/nonexistent'));
+  await assertFails(saveAlias('hr', aliasPath, 'x'.repeat(81)));
+  await assertFails(getDoc(ref(client('general'), aliasPath)));
+  await assertFails(getDoc(ref(client('hr', 'other'), aliasPath)));
+  const presetPath = 'payrollEmployeeParameters/person/presets/health_2026-10-01';
+  const savePreset = (uid, patch = {}, path = presetPath) => setDoc(ref(client(uid), path), {
+    field: 'health', effective: '2026-10-01', unit: 'brl', value: '15.00', enabled: true,
+    updatedBy: uid, updatedAt: serverTimestamp(), ...patch,
+  });
+  await assertSucceeds(savePreset('hr'));
+  await assertSucceeds(savePreset('admin', { unit: 'percent', value: '6.00' }));
+  await assertFails(savePreset('general'));
+  await assertFails(savePreset('hr', { value: 15 }));
+  await assertFails(savePreset('hr', { value: '10000001.00' }));
+  await assertFails(savePreset('hr', { unit: 'unidades' }));
+  await assertFails(savePreset('hr', { field: 'inss' }, 'payrollEmployeeParameters/person/presets/inss_2026-10-01'));
+  await assertFails(getDoc(ref(client('general'), presetPath)));
+  await assertFails(getDoc(ref(client('hr', 'other'), presetPath)));
   const batchReview = 'payrollBatchReviews/sample';
   const review = uid => ({ key: 'sample', decision: 'reviewed', evidence: '{}', month: '2026-10', person: 'person', note: 'Conferida',
     updatedBy: uid, updatedAt: serverTimestamp() });
