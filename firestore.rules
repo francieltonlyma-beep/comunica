@@ -1,11 +1,18 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function companyMembershipActive(company) {
+      let data = get(/databases/$(database)/documents/artifacts/comunica-salvador/public/data/companies/$(company)).data;
+      return data.get('codeBlocked', false) != true
+        && (!company.matches('demo-[a-f0-9-]{36}') || (data.get('platformDemo', false) == true
+          && data.get('demoExpiresAt', 0) > request.time.toMillis()
+          && request.auth.uid == 'visitor-' + company));
+    }
     function member(company) {
       return request.auth != null && request.auth.uid != 'platform-support-francielton'
         && request.auth.token.get('isDeveloper', false) != true
         && request.auth.token.get('companyId', '') == company
-        && get(/databases/$(database)/documents/artifacts/comunica-salvador/public/data/companies/$(company)).data.get('codeBlocked', false) != true
+        && companyMembershipActive(company)
         && exists(/databases/$(database)/documents/artifacts/comunica-salvador/public/data/companies/$(company)/users/$(request.auth.uid));
     }
     function support() {
@@ -85,6 +92,7 @@ service cloud.firestore {
       // Employee offboarding is a server transaction that also removes private credentials.
       allow delete: if false;
       allow update: if !request.resource.data.diff(resource.data).affectedKeys().hasAny(['pin'])
+        && (!company.matches('demo-[a-f0-9-]{36}') || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['pushTokens']))
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['notificationPreferences'])
           || (member(company) && request.auth.uid == uid && validNotificationPreferences(request.resource.data)))
         && (support() || (
@@ -683,6 +691,7 @@ service cloud.firestore {
     match /artifacts/{app}/public/data/platformUpdates/{updateId} {
       allow read: if support() || (request.auth != null
         && member(request.auth.token.get('companyId', ''))
+        && !request.auth.token.get('companyId', '').matches('demo-[a-f0-9-]{36}')
         && (resource.data.get('targetCompanies', []).size() == 0
           || request.auth.token.get('companyId', '') in resource.data.get('targetCompanies', [])));
       allow create, update, delete: if support();
@@ -1709,8 +1718,10 @@ service cloud.firestore {
             || resource.data.get('activity', {}).get('status', '') in ['pending', 'in_progress', 'resolved']))
           || (member(company) && participant(resource.data));
         allow create: if access(company) && participant(request.resource.data)
-          && request.resource.data.get('senderId', '') in [request.auth.uid, 'system'];
+          && request.resource.data.get('senderId', '') in [request.auth.uid, 'system']
+          && (!company.matches('demo-[a-f0-9-]{36}') || !('platform-support-francielton' in request.resource.data.get('participants', [])));
         allow update: if access(company) && participant(resource.data) && participant(request.resource.data)
+          && (!company.matches('demo-[a-f0-9-]{36}') || !('platform-support-francielton' in request.resource.data.get('participants', [])))
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readBy', 'archivedBy', 'pinnedBy', 'mutedBy', 'participants', 'threadId', 'subject', 'dueDate', 'initialDueDate', 'dueDateHistory', 'completedAt', 'completedBy', 'resolutionRating', 'resolutionFeedback', 'resolutionEvaluatedAt', 'servicePriority', 'servicePriorityLabel', 'serviceDecision', 'serviceDecisionBy', 'serviceDecisionAt', 'serviceStatus', 'serviceAssigneeId', 'serviceAssigneeName', 'serviceStartedAt', 'serviceWaitingSince', 'servicePromisedDate', 'serviceProgress', 'serviceProgressNote', 'serviceProgressUpdatedAt', 'serviceProgressUpdatedBy', 'likedBy', 'savedBy', 'highlightedBy', 'activity'])
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['activity']) || canChangeMessageActivity(app, company));
         allow update: if manages(app, company) && resource.data.get('activity', null) is map

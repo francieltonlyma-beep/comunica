@@ -6,6 +6,13 @@ service firebase.storage {
       return /databases/(default)/documents/artifacts/comunica-salvador/public/data/companies/$(companyId)/users/$(uid);
     }
 
+    function demoStorageActive(companyId) {
+      let data = firestore.get(/databases/(default)/documents/artifacts/comunica-salvador/public/data/companies/$(companyId)).data;
+      return data.get('platformDemo', false) == true
+        && data.get('codeBlocked', false) != true
+        && data.get('demoExpiresAt', 0) > request.time.toMillis();
+    }
+
     function companyCodeActive(companyId) {
       return firestore.get(/databases/(default)/documents/artifacts/comunica-salvador/public/data/companies/$(companyId)).data.get('codeBlocked', false) != true;
     }
@@ -219,20 +226,22 @@ service firebase.storage {
     }
 
     match /companies/{companyId}/users/{userId}/{folder}/{fileName} {
-      allow read: if (folder == 'documents' && canReadDocument(companyId))
+      allow read: if (!companyId.matches('demo-[a-f0-9-]{36}') || demoStorageActive(companyId))
+        && ((folder == 'documents' && canReadDocument(companyId))
         || (folder == 'attachments' && canReadAttachment(companyId,userId,fileName))
         || (folder in ['avatars', 'images', 'whistleblowing-poster']
           && ((request.auth != null && request.auth.uid == userId
               && request.auth.token.get('companyId', '') == companyId)
-            || activeEmployee(companyId) || activePlatformSupport()));
+            || activeEmployee(companyId) || activePlatformSupport())));
 
       allow create: if request.auth != null
+        && (!companyId.matches('demo-[a-f0-9-]{36}') || demoStorageActive(companyId))
         && boundUpload(companyId, userId, folder, fileName);
 
       // Objetos são imutáveis: uma troca cria outro nome e o anterior é removido.
       allow update: if false;
-      allow delete: if activePlatformSupport() || activeAdmin(companyId)
-        || (activeEmployee(companyId) && request.auth.uid == userId);
+      allow delete: if activePlatformSupport() || ((!companyId.matches('demo-[a-f0-9-]{36}') || demoStorageActive(companyId))
+        && (activeAdmin(companyId) || (activeEmployee(companyId) && request.auth.uid == userId)));
     }
   }
 }

@@ -62,7 +62,7 @@ export default function PlatformDemoLinks({ functionsClient }) {
   return (
     <section className="rounded-[1.5rem] border border-blue-200 bg-white p-5 text-slate-900 shadow-sm">
       <h3 className="text-base font-extrabold">Demonstração para interessados</h3>
-      <p className="mt-2 text-sm text-slate-600">Compartilhe um link válido por 72 horas para explorar o Comunica com dados fictícios. Gerar outro link substitui o anterior.</p>
+      <p className="mt-2 text-sm text-slate-600">Compartilhe o próprio Comunica, com Gestão e Integra e dados fictícios. O link vale por 72 horas. Quem usar o mesmo link verá as alterações feitas nessa empresa de demonstração. Gerar outro link encerra a anterior.</p>
       {active && <p className="mt-2 text-sm font-semibold text-slate-700">Válido até {new Date(expiresAt).toLocaleString('pt-BR')}.</p>}
       <div className="mt-4 flex flex-wrap gap-2">
         <button type="button" className={`${button} border-blue-700 bg-blue-700 text-white`} disabled={busy || !functionsClient} onClick={() => update('create')}>

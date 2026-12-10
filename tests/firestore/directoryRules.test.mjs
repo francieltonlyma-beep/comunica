@@ -1,6 +1,6 @@
 import {initializeTestEnvironment,assertSucceeds,assertFails} from '@firebase/rules-unit-testing';
 import {readFileSync} from 'node:fs';
-import {doc,setDoc,getDoc,getDocs,collection,writeBatch,updateDoc,deleteDoc} from 'firebase/firestore';
+import {doc,setDoc,getDoc,getDocFromServer,getDocs,collection,writeBatch,updateDoc,deleteDoc} from 'firebase/firestore';
 const env = await initializeTestEnvironment({projectId:'demo-comunica',firestore:{host:'127.0.0.1',port:8088,
   rules:readFileSync(new URL('../../firestore.rules',import.meta.url),'utf8')}});
 const base = 'artifacts/comunica-salvador/public/data/companies/tenant-a';
@@ -82,4 +82,29 @@ try {
   console.log('PASS: atividades só podem ser alteradas por colaboradores vinculados e administradores');
   console.log('PASS: pré-cadastros de vagas limitados ao recrutamento da empresa');
   console.log('PASS: diretório público não expõe o cadastro privado dos colaboradores');
+  const demoId = 'demo-0a243a45-2345-4567-8901-123456789abc';
+  const guestId = `visitor-${demoId}`;
+  const demoPath = `artifacts/comunica-salvador/public/data/companies/${demoId}`;
+  const guest = env.authenticatedContext(guestId,{companyId:demoId,isAdmin:true}).firestore();
+  await env.withSecurityRulesDisabled(async ctx => {
+    const db = ctx.firestore();
+    await setDoc(doc(db,demoPath),{platformDemo:true,demoExpiresAt:Date.now()+60000});
+    await setDoc(doc(db,demoPath,'users',guestId),{id:guestId,isAdmin:true});
+    await setDoc(doc(db,demoPath,'users','demo-other'),{id:'demo-other',isAdmin:true});
+  });
+  const guestAnnouncement = doc(guest,demoPath,'announcements','guest-post');
+  await assertSucceeds(setDoc(guestAnnouncement,{title:'Aviso de demonstração'}));
+  await assertSucceeds(getDocFromServer(guestAnnouncement));
+  await assertFails(getDocs(collection(guest,base,'users')));
+  await assertFails(getDocs(collection(admin,demoPath,'users')));
+  await assertFails(getDocs(collection(env.authenticatedContext('demo-other',{companyId:demoId}).firestore(),demoPath,'users')));
+  await assertFails(updateDoc(doc(guest,demoPath,'users',guestId),{pushTokens:['external-token']}));
+  await assertFails(setDoc(doc(guest,demoPath,'messages','support'),{
+    senderId:guestId,participants:[guestId,'platform-support-francielton']
+  }));
+  await env.withSecurityRulesDisabled(ctx => updateDoc(doc(ctx.firestore(),demoPath),{demoExpiresAt:1}));
+  await assertFails(getDocFromServer(guestAnnouncement));
+  await assertFails(setDoc(guestAnnouncement,{title:'Sessão expirada'}));
+  await env.withSecurityRulesDisabled(ctx => updateDoc(doc(ctx.firestore(),demoPath),{demoExpiresAt:Date.now()+60000,codeBlocked:true}));
+  await assertFails(getDocFromServer(guestAnnouncement));
 } finally { await env.cleanup(); }

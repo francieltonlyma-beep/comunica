@@ -110,6 +110,7 @@ import { activityDependencyCreatesCycle, activityProductivityMetrics, activityRe
 import { ACTIVITY_KANBAN_COLUMNS, activityCalendarMonth, currentActivityCalendarMonth, groupActivityRowsByStatus, projectedActivityRows, shiftActivityCalendarMonth } from './activityViews';
 const PlatformRecordMaintenance = lazy(() => import('./PlatformRecordMaintenance.jsx'));
 import { buildSupportTickets, filterSupportTickets, supportDashboardMetrics } from './platformSupportDashboard';
+const PlatformDemoSession = lazy(() => import('./PlatformDemoSession.jsx'));
 const PlatformDemoLinks = lazy(() => import('./PlatformDemoLinks.jsx'));
 const LoginShowcase = lazy(() => import('./LoginShowcase.jsx'));
 import InboxParticipantStack from './InboxParticipantStack.jsx';
@@ -560,6 +561,7 @@ const INITIAL_PRESENCE = [];
 const INITIAL_PRODUCTIVITY = [];
 const INITIAL_MESSAGES = [];
 
+const isDemoWorkspace = window.location.pathname.replace(/\/$/, '') === '/demo';
 let app, auth, db, storage, functionsClient, appId;
 let authPersistenceReady = Promise.resolve();
 let isFirebaseAvailable = false;
@@ -579,9 +581,9 @@ const firebaseEnvironmentError = IS_STAGING && firebaseConfig.projectId === 'com
 
 try {
   if (firebaseEnvironmentError) throw new Error(firebaseEnvironmentError);
-  app = initializeApp(firebaseConfig);
+  app = initializeApp(firebaseConfig, isDemoWorkspace ? 'comunica-demo' : undefined);
   auth = getAuth(app);
-  authPersistenceReady = setPersistence(auth, localStorage.getItem('comunica_public_computer') === 'true' ? inMemoryPersistence : browserLocalPersistence).catch(error => {
+  authPersistenceReady = setPersistence(auth, isDemoWorkspace || localStorage.getItem('comunica_public_computer') === 'true' ? inMemoryPersistence : browserLocalPersistence).catch(error => {
     console.error('Não foi possível ativar a permanência da sessão neste dispositivo.', error);
   });
   db = getFirestore(app);
@@ -606,9 +608,11 @@ const getLocalStorageItem = (key, defaultValue) => {
 };
 
 try {
-  clearLegacyCompanyCache(localStorage);
-  const savedIdentity = readSessionIdentity(localStorage);
-  if (savedIdentity) localStorage.setItem('comunica_current_user', JSON.stringify(savedIdentity));
+  if (!isDemoWorkspace) {
+    clearLegacyCompanyCache(localStorage);
+    const savedIdentity = readSessionIdentity(localStorage);
+    if (savedIdentity) localStorage.setItem('comunica_current_user', JSON.stringify(savedIdentity));
+  }
 } catch { /* Armazenamento indisponível. */ }
 
 const getUserDepts = (user) => {
@@ -666,10 +670,19 @@ function handleMainNavigationKeys(event) {
   buttons[nextIndex].focus();
 }
 
+const authorizeDemo = data => httpsCallable(functionsClient, 'platformDemo', { timeout: 20000 })(data);
+const signInDemo = async token => {
+  await authPersistenceReady;
+  await signInWithCustomToken(auth, token);
+};
+const endDemo = () => signOut(auth).catch(error => console.error('Falha ao encerrar a sessão de demonstração', error));
+
 export default function App() {
   const [workspace, setWorkspace] = useState({ version: 0 });
   const restartWorkspace = useCallback(options => setWorkspace(previous => ({ ...options, version: previous.version + 1 })), []);
-  return <Workspace key={workspace.version} workspace={workspace} restartWorkspace={restartWorkspace} />;
+  const content = <Workspace key={workspace.version} workspace={workspace} restartWorkspace={restartWorkspace} />;
+  if (!isDemoWorkspace) return content;
+  return <PlatformDemoSession authorize={authorizeDemo} signIn={signInDemo} endSession={endDemo}>{content}</PlatformDemoSession>;
 }
 
 function Workspace({ workspace, restartWorkspace }) {
@@ -943,7 +956,7 @@ const handleDownload = async (fileOrUrl, fallbackName = "anexo") => {
   const [conversationAuditPerson, setConversationAuditPerson] = useState('all');
 
   // Sessão de usuário com persistência local
-  const [currentUser, setCurrentUser] = useState(() => workspace.version ? null : readSessionIdentity(localStorage));
+  const [currentUser, setCurrentUser] = useState(() => isDemoWorkspace || workspace.version ? null : readSessionIdentity(localStorage));
   const [anonymousSurveyHash, setAnonymousSurveyHash] = useState('');
   useEffect(() => { let active = true; if (!currentUser?.id) { setAnonymousSurveyHash(''); return () => { active = false; }; } hashSurveyRespondent(currentUser.id).then(hash => { if (active) setAnonymousSurveyHash(hash); }).catch(() => { if (active) setAnonymousSurveyHash(''); }); return () => { active = false; }; }, [currentUser?.id]);
 
@@ -966,7 +979,7 @@ const handleDownload = async (fileOrUrl, fallbackName = "anexo") => {
   const [savingHeadcountKey, setSavingHeadcountKey] = useState('');
   const [dashboardDetail, setDashboardDetail] = useState(null);
   const [companies, setCompanies] = useState([]);
-  const [activeCompany, setActiveCompany] = useState(() => workspace.version ? null : getLocalStorageItem('comunica_active_company', null));
+  const [activeCompany, setActiveCompany] = useState(() => isDemoWorkspace || workspace.version ? null : getLocalStorageItem('comunica_active_company', null));
   const [dbUser, setDbUser] = useState(null);
   const supportSession = currentUser?.isDeveloper && dbUser?.uid === PLATFORM_SUPPORT.id;
   const [startupTabScope, setStartupTabScope] = useState(null);
@@ -981,6 +994,7 @@ const handleDownload = async (fileOrUrl, fallbackName = "anexo") => {
   );
   const activeTab = tabReleased(requestedTab) ? requestedTab : 'tab-unavailable';
   const [publicComputer, setPublicComputer] = useState(() => {
+    if (isDemoWorkspace) return true;
     if (typeof workspace.publicComputer === 'boolean') return workspace.publicComputer;
     const preference = localStorage.getItem('comunica_public_computer');
     return preference === 'true' || (preference === null && !currentUser && window.matchMedia('(min-width: 640px)').matches);
@@ -1945,6 +1959,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
   };
 // 1. Pede permissão e configura o Firebase Messaging (web e APK)
   useEffect(() => {
+    if (isDemoWorkspace) return;
     let nativeListeners = [];
     let unsubscribeWebMessage = () => {};
 
@@ -2167,7 +2182,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
 
     const initAuth = async () => {
       try {
-        if (!workspace.version && typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+        if (!isDemoWorkspace && !workspace.version && typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
           await signInWithCustomToken(auth, __initial_auth_token);
         }
       } catch (err) {
@@ -2184,8 +2199,8 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
         const token = await usr.getIdTokenResult();
         if (!isCurrent()) return;
         const scope = { companyId: String(token.claims.companyId || ''), isDeveloper: token.claims.isDeveloper === true };
-        const savedUser = getLocalStorageItem('comunica_current_user', null);
-        const savedCompany = getLocalStorageItem('comunica_active_company', null);
+        const savedUser = isDemoWorkspace ? null : getLocalStorageItem('comunica_current_user', null);
+        const savedCompany = isDemoWorkspace ? null : getLocalStorageItem('comunica_active_company', null);
         const clearIdentity = Boolean(savedUser?.id && savedUser.id !== usr.uid || (!scope.isDeveloper && savedCompany?.id && scope.companyId !== savedCompany.id));
         let profile;
         let company;
@@ -2209,7 +2224,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
         }
         validatedAccountUid.current = usr?.uid || null;
         setStartupTabScope(null);
-        if (clearIdentity) {
+        if (clearIdentity && !isDemoWorkspace) {
           localStorage.removeItem('comunica_current_user');
           localStorage.removeItem('comunica_active_company');
           setCurrentUser(null);
@@ -2256,7 +2271,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
   useEffect(() => {
     if (!isFirebaseAvailable || !dbUser || !currentUser?.isDeveloper) return;
     return onSnapshot(getCompaniesCollection(), (snapshot) => {
-      setCompanies(snapshot.docs.map(company => ({ id: company.id, ...company.data() })));
+      setCompanies(snapshot.docs.filter(company => company.data().platformDemo !== true).map(company => ({ id: company.id, ...company.data() })));
     });
   }, [dbUser, currentUser?.isDeveloper]);
 
@@ -2290,7 +2305,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
     if (!dbUser || !currentUser?.id || currentUser.isDeveloper || !activeCompany?.id) return undefined;
     const companyRef = doc(db, 'artifacts', appId, 'public', 'data', 'companies', activeCompany.id);
     return onSnapshot(companyRef, snapshot => {
-      if (!snapshot.exists() || snapshot.data().codeBlocked !== true) return;
+      if (!snapshot.exists() || snapshot.data().codeBlocked !== true || isDemoWorkspace) return;
       signOut(auth).catch(error => console.error('Falha ao encerrar sessão bloqueada', error));
       setCurrentUser(null);
       setActiveCompany(null);
@@ -2337,11 +2352,13 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
   }, [dbUser, currentUser?.isDeveloper]);
 
   useEffect(() => {
+    if (isDemoWorkspace) return;
     if (currentUser && !publicComputer) localStorage.setItem('comunica_current_user', JSON.stringify(sessionIdentity(currentUser)));
     else localStorage.removeItem('comunica_current_user');
   }, [currentUser, publicComputer]);
 
   useEffect(() => {
+    if (isDemoWorkspace) return;
     if (activeCompany && !publicComputer) localStorage.setItem('comunica_active_company', JSON.stringify(activeCompany));
     else localStorage.removeItem('comunica_active_company');
   }, [activeCompany, publicComputer]);
@@ -3503,6 +3520,10 @@ const getStatusEmTempoReal = (colaborador) => {
   };
 
   const handleUserLogout = () => {
+    if (isDemoWorkspace) {
+      void endDemo().finally(() => window.location.replace('/'));
+      return;
+    }
     if (auth) signOut(auth).catch(error => console.error('Falha ao encerrar sessão Firebase', error));
     setCurrentUser(null);
     setActiveCompany(null);
@@ -9477,8 +9498,10 @@ const notificationsToShow = [...notificationItems]
       setSessionSigningOut(true);
       try {
         await signOut(auth);
-        localStorage.removeItem('comunica_current_user');
-        localStorage.removeItem('comunica_active_company');
+        if (!isDemoWorkspace) {
+          localStorage.removeItem('comunica_current_user');
+          localStorage.removeItem('comunica_active_company');
+        }
         window.location.reload();
       } catch {
         setSessionStartupError('Não foi possível encerrar a sessão. Tente novamente.');
@@ -10495,7 +10518,7 @@ const notificationsToShow = [...notificationItems]
       />}
       <InstallAppDialog open={showInstallHelp} standalone={isStandaloneApp} onClose={() => setShowInstallHelp(false)} />
       {currentUser && activeCompany?.platformLab === true && <div role="status" className="flex flex-wrap items-center justify-between gap-2 bg-violet-950 px-4 py-3 text-xs font-semibold text-white">
-        <span>Laboratório · Empresa fictícia · Use os botões Gestão e Integra para testar</span>
+        <span>Laboratório · Empresa fictícia · {isDemoWorkspace ? 'As alterações ficam nesta demonstração' : 'Use os botões Gestão e Integra para testar'}</span>
         {!currentUser.isDeveloper && <button type="button" className="rounded-lg border border-white/50 px-3 py-1.5" onClick={handleUserLogout}>Sair da sessão de testes</button>}
       </div>}
       {activeTab !== 'tab-unavailable' && authReady && currentUser && activeCompany && (['users', ...requestedSources.split('|')].some(name => liveTenantStatus[name] === 'error') || dashboardAttendanceState === 'error') && <div role="status" className="sticky top-0 z-[10079] flex flex-wrap items-center justify-center gap-3 bg-amber-100 px-4 py-3 text-xs font-semibold text-amber-950"><span>Alguns dados não puderam ser sincronizados.</span><button type="button" onClick={() => setLiveDataAttempt(attempt => attempt + 1)} className="rounded-lg bg-amber-900 px-3 py-1.5 font-bold text-white">Tentar reconectar</button></div>}
@@ -10622,7 +10645,7 @@ const notificationsToShow = [...notificationItems]
       </div>
 
       <div className="max-h-[calc(100dvh-10rem)] overflow-y-auto overscroll-contain sm:max-h-80">
-        {!Capacitor.isNativePlatform() && <button type="button" onClick={handleEnablePushNotifications} className="flex w-full items-center gap-2 border-b border-blue-100 bg-blue-50 px-3 py-2.5 text-left text-xs font-semibold text-blue-800 transition hover:bg-blue-100" title="Ativar ou tentar novamente as notificações neste dispositivo"><Bell className="h-4 w-4 shrink-0" aria-hidden="true" /> {pushToken && (currentUser.pushTokens || []).includes(pushToken) ? 'Reconectar notificações neste aparelho' : 'Ativar notificações neste aparelho'}</button>}
+        {!isDemoWorkspace && !Capacitor.isNativePlatform() && <button type="button" onClick={handleEnablePushNotifications} className="flex w-full items-center gap-2 border-b border-blue-100 bg-blue-50 px-3 py-2.5 text-left text-xs font-semibold text-blue-800 transition hover:bg-blue-100" title="Ativar ou tentar novamente as notificações neste dispositivo"><Bell className="h-4 w-4 shrink-0" aria-hidden="true" /> {pushToken && (currentUser.pushTokens || []).includes(pushToken) ? 'Reconectar notificações neste aparelho' : 'Ativar notificações neste aparelho'}</button>}
         {showNotificationPreferences ? (
           <div className="space-y-2 p-3">
             {availableNotificationTabs.map(([tab, label]) => (
