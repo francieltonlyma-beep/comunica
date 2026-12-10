@@ -9,7 +9,7 @@
 
 import {setGlobalOptions} from "firebase-functions";
 import {onDocumentCreated, onDocumentDeleted, onDocumentUpdated} from "firebase-functions/v2/firestore";
-import {onCall, HttpsError} from "firebase-functions/v2/https";
+import {onCall as callable, HttpsError, type CallableOptions, type CallableRequest} from "firebase-functions/v2/https";
 import {onSchedule} from "firebase-functions/v2/scheduler";
 import {defineSecret} from "firebase-functions/params";
 import {initializeApp} from "firebase-admin/app";
@@ -28,7 +28,7 @@ import {listPublicVacancies, saveCandidateProfile, getCandidateApplication, getC
 import {randomUUID} from 'node:crypto';
 import {getPublicCompany, submitPublicReport, getPublicReportStatus, listPrivateReports, updatePrivateReport, deletePrivateReport, deleteConfirmedTestReport} from './whistleblowing';
 import {managePlatformLab} from './platformLab';
-import {accessPlatformDemo} from './platformDemo';
+import {accessPlatformDemo, assertDemoSession, expirePlatformDemoLink, isPlatformDemoCompany} from './platformDemo';
 import {maintainPlatformRecord} from './platformRecordMaintenance';
 import {getPlatformCompanyHealth} from './platformCompanyHealth';
 import {submitSalesLead} from './salesLeads';
@@ -55,6 +55,15 @@ import {loadStartupInbox} from './startupInbox';
 setGlobalOptions({ maxInstances: 10 });
 
 initializeApp();
+
+function onCall<T = any, R = unknown>(options: CallableOptions<T>, handler: (request: CallableRequest<T>) => R) {
+  return callable(options, async request => {
+    if (isPlatformDemoCompany(String(request.auth?.token.companyId || ''))) {
+      await assertDemoSession(getFirestore(), request.auth);
+    }
+    return handler(request);
+  });
+}
 
 const storagePathFromFileRecord = (file: unknown) => {
   if (!file || typeof file !== 'object') return '';
@@ -147,8 +156,11 @@ export const deleteConfirmedWhistleblowingTest = onCall({invoker: 'public', maxI
 export const platformLab = onCall({invoker: 'public', maxInstances: 1, concurrency: 1, timeoutSeconds: 300}, async request =>
   managePlatformLab(request.auth, request.data?.action));
 
-export const platformDemo = onCall({invoker: 'public', maxInstances: 3, timeoutSeconds: 15}, request =>
+export const platformDemo = callable({invoker: 'public', maxInstances: 3, timeoutSeconds: 15}, request =>
   accessPlatformDemo(getFirestore(), request.auth, request.data?.action, request.data?.token));
+
+export const expirePlatformDemo = onSchedule({schedule: 'every 10 minutes', maxInstances: 1}, () =>
+  expirePlatformDemoLink(getFirestore()));
 
 export const platformRecordMaintenance = onCall({invoker: 'public', maxInstances: 1}, async request =>
   maintainPlatformRecord(getFirestore(), request.auth, request.data || {}));
@@ -196,6 +208,9 @@ export const createConversation = onCall({invoker: 'public', maxInstances: 10}, 
   const threadId = String(message?.threadId || '');
   const subject = String(message?.subject || '').trim();
   const content = String(message?.content || '').trim();
+  if (isPlatformDemoCompany(companyId) && participants.includes(SUPPORT_UID)) {
+    throw new HttpsError('permission-denied', 'O suporte real não recebe conversas da demonstração.');
+  }
   const isServiceRequest = message?.serviceRequest === true;
   const serviceCategoryId = String(message?.serviceCategoryId || '');
   const servicePriority = String(message?.servicePriority || 'normal');
@@ -911,7 +926,7 @@ export const generateAiText = onCall(
       throw new HttpsError("unauthenticated", "Faça login para usar a IA.");
     }
     const companyId = String(request.auth.token.companyId || '');
-    if (!/^[a-zA-Z0-9_-]+$/.test(companyId)) {
+    if (!/^[a-zA-Z0-9_-]+$/.test(companyId) || isPlatformDemoCompany(companyId)) {
       throw new HttpsError('permission-denied', 'Acesso à IA indisponível para esta sessão.');
     }
     if (request.auth.uid === SUPPORT_UID && request.auth.token.isDeveloper === true) {

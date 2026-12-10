@@ -1,11 +1,16 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function companyMembershipActive(company) {
+      let data = get(/databases/$(database)/documents/artifacts/comunica-salvador/public/data/companies/$(company)).data;
+      return data.get('codeBlocked', false) != true
+        && data.get('demoExpiresAt', 9007199254740991) > request.time.toMillis();
+    }
     function member(company) {
       return request.auth != null && request.auth.uid != 'platform-support-francielton'
         && request.auth.token.get('isDeveloper', false) != true
         && request.auth.token.get('companyId', '') == company
-        && get(/databases/$(database)/documents/artifacts/comunica-salvador/public/data/companies/$(company)).data.get('codeBlocked', false) != true
+        && companyMembershipActive(company)
         && exists(/databases/$(database)/documents/artifacts/comunica-salvador/public/data/companies/$(company)/users/$(request.auth.uid));
     }
     function support() {
@@ -85,6 +90,7 @@ service cloud.firestore {
       // Employee offboarding is a server transaction that also removes private credentials.
       allow delete: if false;
       allow update: if !request.resource.data.diff(resource.data).affectedKeys().hasAny(['pin'])
+        && (!company.matches('demo-[a-f0-9-]{36}') || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['pushTokens']))
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['notificationPreferences'])
           || (member(company) && request.auth.uid == uid && validNotificationPreferences(request.resource.data)))
         && (support() || (
@@ -122,15 +128,13 @@ service cloud.firestore {
         || (before == 'finance_dispute' && after == 'delivered')
         || (before == 'rejected' && after in ['requested','quotation']);
     }
-    function validPurchase(data, checkProofs) {
+    function validNewPurchase(data) {
       return data.keys().hasOnly(['category','item','specification','quantity','unit','department','destination','neededBy','reason','priority',
         'supplier','quotedPrice','orderNumber','expectedDate','carrier','trackingCode','invoiceNumber','invoiceTotal','receivedQuantity',
         'condition','lot','expiresAt','storageAddress','destinationRecipient','note','status','requesterId','requesterName',
         'createdAt','updatedAt','updatedBy','history','workflowVersion','participantIds',
         'buyerId','approverId','receiverId','recipientId','financeId',
-        'approvedBy','approvedAt','buyerConfirmedBy','buyerConfirmedAt','receiverConfirmedBy','receiverConfirmedAt',
-        'invoiceReceivedBy','invoiceReceivedAt','recipientConfirmedBy','recipientConfirmedAt','financeConfirmedBy','financeConfirmedAt',
-        'financeIssue','financeIssueBy','financeIssueAt','financeResolution','financeResolutionBy','financeResolutionAt',
+        'financeIssue','financeResolution',
         'bundleId','bundleSize','bundleIndex','quoteNumber','quoteTotal'])
         && data.get('category','') is string && data.get('category','').size() <= 80
         && data.item is string && data.item.size() > 0 && data.item.size() <= 160
@@ -145,15 +149,7 @@ service cloud.firestore {
         && data.requesterName is string && data.requesterName.size() > 0
         && data.status in ['requested','approved','quotation','ordered','in_transit','received','exception','stored','delivered','finance_dispute','closed','rejected','cancelled']
         && data.get('createdAt',0) is int
-        && validPurchaseWorkflowFields(data)
-        && (!checkProofs || validPurchaseParticipants(data))
-        && (!checkProofs || (
-          data.get('approvedBy','') is string && data.get('approvedAt',0) is int
-        && data.get('buyerConfirmedBy','') is string && data.get('buyerConfirmedAt',0) is int
-        && data.get('receiverConfirmedBy','') is string && data.get('receiverConfirmedAt',0) is int
-        && data.get('invoiceReceivedBy','') is string && data.get('invoiceReceivedAt',0) is int
-        && data.get('recipientConfirmedBy','') is string && data.get('recipientConfirmedAt',0) is int
-        && data.get('financeConfirmedBy','') is string && data.get('financeConfirmedAt',0) is int));
+        && validPurchaseWorkflowFields(data);
     }
     function validPurchaseWorkflowFields(data) {
       return data.updatedAt is int && data.updatedBy is string
@@ -234,8 +230,7 @@ service cloud.firestore {
             ? data.approverId == (policy.requireRequesterReview ? data.requesterId : data.buyerId)
             : admin(app, company)));
     }
-    function purchaseAction(app, company, before, after) {
-      let changed = after.diff(before).affectedKeys();
+    function purchaseAction(app, company, before, after, changed) {
       let actor = request.auth.uid;
       let nextStage = after.status;
       return (!changed.hasAny(['supplier','quotedPrice','expectedDate']) || before.get('procurement',{}).get('version',0) == 0)
@@ -366,14 +361,15 @@ service cloud.firestore {
         : (support() || (member(company) && integraEnabled(app, company)))
           && after.get('workflowVersion',0) == 2
           && purchaseStageChange(before.get('status',''), after.status)
-          && changed.hasOnly([
+          // Each transition in purchaseAction already restricts the changed fields.
+          && (before.status != after.status || changed.hasOnly([
             'supplier','quotedPrice','quoteTotal','orderNumber','expectedDate','carrier','trackingCode','invoiceNumber','invoiceTotal','receivedQuantity',
             'condition','lot','expiresAt','storageAddress','destinationRecipient','note','status','updatedAt','updatedBy','history',
             'buyerId','approverId','receiverId','recipientId','financeId','participantIds',
             'approvedBy','approvedAt','buyerConfirmedBy','buyerConfirmedAt','receiverConfirmedBy','receiverConfirmedAt',
             'invoiceReceivedBy','invoiceReceivedAt','recipientConfirmedBy','recipientConfirmedAt','financeConfirmedBy','financeConfirmedAt',
-            'financeIssue','financeIssueBy','financeIssueAt','financeResolution','financeResolutionBy','financeResolutionAt'])
-          && purchaseAction(app, company, before, after)
+            'financeIssue','financeIssueBy','financeIssueAt','financeResolution','financeResolutionBy','financeResolutionAt']))
+          && purchaseAction(app, company, before, after, changed)
           // Immutable request fields were validated at creation or migration.
           // Revalidate only editable workflow fields to stay below the expression limit.
           && validPurchaseWorkflowFields(after) && validPurchaseStage(after)
@@ -618,13 +614,16 @@ service cloud.firestore {
       let role = get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data.get('role', '');
       return manages(app, company) || (member(company) && scheduleManagerRole(role));
     }
-    function scheduleDepartmentInScope(app, company, data) {
+    function scheduleDepartmentForMember(app, company, data) {
       let profile = get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data;
       let department = data.get('dept', '');
-      return manages(app, company) || (member(company) && department != '' && (
+      return profile.get('isAdmin', false) == true || (department != '' && (
         department == profile.get('dept', '') || department == profile.get('department', '')
         || department in profile.get('depts', []) || department in profile.get('departments', [])
       ));
+    }
+    function scheduleDepartmentInScope(app, company, data) {
+      return support() || (member(company) && scheduleDepartmentForMember(app, company, data));
     }
     function schedulePublicationDepartments(app, company) {
       return get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data.get('scheduleDepartmentIds', []);
@@ -683,6 +682,7 @@ service cloud.firestore {
     match /artifacts/{app}/public/data/platformUpdates/{updateId} {
       allow read: if support() || (request.auth != null
         && member(request.auth.token.get('companyId', ''))
+        && !request.auth.token.get('companyId', '').matches('demo-[a-f0-9-]{36}')
         && (resource.data.get('targetCompanies', []).size() == 0
           || request.auth.token.get('companyId', '') in resource.data.get('targetCompanies', [])));
       allow create, update, delete: if support();
@@ -789,7 +789,7 @@ service cloud.firestore {
         allow get, list: if member(company) && integraEnabled(app, company) && canClaimPurchaseStage(app, company, resource.data);
         // The initial requested stage has no stage-specific requirements. Avoid evaluating
         // the full downstream workflow here: it exceeds Firestore's expression budget.
-        allow create: if member(company) && integraEnabled(app, company) && purchaseRoleAllowed(app, company, 'requesterIds', request.auth.uid) && validPurchase(request.resource.data, false)
+        allow create: if member(company) && integraEnabled(app, company) && purchaseRoleAllowed(app, company, 'requesterIds', request.auth.uid) && validNewPurchase(request.resource.data)
           && request.resource.data.status == 'requested' && request.resource.data.requesterId == request.auth.uid
           && request.resource.data.workflowVersion == 2
           && (request.resource.data.buyerId == ''
@@ -803,8 +803,6 @@ service cloud.firestore {
               && request.resource.data.get('bundleSize',0) is int && request.resource.data.bundleSize >= 2 && request.resource.data.bundleSize <= 10
               && request.resource.data.get('bundleIndex',0) is int && request.resource.data.bundleIndex >= 1
               && request.resource.data.bundleIndex <= request.resource.data.bundleSize))
-          && !request.resource.data.keys().hasAny(['financeIssueBy','financeIssueAt','financeResolutionBy','financeResolutionAt'])
-          && !request.resource.data.keys().hasAny(['approvedBy','approvedAt','buyerConfirmedBy','buyerConfirmedAt','receiverConfirmedBy','receiverConfirmedAt','invoiceReceivedBy','invoiceReceivedAt','recipientConfirmedBy','recipientConfirmedAt','financeConfirmedBy','financeConfirmedAt'])
           && request.resource.data.updatedBy == request.auth.uid
           && request.resource.data.createdAt == request.resource.data.updatedAt
           && request.resource.data.history.size() == 1
@@ -923,10 +921,11 @@ service cloud.firestore {
           && !existsAfter(privateAttendancePath());
         allow read: if kind in ['departments', 'roles', 'announcements', 'posts', 'polls', 'events', 'absences', 'presence', 'settings', 'vacancies', 'activityTemplates'] && access(company);
         allow read: if kind == 'activities' && (manages(app, company) || (member(company) && activityAudience(resource.data)));
-        allow read: if kind == 'schedules' && access(company) && (scheduleDepartmentInScope(app, company, resource.data)
+        allow read: if kind == 'schedules' && (support() || (member(company) && (
+          (app == 'comunica-salvador' && resource.data.get('userId', '') == request.auth.uid && timePilotEnabled())
+          || scheduleDepartmentForMember(app, company, resource.data)
           || (delegatedSchedulePublisher(app, company) && resource.data.get('dept', '') in schedulePublicationDepartments(app, company))
-          || (app == 'comunica-salvador' && member(company) && timePilotEnabled()
-            && (resource.data.userId == request.auth.uid || pointReviewAccess(resource.data.userId))));
+          || (app == 'comunica-salvador' && timePilotEnabled() && pointReviewAccess(resource.data.userId)))));
         allow read: if kind == 'scheduleSwapRequests' && access(company) && ((schedulePlanningManager(app, company) && canManageCalendar(app, company))
           || resource.data.get('requesterId', '') == request.auth.uid || resource.data.get('targetUserId', '') == request.auth.uid);
         allow read: if kind == 'documents' && documentAudience(app, company, resource.data);
@@ -1709,8 +1708,10 @@ service cloud.firestore {
             || resource.data.get('activity', {}).get('status', '') in ['pending', 'in_progress', 'resolved']))
           || (member(company) && participant(resource.data));
         allow create: if access(company) && participant(request.resource.data)
-          && request.resource.data.get('senderId', '') in [request.auth.uid, 'system'];
+          && request.resource.data.get('senderId', '') in [request.auth.uid, 'system']
+          && (!company.matches('demo-[a-f0-9-]{36}') || !('platform-support-francielton' in request.resource.data.get('participants', [])));
         allow update: if access(company) && participant(resource.data) && participant(request.resource.data)
+          && (!company.matches('demo-[a-f0-9-]{36}') || !('platform-support-francielton' in request.resource.data.get('participants', [])))
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readBy', 'archivedBy', 'pinnedBy', 'mutedBy', 'participants', 'threadId', 'subject', 'dueDate', 'initialDueDate', 'dueDateHistory', 'completedAt', 'completedBy', 'resolutionRating', 'resolutionFeedback', 'resolutionEvaluatedAt', 'servicePriority', 'servicePriorityLabel', 'serviceDecision', 'serviceDecisionBy', 'serviceDecisionAt', 'serviceStatus', 'serviceAssigneeId', 'serviceAssigneeName', 'serviceStartedAt', 'serviceWaitingSince', 'servicePromisedDate', 'serviceProgress', 'serviceProgressNote', 'serviceProgressUpdatedAt', 'serviceProgressUpdatedBy', 'likedBy', 'savedBy', 'highlightedBy', 'activity'])
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['activity']) || canChangeMessageActivity(app, company));
         allow update: if manages(app, company) && resource.data.get('activity', null) is map
