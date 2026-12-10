@@ -64,6 +64,20 @@
   --comunica-muted: #475569;
   --comunica-border: #e2e8f0;
   --comunica-focus: #0e7490;
+  --comunica-accent: #155e75;
+  --comunica-hover: #e5edf5;
+  --comunica-warning-bg: #fff7e6;
+  --comunica-warning-text: #835712;
+  --comunica-warning-border: #e1bf79;
+  --comunica-danger-bg: #fff1f3;
+  --comunica-danger-text: #991b1b;
+  --comunica-danger-border: #e8afba;
+  --comunica-success-bg: #e8f4ef;
+  --comunica-success-text: #216e52;
+  --comunica-info-bg: #e9f2fc;
+  --comunica-info-text: #28577f;
+  --comunica-absence-bg: #f1ebfa;
+  --comunica-absence-text: #70458f;
   --comunica-chart-axis: #cbd5e1;
   --comunica-chart-series: #1d4ed8;
 }
@@ -95,6 +109,20 @@ html.comunica-dark {
   --comunica-muted: #bdc9d8;
   --comunica-border: #34465f;
   --comunica-focus: #67e8f9;
+  --comunica-accent: #a5f3fc;
+  --comunica-hover: #26364d;
+  --comunica-warning-bg: #3a2d16;
+  --comunica-warning-text: #fde68a;
+  --comunica-warning-border: #a27b36;
+  --comunica-danger-bg: #3b2029;
+  --comunica-danger-text: #fecdd3;
+  --comunica-danger-border: #a6566b;
+  --comunica-success-bg: #12352f;
+  --comunica-success-text: #a7f3d0;
+  --comunica-info-bg: #1c4067;
+  --comunica-info-text: #dbeafe;
+  --comunica-absence-bg: #28213f;
+  --comunica-absence-text: #ddd6fe;
   --comunica-chart-axis: #627a97;
   --comunica-chart-series: #60a5fa;
   --comunica-selected: #1c4067;
@@ -146,9 +174,7 @@ html.comunica-dark .comunica-app [class~="focus:bg-white"]:focus,
 html.comunica-dark .comunica-app .group:hover [class~="group-hover:bg-white"],
 html.comunica-dark [class~="hover:bg-white/70"]:hover,
 html.comunica-dark [class~="hover:bg-white/10"]:hover { background-color: #26364d !important; }
-html.comunica-dark input:not([type="checkbox"]):not([type="radio"]),
-html.comunica-dark textarea,
-html.comunica-dark select { background-color: var(--comunica-input); color: var(--comunica-text); border-color: var(--comunica-border); }
+html:where(.comunica-dark) :is(input:where(:not([type="checkbox"], [type="radio"])), textarea, select) { background-color: var(--comunica-input); color: var(--comunica-text); border-color: var(--comunica-border); }
 html.comunica-dark input::placeholder,
 html.comunica-dark textarea::placeholder { color: #8292a9; }
 html.comunica-dark option { background-color: #111c2e; color: #e2e8f0; }
@@ -274,10 +300,27 @@ html.comunica-dark .comunica-app :is(
 html.comunica-dark .comunica-app [class~="hover:bg-blue-500"][class~="text-white"]:hover {
   background-color: #1d4ed8 !important;
 }
-html.comunica-dark .comunica-app [class~="hover:text-blue-700"]:hover { color: var(--comunica-selected-text) !important; }
-html.comunica-dark .comunica-app [class~="hover:text-rose-600"]:hover { color: #fda4af !important; }
 html.comunica-dark .comunica-app :is(
-  [class~="hover:text-slate-600"], [class~="hover:text-slate-700"], [class~="hover:text-slate-900"]
+  [class~="hover:bg-rose-50"], [class~="hover:bg-red-50"]
+):hover { background-color: var(--comunica-danger-bg) !important; }
+html.comunica-dark .comunica-app [class~="hover:bg-emerald-50"]:hover {
+  background-color: var(--comunica-success-bg) !important;
+}
+html.comunica-dark .comunica-app [class~="hover:bg-cyan-50"]:hover {
+  background-color: #10333c !important;
+}
+html.comunica-dark .comunica-app :is(
+  [class~="hover:text-blue-600"], [class~="hover:text-blue-700"], [class~="hover:text-blue-900"]
+):hover,
+html.comunica-dark .comunica-app .group:hover [class~="group-hover:text-blue-800"] {
+  color: var(--comunica-selected-text) !important;
+}
+html.comunica-dark .comunica-app :is(
+  [class~="hover:text-rose-600"], [class~="hover:text-rose-700"]
+):hover { color: var(--comunica-danger-text) !important; }
+html.comunica-dark .comunica-app :is(
+  [class~="hover:text-slate-600"], [class~="hover:text-slate-700"],
+  [class~="hover:text-slate-800"], [class~="hover:text-slate-900"]
 ):hover { color: var(--comunica-text) !important; }
 
 html.comunica-dark .comunica-app [class~="aria-pressed:bg-blue-50"][aria-pressed="true"] {
@@ -359,29 +402,6 @@ html.comunica-dark .runtime-loading,
 html.comunica-dark .runtime-fallback { background: radial-gradient(circle at 50% 35%, #172554, #0b1220 52%); color: #f8fafc; }
 html.comunica-dark .runtime-loading span,
 html.comunica-dark .runtime-fallback p { color: #aebbd0; }
-
-/* Componentes do calendário que usam CSS próprio também acompanham o tema. */
-html.comunica-dark .pse-modal,
-html.comunica-dark .sde-card,
-html.comunica-dark .spc,
-html.comunica-dark .ssr-card { background: #111c2e; color: #e2e8f0; }
-html.comunica-dark .sde,
-html.comunica-dark .spc-selection,
-html.comunica-dark .ssr > header { background: #152238; color: #e2e8f0; }
-html.comunica-dark .sde-views,
-html.comunica-dark .sde input,
-html.comunica-dark .sde select,
-html.comunica-dark .spc-filter select,
-html.comunica-dark .pse-fields input,
-html.comunica-dark .pse-fields select,
-html.comunica-dark .pse-fields textarea { background: #111c2e; color: #e2e8f0; border-color: #34465f; }
-html.comunica-dark .spc-day,
-html.comunica-dark .spc-empty { background: #152238; color: #bdc9d8; border-color: #2b3b52; }
-html.comunica-dark .spc-selected { background: #19343d; border-color: #22d3ee; }
-html.comunica-dark .pse-totals,
-html.comunica-dark .pse-swap-source,
-html.comunica-dark .pse-swap-preview,
-html.comunica-dark .sde-totals { background: #152238; }
 
 @media (max-width: 640px) {
   html { scroll-padding-top: calc(env(safe-area-inset-top) + 4.75rem); }
