@@ -296,3 +296,64 @@ test('rateio salvo fica fora da comparação com o contracheque', async () => {
   assert.deepEqual(comparePayroll({ paymentBank: '1600' }, []), []);
   assert.deepEqual(comparePayroll({ paymentBank: '1600' }, [payment], false, true).map(row => row.difference), [10000]);
 });
+
+test('apuração excluída não participa das comparações e não é reativada na importação', async () => {
+  const { buildBatch, hasPendingBatchEntry, compareBatchVersions, planPayrollImport } = await import('../src/payrollBatch.js');
+  const employees = [{ id: 'p', name: 'Pessoa Exemplo' }];
+  const saved = { revision: 2, removed: true, values: { base: '5000.00' } };
+  const [current] = buildBatch([['Pessoa Exemplo', '1200']], ['name', 'base'], employees, { 'p_2026-12': saved }, '2026-12', {});
+  const [original] = buildBatch([['Pessoa Exemplo', '5000']], ['name', 'base'], employees, { 'p_2026-12': { ...saved, removed: false } }, '2026-12', {});
+  assert.equal(current.saved, null);
+  assert.equal(current.revision, 2);
+  assert.equal(current.comparison.find(row => row.key === 'base').previous, null);
+  assert.equal(hasPendingBatchEntry(current, 'accepted'), true);
+  assert.deepEqual(compareBatchVersions([original], current), []);
+  assert.match(planPayrollImport(current, saved).blocked, /Restaure/);
+});
+
+test('rubricas personalizadas homônimas exigem vínculo manual distinto e são comparadas por ID', async () => {
+  const { buildBatch, compareBatchVersions, findBatchHeader, payrollBatchFieldLabel, suggestBatchColumns } = await import('../src/payrollBatch.js');
+  const bonus = 'custom_earning_' + 'a'.repeat(32);
+  const charge = 'custom_deduction_' + 'b'.repeat(32);
+  const unrelated = 'custom_earning_' + 'c'.repeat(32);
+  const custom = [[bonus, 'Benefício especial', 'earning'], [charge, 'Benefício especial', 'deduction']];
+  const employees = [{ id: 'p', name: 'Pessoa Exemplo' }];
+  const month = '2026-11';
+  const records = { ['p_' + month]: { values: { [bonus]: '20', [charge]: '10', [unrelated]: '50' }, revision: 1 } };
+  const headings = ['Nome', 'Benefício especial (C)', 'Benefício especial (D)', 'Rubrica desconhecida'];
+  assert.deepEqual(suggestBatchColumns(headings, custom), ['name', '', '', '']);
+  assert.equal(findBatchHeader([['Comunica'], headings], custom), 1);
+  assert.notEqual(payrollBatchFieldLabel(bonus, 'Benefício especial'), payrollBatchFieldLabel(charge, 'Benefício especial'));
+  const fromRows = amounts => buildBatch([['Pessoa Exemplo', ...amounts, '5,00']], ['name', bonus, charge, unrelated], employees, records, month, {}, headings, false, custom);
+  const original = fromRows(['30,00', '11,00']);
+  const [current] = fromRows(['20,00', '12,00']);
+  assert.deepEqual(current.values, { [bonus]: '20.00', [charge]: '12.00' });
+  assert.equal(current.calculated.gross, 20);
+  assert.equal(current.calculated.deductions, 12);
+  assert.ok(current.issues.some(issue => issue.includes('Rubrica desconhecida')));
+  assert.equal(current.comparison.some(row => row.key === unrelated), false);
+  assert.deepEqual(compareBatchVersions(original, current, custom).map(item => [item.key, item.status]),
+    [[bonus, 'Corrigida'], [charge, 'Continua divergente']]);
+});
+
+test('importar valor ou revisar erro de rubrica personalizada não altera outras rubricas nem referências', async () => {
+  const { buildBatch, planPayrollImport, suggestBatchColumns } = await import('../src/payrollBatch.js');
+  const bonus = 'custom_earning_' + 'a'.repeat(32);
+  const retained = 'custom_deduction_' + 'b'.repeat(32);
+  const custom = [[bonus, 'Salário base', 'earning'], [retained, 'Outro lançamento', 'deduction']];
+  assert.deepEqual(suggestBatchColumns(['Nome', 'Salário base'], custom), ['name', '']);
+  const previous = { values: { base: '2100', [bonus]: '14', [retained]: '9' }, references: { [bonus]: 'days:2' }, revision: 1 };
+  const [entry] = buildBatch([['Pessoa Exemplo', 'inválido']], ['name', bonus], [{ id: 'p', name: 'Pessoa Exemplo' }],
+    { 'p_2026-11': previous }, '2026-11', {}, ['Nome', 'Salário base'], true, custom);
+  const unresolved = planPayrollImport(entry, previous, {}, custom);
+  assert.equal(unresolved.values[bonus], '14');
+  assert.ok(unresolved.pendingFields.has(bonus));
+  assert.match(unresolved.warnings[0], /Personalizada/);
+  const resolved = planPayrollImport(entry, previous, { [bonus]: '21,25' }, custom);
+  assert.equal(resolved.blocked, '');
+  assert.equal(resolved.values.base, '2100');
+  assert.equal(resolved.values[bonus], '21.25');
+  assert.equal(resolved.values[retained], '9');
+  assert.deepEqual(resolved.changes.map(change => change.key), [bonus]);
+  assert.deepEqual(previous.references, { [bonus]: 'days:2' });
+});

@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { collection, doc, onSnapshot, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
-import { batchColumns, buildBatch, compareBatchVersions, findBatchHeader, hasPendingBatchEntry, paymentColumnKeys, suggestBatchColumns, unmappedBatchColumns } from './payrollBatch.js';
+import { buildBatch, compareBatchVersions, findBatchHeader, hasPendingBatchEntry, paymentColumnKeys, payrollBatchColumns, payrollBatchFieldLabel, payrollBatchFields, suggestBatchColumns, unmappedBatchColumns } from './payrollBatch.js';
 import { payrollLabelKey, payrollTotalFields } from './payrollImport.js';
 import PayrollBatchImport from './PayrollBatchImport.jsx';
 import { buildPdfBatchSheet } from './payrollPdfRows.js';
 import { reportCurrency, reportTable, saveReportWorkbook } from './reportWorkbook.js';
-import { payrollDisplayLabel, payrollFields } from './payrollModel.js';
+import { payrollDisplayLabel } from './payrollModel.js';
 import PurchaseSelect from './PurchaseSelect.jsx';
 import PayrollPaymentBreakdown from './PayrollPaymentBreakdown.jsx';
 
@@ -14,13 +14,11 @@ const amount = value => value == null ? '—' : money.format(value / 100);
 const control = 'rounded-lg border border-slate-400 bg-transparent px-3 py-2 dark:bg-slate-900';
 const action = control + ' font-semibold disabled:opacity-50';
 const totals = payrollTotalFields;
-const rubrics = new Map(payrollFields.map(([key, label, group]) => [key, payrollDisplayLabel(key, label, group)]));
-const mappingOptions = [['', 'Ignorar coluna'], ...batchColumns.map(([key, label]) => [key, rubrics.get(key) || label])];
 const decisionLabel = decision => ({ accepted: 'Diferença aceita', corrected: 'Correção registrada' }[decision] || 'Revisada');
 const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
   byte => byte.toString(16).padStart(2, '0')).join('');
 
-export default function PayrollBatchReview({ db, company, companyName, uid, month, employees, records, importing = false, onSaving }) {
+export default function PayrollBatchReview({ db, company, companyName, uid, month, employees, records, importing = false, onSaving, customFields }) {
   const [original, setOriginal] = useState(null);
   const [fileName, setFileName] = useState('');
   const [book, setBook] = useState([]);
@@ -63,14 +61,19 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
   const sourceHeadings = data[header] ?? [];
   const width = data.slice(header).reduce((max, row) => Math.max(max, row.length), sourceHeadings.length);
   const headings = Array.from({ length: width }, (_, index) => sourceHeadings[index]);
-  const entries = buildBatch(data.slice(header + 1), mapping, employees, records, month, overrides, headings, importing);
-  const markKey = entry => JSON.stringify([fileKey, sheet, header, entry.index, entry.employee?.id, entry.revision, mapping]);
+  const availableColumns = payrollBatchColumns(customFields);
+  const rubrics = new Map(payrollBatchFields(customFields).map(([key, label, group]) => [key, payrollDisplayLabel(key, payrollBatchFieldLabel(key, label), group)]));
+  const mappingOptions = [['', 'Ignorar coluna'], ...availableColumns.map(([key, label]) => [key, rubrics.get(key) || label])];
+  const allowedKeys = new Set(availableColumns.map(([key]) => key));
+  const activeMapping = mapping.map(key => allowedKeys.has(key) ? key : '');
+  const entries = buildBatch(data.slice(header + 1), activeMapping, employees, records, month, overrides, headings, importing, customFields);
+  const markKey = entry => JSON.stringify([fileKey, sheet, header, entry.index, entry.employee?.id, entry.revision, activeMapping]);
   const chronological = [...reviews].sort((a, b) => (a.updatedAt?.toMillis() ?? Infinity) - (b.updatedAt?.toMillis() ?? Infinity));
   const marks = new Map(chronological.map(review => [review.key, review]));
   const history = entry => marks.get(markKey(entry));
   const pending = entry => hasPendingBatchEntry(entry, history(entry)?.decision);
-  const unmapped = unmappedBatchColumns(headings, data.slice(header + 1), mapping);
-  const compareVersion = entry => original && original.key !== fileKey ? compareBatchVersions(original.entries, entry) : [];
+  const unmapped = unmappedBatchColumns(headings, data.slice(header + 1), activeMapping);
+  const compareVersion = entry => original && original.key !== fileKey ? compareBatchVersions(original.entries, entry, customFields) : [];
   const filtered = entries.filter(entry => (filter === 'all' || (filter === 'changed' ? compareVersion(entry).length : pending(entry))) &&
     payrollLabelKey(entry.name + ' ' + entry.code).includes(payrollLabelKey(search)));
   const closing = totals.map(([key, label]) => {
@@ -85,13 +88,13 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
   const versionDiff = active ? compareVersion(active) : [];
   const missingFromUpload = original && original.key !== fileKey ? original.entries.filter(entry => entry.employee &&
     !entries.some(current => current.employee?.id === entry.employee.id)) : [];
-  const signatures = mapping.map((key, index) => key ? [index, payrollLabelKey(headings[index]), key] : null).filter(Boolean);
+  const signatures = activeMapping.map((key, index) => key ? [index, payrollLabelKey(headings[index]), key] : null).filter(Boolean);
 
-  function configure(rows, nextSheet, nextHeader = findBatchHeader(rows)) {
+  function configure(rows, nextSheet, nextHeader = findBatchHeader(rows, customFields)) {
     setSheet(nextSheet);
     setHeader(nextHeader);
     const width = rows.slice(nextHeader).reduce((max, row) => Math.max(max, row.length), 0);
-    setMapping(suggestBatchColumns(Array.from({ length: width }, (_, index) => rows[nextHeader]?.[index])));
+    setMapping(suggestBatchColumns(Array.from({ length: width }, (_, index) => rows[nextHeader]?.[index]), customFields));
     setOverrides({});
     setMappingSearch('');
     setSelected(-1);
@@ -127,7 +130,7 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
       if (!available.length) throw new Error('empty');
       const totalKeys = new Set(totals.map(([key]) => key));
       const candidates = available.map((item, index) => {
-        const columns = suggestBatchColumns(item.data[findBatchHeader(item.data)]);
+        const columns = suggestBatchColumns(item.data[findBatchHeader(item.data, customFields)], customFields);
         const linked = columns.includes('name') || columns.includes('code');
         const rubrics = columns.filter(key => key && (!importing || (!totalKeys.has(key) && key !== 'name' && key !== 'code')));
         return { index, score: linked ? new Set(rubrics).size : 0 };
@@ -167,11 +170,11 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
       let missing = 0;
       let migrated = 0;
       for (const [oldIndex, label, key] of JSON.parse(template.columns)) {
-        if (!batchColumns.some(([valid]) => valid === key)) continue;
+        if (!allowedKeys.has(key)) { missing++; continue; }
         const matches = headings.map(payrollLabelKey).flatMap((value, index) => value === label ? [index] : []);
-        const found = label && matches.length === 1 ? matches[0] : label && matches.includes(oldIndex) ? oldIndex : -1;
+        const found = label && matches.length === 1 ? matches[0] : label && !key.startsWith('custom_') && matches.includes(oldIndex) ? oldIndex : -1;
         if (found < 0) { missing++; continue; }
-        const suggested = suggestBatchColumns([headings[found]])[0];
+        const suggested = suggestBatchColumns([headings[found]], customFields)[0];
         const oldAdvance = ['advance', 'advanceOutside', 'outsideAdvance'].includes(key);
         if (oldAdvance && paymentColumnKeys.has(suggested)) {
           next[found] = suggested;
@@ -195,7 +198,7 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
   }
 
   async function review(decision) {
-    if (!active?.employee || (!pending(active) && decision !== 'corrected') || busy || (decision === 'accepted' && (active.duplicateEmployee || !note.trim()))) return;
+    if (!active?.employee || active.removed || (!pending(active) && decision !== 'corrected') || busy || (decision === 'accepted' && (active.duplicateEmployee || !note.trim()))) return;
     const key = markKey(active);
     setBusy(true);
     try {
@@ -287,7 +290,7 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
       </section>
       {!importing && <>
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className={action} disabled={busy || !entries.some(entry => entry.employee) || fileKey === original?.key} onClick={() => {
+        <button type="button" className={action} disabled={busy || !entries.some(entry => entry.employee && !entry.removed) || fileKey === original?.key} onClick={() => {
           setOriginal({ entries, name: fileName, key: fileKey });
           setFilter('all');
           setStatus('Folha original guardada nesta sessão. Agora selecione o arquivo corrigido.');
@@ -325,7 +328,7 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
             return <div key={index} className="min-w-0">
               <span className="block break-words text-sm font-semibold">{label}</span>
               <PurchaseSelect label={`Destino da coluna ${label}`} searchPlaceholder="Buscar rubrica, rateio, crédito ou débito"
-                placeholder="Ignorar coluna" options={mappingOptions} sort={false} value={mapping[index] ?? ''} disabled={busy}
+                placeholder="Ignorar coluna" options={mappingOptions} sort={false} value={activeMapping[index] ?? ''} disabled={busy}
                 onChange={value => {
                   setMapping(current => current.map((key, i) => index === i ? value : key));
                   setOverrides({});
@@ -336,8 +339,8 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
         </div>
       </details>
       {importing
-        ? <PayrollBatchImport key={JSON.stringify([fileKey, sheet, header, mapping])}
-          {...{ db, company, uid, month, employees, records, entries, header, busy }}
+        ? <PayrollBatchImport key={JSON.stringify([fileKey, sheet, header, activeMapping])}
+          {...{ db, company, uid, month, employees, records, entries, header, busy, customFields }}
           onSaving={saving => { setBusy(saving); onSaving(saving); }}
           onLink={(index, id) => setOverrides(current => ({ ...current, [index]: id }))} />
         : <>
@@ -395,12 +398,12 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
         {pending(active) && <>
           <label>Justificativa para aceitar a diferença<textarea className={control + ' block w-full'} maxLength={1000} value={note} onChange={event => setNote(event.target.value)} /></label>
           <div className="flex flex-wrap gap-2">
-            <button type="button" className={action} disabled={busy || !active.employee || Boolean(history(active))} onClick={() => review('reviewed')}>Marcar como revisada</button>
-            <button type="button" className={action} disabled={busy || !active.employee || active.duplicateEmployee || !note.trim()} onClick={() => review('accepted')}>Aceitar diferença</button>
+            <button type="button" className={action} disabled={busy || !active.employee || active.removed || Boolean(history(active))} onClick={() => review('reviewed')}>Marcar como revisada</button>
+            <button type="button" className={action} disabled={busy || !active.employee || active.removed || active.duplicateEmployee || !note.trim()} onClick={() => review('accepted')}>Aceitar diferença</button>
           </div>
         </>}
         {!pending(active) && original && original.key !== fileKey && versionDiff.some(row => row.status === 'Corrigida') && !history(active) &&
-          <button type="button" className={action} disabled={busy || !active.employee} onClick={() => review('corrected')}>Registrar correção no histórico</button>}
+          <button type="button" className={action} disabled={busy || !active.employee || active.removed} onClick={() => review('corrected')}>Registrar correção no histórico</button>}
       </>}
       </>}
     </fieldset>}

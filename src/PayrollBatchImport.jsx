@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { paymentColumnKeys, planPayrollImport } from './payrollBatch.js';
-import { payrollDisplayLabel, payrollFields } from './payrollModel.js';
+import { paymentColumnKeys, payrollBatchFieldLabel, payrollBatchFields, planPayrollImport } from './payrollBatch.js';
+import { payrollDisplayLabel } from './payrollModel.js';
 import { savePayrollRevision } from './payrollPersistence.js';
 import PayrollPaymentBreakdown from './PayrollPaymentBreakdown.jsx';
 
@@ -8,14 +8,15 @@ const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL
 const display = cents => cents == null ? 'Em branco' : money.format(cents / 100);
 const control = 'rounded-lg border border-slate-400 bg-transparent p-2 dark:bg-slate-900';
 
-export default function PayrollBatchImport({ db, company, uid, month, employees, records, entries, header, busy, onSaving, onLink }) {
+export default function PayrollBatchImport({ db, company, uid, month, employees, records, entries, header, busy, onSaving, onLink, customFields }) {
   const [excluded, setExcluded] = useState({});
   const [drafts, setDrafts] = useState({});
   const [confirming, setConfirming] = useState(false);
   const [saved, setSaved] = useState({});
   const [failed, setFailed] = useState({});
   const [status, setStatus] = useState('');
-  const planned = entries.map(entry => planPayrollImport(entry, records[`${entry.employee?.id}_${month}`], drafts[entry.index]));
+  const fields = payrollBatchFields(customFields);
+  const planned = entries.map(entry => planPayrollImport(entry, records[`${entry.employee?.id}_${month}`], drafts[entry.index], customFields));
   const waitingForRevision = entry => (saved[entry.employee?.id] ?? 0) > entry.revision;
   const isReady = entry => !entry.blocked && entry.changes.length > 0 && !waitingForRevision(entry);
   const selected = planned.filter(entry => isReady(entry) && !excluded[entry.index]);
@@ -51,7 +52,8 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
             completed[employee.id] = group[index].revision + 1;
             count += 1;
           } else {
-            failures[row] = item.reason?.message === 'payroll-revision-conflict'
+            failures[row] = item.reason?.message === 'payroll-removed' ? 'Apuração excluída. Restaure antes de importar.'
+              : item.reason?.message === 'payroll-revision-conflict'
               ? 'Apuração alterada por outra pessoa. Revise os valores antes de tentar de novo.'
               : 'Falha ao gravar. Confira a conexão e a permissão de RH.';
           }
@@ -103,7 +105,7 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
             ? entry.revision ? 'Atualizar apuração' : 'Criar apuração'
             : applied ? 'Gravada' : 'Sem alterações');
           const draft = drafts[entry.index] ?? {};
-          const editable = payrollFields.filter(([key]) => Object.hasOwn(entry.valuesFromFile, key) ||
+          const editable = fields.filter(([key]) => Object.hasOwn(entry.valuesFromFile, key) ||
             entry.pendingFields.has(key) || Object.hasOwn(draft, key));
           const totals = entry.totalsDifferences;
           return <tr key={entry.index} className="border-t border-slate-200 align-top dark:border-slate-700">
@@ -140,7 +142,7 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
                   const original = entry.valuesFromFile[key];
                   const unresolved = entry.pendingFields.has(key);
                   return <label key={key} className="block min-w-0 space-y-1">
-                    <span className="block font-medium">{payrollDisplayLabel(key, label, group)}</span>
+                    <span className="block font-medium">{payrollDisplayLabel(key, payrollBatchFieldLabel(key, label), group)}</span>
                     <span className="block text-xs">Salvo {previous || 'em branco'} · Arquivo {original ?? (unresolved ? 'inválido' : 'em branco')}</span>
                     <input className={`${control} block w-full`} inputMode="decimal" aria-label={`${label} para ${name}`}
                       value={draft[key] ?? (unresolved ? '' : original ?? '')} disabled={busy || waitingForRevision(entry)} aria-invalid={unresolved}
@@ -159,8 +161,8 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
                       if (key) editRubric(entry.index, key, entry.values[key] ?? '');
                     }}>
                     <option value="">Selecione a rubrica</option>
-                    {payrollFields.filter(([key]) => !editable.some(([field]) => key === field))
-                      .map(([key, label, group]) => <option key={key} value={key}>{payrollDisplayLabel(key, label, group)}</option>)}
+                    {fields.filter(([key]) => !editable.some(([field]) => key === field))
+                      .map(([key, label, group]) => <option key={key} value={key}>{payrollDisplayLabel(key, payrollBatchFieldLabel(key, label), group)}</option>)}
                   </select>
                 </label>
               </details>

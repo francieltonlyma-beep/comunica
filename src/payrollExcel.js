@@ -9,18 +9,21 @@ const groupLabels = {
 
 export const accountingPayrollFields = payrollFields.filter(([, , group]) => group !== 'payment' && group !== 'outside');
 
-export function payrollWorkbook(month, employees, records, { companyName, accountingOnly = false, accountingFields } = {}) {
+export const accountingPayrollCatalog = (customFields = []) => [...accountingPayrollFields, ...customFields];
+
+export function payrollWorkbook(month, employees, records, { companyName, accountingOnly = false, accountingFields, customFields = [] } = {}) {
   const period = month.split('-').reverse().join('/');
   const chosen = accountingOnly && Array.isArray(accountingFields) ? new Set(accountingFields) : null;
+  const accountingCatalog = accountingPayrollCatalog(customFields);
   const exportedFields = accountingOnly
-    ? accountingPayrollFields.filter(([key]) => !chosen || chosen.has(key))
-    : payrollFields;
+    ? accountingCatalog.filter(([key]) => !chosen || chosen.has(key))
+    : [...payrollFields, ...customFields];
   if (chosen && !exportedFields.length) throw new Error('no-accounting-fields');
-  const partial = accountingOnly && exportedFields.length !== accountingPayrollFields.length;
+  const partial = accountingOnly && exportedFields.length !== accountingCatalog.length;
   const context = [companyName, `Competência ${period}`, partial && 'Seleção parcial de rubricas'].filter(Boolean).join('  |  ');
   const saved = employees.flatMap(employee => {
     const record = records[`${employee.id}_${month}`];
-    if (!record) return [];
+    if (!record || record.removed) return [];
     const totals = payrollTotals(record.values);
     return [{ employee, record, totals, outside: payrollOutsideTotals(record.values, totals) }];
   });

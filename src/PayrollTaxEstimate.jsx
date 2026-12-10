@@ -26,7 +26,7 @@ function validParameter(key, value) {
   return parsePayrollAmount(value) !== '';
 }
 
-export default function PayrollTaxEstimate({ month, values, gross, onApply }) {
+export default function PayrollTaxEstimate({ month, values, gross, manualBases = false, onApply }) {
   const [draft, setDraft] = useState({});
   const [replace, setReplace] = useState(false);
   const [compareComplement, setCompareComplement] = useState(false);
@@ -57,7 +57,8 @@ export default function PayrollTaxEstimate({ month, values, gross, onApply }) {
     {!hasMonthlyPayrollTaxTable(month) ? <p className="mt-3">Estimativa mensal disponível para as competências de 2026. Para esta competência, informe as rubricas da contabilidade.</p>
       : <div className="mt-3 space-y-3">
         <p>Use as bases do contracheque ou informe os rendimentos com incidência. Revise vínculos simultâneos, férias e 13º com a contabilidade.</p>
-        {Number.isFinite(gross) && gross > 0 && <button type="button" className="rounded-lg border px-3 py-2 font-semibold"
+        {manualBases && <p>Com proventos personalizados, informe separadamente as bases confirmadas pela contabilidade. O Comunica não presume a incidência dessas rubricas.</p>}
+        {!manualBases && Number.isFinite(gross) && gross > 0 && <button type="button" className="rounded-lg border px-3 py-2 font-semibold"
           onClick={() => {
             const base = gross.toFixed(2);
             setDraft(current => ({ ...current, inssBase: base, fgtsBase: base, taxable: base, irrfBase: '' }));

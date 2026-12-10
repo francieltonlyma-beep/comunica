@@ -27,3 +27,21 @@ test('revisões registram mudanças reais e mantêm a compatibilidade com lança
   assert.deepEqual(payrollRevisionChanges(previous, saved).map(({ key, before, after }) => [key, before, after]),
     [['inss', 20000, null], ['fgts', 16000, 16412]]);
 });
+
+test('rubricas personalizadas somam pelo seu tipo sem usar referências no valor da folha', async () => {
+  const { emptyPayroll, payrollTotals, payrollPaymentTotals, payrollValuesForSave, validPayroll } = await import('../src/payrollModel.js');
+  const { buildPayrollReferences } = await import('../src/payrollReferences.js');
+  const extra = 'custom_earning_' + 'f'.repeat(32);
+  const discount = 'custom_deduction_' + 'd'.repeat(32);
+  const charge = 'custom_employer_' + 'e'.repeat(32);
+  const values = { ...emptyPayroll, base: '1000', [extra]: '150.01', [discount]: '40.10', [charge]: '25' };
+  const { references, invalid } = buildPayrollReferences({ [extra]: { unit: 'days', value: '2' } });
+  assert.deepEqual(references, { [extra]: 'days:2' });
+  assert.deepEqual(invalid, []);
+  assert.equal(validPayroll(values), true);
+  assert.equal(validPayroll({ ...values, [extra]: '-1' }), false);
+  assert.deepEqual(payrollTotals(values), { gross: 1150.01, deductions: 40.1, net: 1109.91, employer: 25, totalCost: 1175.01, taxes: 0 });
+  assert.equal(payrollPaymentTotals(values).sections.find(row => row.key === 'paymentInside').due, 110991);
+  assert.equal(payrollValuesForSave(values, { ...emptyPayroll, base: '1000' })[extra], '150.01');
+  assert.equal(payrollValuesForSave(values, { ...values, [extra]: '' })[extra], undefined);
+});

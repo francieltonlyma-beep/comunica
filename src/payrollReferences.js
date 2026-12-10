@@ -1,4 +1,4 @@
-import { payrollFields } from './payrollModel.js';
+import { customPayrollGroup, payrollFields } from './payrollModel.js';
 
 export const payrollReferenceUnits = {
   days: 'dias', hours: 'horas', minutes: 'minutos', percent: '%', money: 'R$',
@@ -19,7 +19,7 @@ export function buildPayrollReferences(drafts) {
     const value = draft.value.trim().replace(',', '.');
     if (!value) continue;
     const next = `${draft.unit}:${value}`;
-    if (!labels.has(key) || !decodePayrollReference(next)) invalid.push(labels.get(key) || key);
+    if ((!labels.has(key) && !customPayrollGroup(key)) || !decodePayrollReference(next)) invalid.push(labels.get(key) || key);
     else references[key] = next;
   }
   return { references, invalid };
@@ -28,12 +28,14 @@ export function buildPayrollReferences(drafts) {
 export function payrollReferenceDrafts(references) {
   return Object.fromEntries(Object.entries(references ?? {}).flatMap(([key, raw]) => {
     const draft = decodePayrollReference(raw);
-    return labels.has(key) && draft ? [[key, draft]] : [];
+    return (labels.has(key) || customPayrollGroup(key)) && draft ? [[key, draft]] : [];
   }));
 }
 
-export function payrollReferenceChanges(before, after) {
-  return payrollReferenceFields.flatMap(([key, label]) => before?.[key] === after?.[key] ? [] :
+export function payrollReferenceChanges(before, after, customFields = []) {
+  const named = new Map(customFields.map(([key, label]) => [key, label]));
+  const keys = new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})].filter(customPayrollGroup));
+  return [...payrollReferenceFields, ...Array.from(keys, key => [key, named.get(key) ?? 'Rubrica personalizada'])].flatMap(([key, label]) => before?.[key] === after?.[key] ? [] :
     [{ key, label: `${label} (referência)`, before: before?.[key], after: after?.[key] }]);
 }
 

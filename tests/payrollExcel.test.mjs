@@ -82,3 +82,47 @@ test('rejeita seleção contábil vazia ou com apenas rubricas internas', () => 
   const workbook = payrollWorkbook('2026-10', employees, records, { accountingFields: ['base'] });
   assert(workbook.some(item => item.sheet === 'Rateio'));
 });
+
+test('exclui a apuração retirada de qualquer Excel da competência', async () => {
+  const data = { ...records, 'one_2026-10': { ...records['one_2026-10'], removed: true } };
+  for (const accountingOnly of [true, false]) {
+    const workbook = payrollWorkbook('2026-10', employees, data, { accountingOnly });
+    const reopened = await readExcel(await writeExcel(workbook, reportExcelOptions).toBuffer());
+    assert.equal(reopened[0].data[6][1], 0);
+    assert.ok(reopened.every(sheet => sheet.data.every(row => !row.includes('Ana'))));
+  }
+});
+test('rubricas personalizadas integram o catálogo contábil e respeitam a seleção em cada aba', async () => {
+  const bonus = 'custom_earning_' + '1'.repeat(32);
+  const discount = 'custom_deduction_' + '2'.repeat(32);
+  const cost = 'custom_employer_' + '3'.repeat(32);
+  const customFields = [[bonus, 'Prêmio de plantão', 'earning'], [discount, 'Desconto conveniado', 'deduction'],
+    [cost, 'Encargo específico', 'employer']];
+  const customRecords = { ...records, 'one_2026-10': { ...records['one_2026-10'],
+    values: { ...records['one_2026-10'].values, [bonus]: '150', [discount]: '60', [cost]: '22' },
+    references: { [bonus]: 'hours:3', [discount]: 'percent:4' },
+  } };
+  const selected = payrollWorkbook('2026-10', employees, customRecords,
+    { accountingOnly: true, accountingFields: [bonus], customFields });
+  const reopened = await readExcel(await writeExcel(selected, reportExcelOptions).toBuffer());
+  assert.deepEqual(reopened.map(item => item.sheet), ['Visão geral', 'Identificação', 'Rubricas', 'Referências', 'Dados para importação']);
+  assert.deepEqual(reopened[2].data[6], ['Ana', 'Provento', 'Prêmio de plantão', 150, '2026-10', 'one', 'C']);
+  assert.deepEqual(reopened[3].data[6], ['Ana', 'Prêmio de plantão', 'C', 3, 'horas', '2026-10', 'one']);
+  assert.deepEqual(reopened[4].data[5], ['Colaborador', 'ID do colaborador', 'Competência', 'Prêmio de plantão']);
+  assert.deepEqual(reopened[4].data[6], ['Ana', 'one', '2026-10', 150]);
+  assert(!JSON.stringify(reopened).includes('Desconto conveniado'));
+  assert(!JSON.stringify(reopened).includes('Encargo específico'));
+
+  const readWorkbook = async options => readExcel(await writeExcel(
+    payrollWorkbook('2026-10', employees, customRecords, { ...options, customFields }), reportExcelOptions).toBuffer());
+  const full = await readWorkbook({ accountingOnly: true });
+  const internal = await readWorkbook({});
+  const customDetails = [['Prêmio de plantão', 'C'], ['Desconto conveniado', 'D'], ['Encargo específico', null]];
+  for (const reports of [full, internal]) {
+    const details = reports.find(item => item.sheet === 'Rubricas');
+    assert.deepEqual(details.data.slice(-3).map(row => [row[2], row[6]]), customDetails);
+    assert.deepEqual(reports.at(-1).data[5].slice(-3), customFields.map(([, label]) => label));
+  }
+  assert(!full.some(item => item.sheet === 'Rateio'));
+  assert(internal.some(item => item.sheet === 'Rateio'));
+});
