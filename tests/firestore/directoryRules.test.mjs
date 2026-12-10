@@ -90,7 +90,6 @@ try {
     const db = ctx.firestore();
     await setDoc(doc(db,demoPath),{platformDemo:true,demoExpiresAt:Date.now()+60000});
     await setDoc(doc(db,demoPath,'users',guestId),{id:guestId,isAdmin:true});
-    await setDoc(doc(db,demoPath,'users','demo-other'),{id:'demo-other',isAdmin:true});
   });
   const guestAnnouncement = doc(guest,demoPath,'announcements','guest-post');
   await assertSucceeds(setDoc(guestAnnouncement,{title:'Aviso de demonstração'}));
