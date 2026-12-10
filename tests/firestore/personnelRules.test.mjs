@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { savePayrollRevision } from '../../src/payrollPersistence.js';
+import { savePayrollRevision, setPayrollRemoved } from '../../src/payrollPersistence.js';
 import { emptyPayroll } from '../../src/payrollModel.js';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
@@ -253,6 +253,56 @@ try {
   await assertFails(savePreset('hr', { field: 'inss' }, 'payrollEmployeeParameters/person/presets/inss_2026-10-01'));
   await assertFails(getDoc(ref(client('general'), presetPath)));
   await assertFails(getDoc(ref(client('hr', 'other'), presetPath)));
+  const november = 'payrollCycles/person_2026-11';
+  const removal = { db: client('hr'), company, uid: 'hr', person: 'person', month: '2026-11', baseRevision: 1, removed: true };
+  await assertFails(setPayrollRemoved({ ...removal, db: client('general'), uid: 'general' }));
+  await assertFails(deleteDoc(ref(client('hr'), november)));
+  await assert.rejects(setPayrollRemoved({ ...removal, baseRevision: 0 }), /payroll-revision-conflict/);
+  await assertSucceeds(setPayrollRemoved(removal));
+  const archived = (await getDoc(ref(client('hr'), november))).data();
+  assert.equal(archived.removed, true);
+  assert.equal(archived.revision, 2);
+  assert.equal(archived.updatedBy, 'hr');
+  assert.deepEqual(archived.values, firstImport.data().values);
+  assert.deepEqual((await getDoc(ref(client('hr'), november + '/history/2'))).data(), archived);
+  await assert.rejects(savePayrollRevision({ ...importCycle('hr'), month: '2026-11', baseRevision: 2 }), /payroll-removed/);
+  const illegalRestore = { ...archived, removed: false, values: { ...archived.values, base: '1' }, revision: 3, updatedAt: serverTimestamp() };
+  const restoreDb = client('hr');
+  const invalidRestore = writeBatch(restoreDb);
+  invalidRestore.set(ref(restoreDb, november), illegalRestore);
+  invalidRestore.set(ref(restoreDb, november + '/history/3'), illegalRestore);
+  await assertFails(invalidRestore.commit());
+  await assertSucceeds(setPayrollRemoved({ ...removal, baseRevision: 2, removed: false }));
+  const restored = (await getDoc(ref(client('hr'), november))).data();
+  assert.equal(restored.removed, false);
+  assert.deepEqual(restored.values, archived.values);
+  assert.deepEqual((await getDoc(ref(client('hr'), november + '/history/1'))).data(), firstImport.data());
+  const custom = 'custom_earning_' + '1'.repeat(32);
+  const secondCustom = 'custom_deduction_' + '2'.repeat(32);
+  const catalogPath = key => 'payrollCustomRubrics/' + key;
+  const indexPath = 'payrollCustomRubricIndex/current';
+  function createCustom(uid, key, group, prior = []) {
+    const db = client(uid);
+    const batch = writeBatch(db);
+    batch.set(ref(db, catalogPath(key)), { label: 'Rubrica fictícia', group, updatedBy: uid, updatedAt: serverTimestamp() });
+    batch.set(ref(db, indexPath), { keys: [...prior, key], lastAdded: key, updatedBy: uid, updatedAt: serverTimestamp() });
+    return batch.commit();
+  }
+  const customPayroll = { ...importCycle('hr'), month: '2026-11', baseRevision: 3, values: { ...importValues, [custom]: '45.00' },
+    references: { [custom]: 'hours:3' } };
+  await assertFails(savePayrollRevision(customPayroll));
+  await assertFails(createCustom('general', custom, 'earning'));
+  await assertFails(createCustom('hr', custom, 'deduction'));
+  await assertSucceeds(createCustom('hr', custom, 'earning'));
+  await assertFails(createCustom('hr', secondCustom, 'deduction'));
+  await assertSucceeds(createCustom('hr', secondCustom, 'deduction', [custom]));
+  await assertFails(updateDoc(ref(client('hr'), catalogPath(custom)), { group: 'deduction' }));
+  await assertFails(getDoc(ref(client('general'), catalogPath(custom))));
+  await assertFails(savePayrollRevision({ ...customPayroll, references: { ['custom_earning_' + '3'.repeat(32)]: 'days:1' } }));
+  await assertSucceeds(savePayrollRevision(customPayroll));
+  const customSaved = (await getDoc(ref(client('hr'), november + '/history/4'))).data();
+  assert.equal(customSaved.values[custom], '45.00');
+  assert.equal(customSaved.references[custom], 'hours:3');
   const batchReview = 'payrollBatchReviews/sample';
   const review = uid => ({ key: 'sample', decision: 'reviewed', evidence: '{}', month: '2026-10', person: 'person', note: 'Conferida',
     updatedBy: uid, updatedAt: serverTimestamp() });

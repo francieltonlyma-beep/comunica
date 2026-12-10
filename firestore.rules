@@ -1292,24 +1292,72 @@ service cloud.firestore {
         return amounts.concat(['~']) == (serialized + '#~').split('#')
           && serialized.matches('^(' + amount + '#){' + string(amounts.size() - 1) + '}' + amount + '$');
       }
+      function payrollRubricIndexPath() {
+        return /databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/payrollCustomRubricIndex/current;
+      }
+      function payrollCustomRubricPath(key) {
+        return /databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/payrollCustomRubrics/$(key);
+      }
+      function validPayrollCustomKey(key) {
+        return key is string && key.matches('^custom_(earning|deduction|employer)_[0-9a-f]{32}$');
+      }
+      function knownPayrollCustomKeys(keys) {
+        return keys.size() == 0 || (keys.size() <= 50
+          && get(payrollRubricIndexPath()).data.get('keys', []).hasAll(keys));
+      }
+      function validPayrollCustomRubric(key, d) {
+        return d.keys().hasOnly(['label','group','updatedBy','updatedAt'])
+          && d.group in ['earning','deduction','employer']
+          && key.matches('^custom_' + d.group + '_[0-9a-f]{32}$')
+          && d.label is string && d.label.size() > 0 && d.label.size() <= 80 && d.label.matches('.*[^ ].*')
+          && d.updatedBy == request.auth.uid && d.updatedAt == request.time
+          && getAfter(payrollRubricIndexPath()).data.lastAdded == key
+          && getAfter(payrollRubricIndexPath()).data.updatedAt == request.time;
+      }
+      function validPayrollRubricIndex(d) {
+        let prior = resource == null ? [] : resource.data.get('keys', []);
+        return d.keys().hasOnly(['keys','lastAdded','updatedBy','updatedAt'])
+          && validPayrollCustomKey(d.lastAdded) && d.get('keys', null) is list
+          && d.get('keys', []).size() == prior.size() + 1 && d.get('keys', []).size() <= 50
+          && d.get('keys', []).hasAll(prior) && d.get('keys', []).hasAny([d.lastAdded]) && !prior.hasAny([d.lastAdded])
+          && !exists(payrollCustomRubricPath(d.lastAdded))
+          && existsAfter(payrollCustomRubricPath(d.lastAdded))
+          && d.updatedBy == request.auth.uid && d.updatedAt == request.time;
+      }
+      match /payrollCustomRubricIndex/{key} {
+        allow get: if key == 'current' && personnelAccess(true);
+        allow create, update: if key == 'current' && personnelAccess(true) && validPayrollRubricIndex(request.resource.data);
+      }
+      match /payrollCustomRubrics/{key} {
+        allow read: if personnelAccess(true);
+        allow create: if personnelAccess(true) && validPayrollCustomRubric(key, request.resource.data);
+      }
       function validPayrollReferences(references) {
         let entries = references.values();
         let serialized = entries.join('#');
         let reference = '(days|hours|minutes|percent|money):(0|[1-9][0-9]{0,7})([.][0-9]{1,2})?';
-        return references.keys().hasOnly(['base','functionBonus','cashBonus','hazard','night','sunday','workedDayOff','holiday','attendance','commission','salesBonus','award','supplement','unregisteredDays','otherEarning','absence','cashDifference','transport','union','health','alimony','purchases','pharmacy','credit','advance','advanceOutside','inss','irrf','otherDeduction','fgts','employerInss','thirteenth','vacation','otherEmployer','overtime50','overtime100','overtimeOther','weeklyRest','vacationPay','vacationThird','thirteenthPay','foodDeduction'])
+        return knownPayrollCustomKeys(references.keys().removeAll(['base','functionBonus','cashBonus','hazard','night','sunday','workedDayOff','holiday','attendance','commission','salesBonus','award','supplement','unregisteredDays','otherEarning','absence','cashDifference','transport','union','health','alimony','purchases','pharmacy','credit','advance','advanceOutside','inss','irrf','otherDeduction','fgts','employerInss','thirteenth','vacation','otherEmployer','overtime50','overtime100','overtimeOther','weeklyRest','vacationPay','vacationThird','thirteenthPay','foodDeduction']))
           && (entries.size() == 0 || (entries.concat(['~']) == (serialized + '#~').split('#')
             && serialized.matches('^(' + reference + '#){' + string(entries.size() - 1) + '}' + reference + '$')));
+      }
+      // Reversible removal of a payroll revision; retain every original accounting field.
+      function validPayrollRemoval(d) {
+        let removed = d.get('removed', false);
+        return removed is bool && (resource == null ? !removed :
+          (resource.data.get('removed', false) == removed
+            ? !removed
+            : d.diff(resource.data).affectedKeys().hasOnly(['removed','revision','updatedBy','updatedAt'])));
       }
       function validPayrollCycle(d, employee, period) {
         let values = d.values;
         let changeReason = d.get('changeReason', '');
-        return d.keys().hasOnly(['person','month','values','references','note','changeReason','revision','updatedBy','updatedAt'])
+        return d.keys().hasOnly(['person','month','values','references','note','changeReason','revision','updatedBy','updatedAt','removed'])
           && d.person == employee && d.month == period
           && period.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')
           && exists(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(employee))
           && d.note is string && d.note.size() <= 1500
           && changeReason is string && changeReason.size() <= 1500
-          && values is map && values.keys().hasOnly(['base','functionBonus','cashBonus','hazard','night','sunday','workedDayOff','holiday','attendance','commission','salesBonus','award','supplement','unregisteredDays','otherEarning','absence','cashDifference','transport','union','health','alimony','purchases','pharmacy','credit','advance','advanceOutside','inss','irrf','otherDeduction','fgts','employerInss','thirteenth','vacation','otherEmployer','overtime50','overtime100','overtimeOther','weeklyRest','vacationPay','vacationThird','thirteenthPay','foodDeduction','inssBase','fgtsBase','irrfBase','outsideBase','outsidePay','outsideAdvance','outsideDeduction','advanceBank','advanceCash','advanceOutsideBank','advanceOutsideCash','paymentBank','paymentCash','paymentOutsideBank','paymentOutsideCash'])
+          && values is map && knownPayrollCustomKeys(values.keys().removeAll(['base','functionBonus','cashBonus','hazard','night','sunday','workedDayOff','holiday','attendance','commission','salesBonus','award','supplement','unregisteredDays','otherEarning','absence','cashDifference','transport','union','health','alimony','purchases','pharmacy','credit','advance','advanceOutside','inss','irrf','otherDeduction','fgts','employerInss','thirteenth','vacation','otherEmployer','overtime50','overtime100','overtimeOther','weeklyRest','vacationPay','vacationThird','thirteenthPay','foodDeduction','inssBase','fgtsBase','irrfBase','outsideBase','outsidePay','outsideAdvance','outsideDeduction','advanceBank','advanceCash','advanceOutsideBank','advanceOutsideCash','paymentBank','paymentCash','paymentOutsideBank','paymentOutsideCash']))
           && values.keys().hasAll(['base','functionBonus','cashBonus','hazard','night','sunday','workedDayOff','holiday','attendance','commission','salesBonus','award','supplement','unregisteredDays','otherEarning','absence','cashDifference','transport','union','health','alimony','purchases','pharmacy','credit','advance','advanceOutside','inss','irrf','otherDeduction','fgts','employerInss','thirteenth','vacation','otherEmployer'])
           && payrollAmounts(values)
           && d.get('references', {}) is map && validPayrollReferences(d.get('references', {}))
@@ -1371,6 +1419,7 @@ service cloud.firestore {
         allow create, update: if personnelAccess(true)
           && cycleId == request.resource.data.person + '_' + request.resource.data.month
           && validPayrollCycle(request.resource.data, request.resource.data.person, request.resource.data.month)
+          && validPayrollRemoval(request.resource.data)
           && getAfter(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/payrollCycles/$(cycleId)/history/$(string(request.resource.data.revision))).data == request.resource.data;
         match /history/{revision} {
           allow read: if personnelAccess(true);

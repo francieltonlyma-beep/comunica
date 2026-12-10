@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { accountingPayrollFields } from './payrollExcel.js';
+import { accountingPayrollCatalog } from './payrollExcel.js';
 import { payrollLabelKey } from './payrollImport.js';
 import { payrollDisplayLabel } from './payrollModel.js';
 
@@ -7,21 +7,27 @@ const groups = [
   ['earning', 'Proventos'], ['deduction', 'Descontos'],
   ['employer', 'Encargos e provisões'], ['reference', 'Bases de cálculo'],
 ];
-const defaultSelection = accountingPayrollFields.map(([key]) => key);
 const control = 'rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold disabled:opacity-50 dark:border-slate-600';
 const field = 'w-full rounded-lg border border-slate-300 bg-white p-2 text-sm text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-white';
 
-export default function PayrollAccountingExport({ disabled, onExport }) {
+export default function PayrollAccountingExport({ disabled, onExport, customFields }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
-  const [selected, setSelected] = useState(defaultSelection);
+  // null tracks the complete catalog, including asynchronously loaded rubrics.
+  const [selection, setSelection] = useState(null);
+  const catalog = accountingPayrollCatalog(customFields);
+  const defaultSelection = catalog.map(([key]) => key);
+  const selected = selection === null ? defaultSelection : defaultSelection.filter(key => selection.includes(key));
   const term = payrollLabelKey(search);
-  const visible = accountingPayrollFields.filter(([key, label, group]) =>
+  const visible = catalog.filter(([key, label, group]) =>
     !term || payrollLabelKey(payrollDisplayLabel(key, label, group)).includes(term));
   const exportable = selected.length > 0 && !disabled;
 
   function toggle(key) {
-    setSelected(current => current.includes(key) ? current.filter(item => item !== key) : [...current, key]);
+    setSelection(current => {
+      const keys = current ?? defaultSelection;
+      return keys.includes(key) ? keys.filter(item => item !== key) : [...keys, key];
+    });
   }
 
   async function download() {
@@ -43,8 +49,8 @@ export default function PayrollAccountingExport({ disabled, onExport }) {
           onChange={event => setSearch(event.target.value)} />
       </label>
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={control} onClick={() => setSelected(defaultSelection)}>Selecionar todas</button>
-        <button type="button" className={control} onClick={() => setSelected([])}>Limpar seleção</button>
+        <button type="button" className={control} onClick={() => setSelection(null)}>Selecionar todas</button>
+        <button type="button" className={control} onClick={() => setSelection([])}>Limpar seleção</button>
       </div>
       <div className="max-h-60 space-y-3 overflow-auto">
         {groups.map(([kind, heading]) => {

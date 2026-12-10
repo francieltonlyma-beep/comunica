@@ -43,6 +43,9 @@ const additionalPayrollFields = [
 
 export const payrollFields = [...originalPayrollFields, ...additionalPayrollFields];
 
+const customKeyPattern = /^custom_(earning|deduction|employer)_[0-9a-f]{32}$/;
+export const customPayrollGroup = key => customKeyPattern.exec(key)?.[1] || '';
+
 export const payrollPaymentFields = additionalPayrollFields.filter(([, , group]) => group === 'payment');
 
 export function payrollNature(key, group) {
@@ -63,7 +66,13 @@ export const emptyPayroll = Object.fromEntries(payrollFields.map(([key]) => [key
 export function payrollTotals(values) {
   const cents = value => Math.round(Number(value || 0) * 100);
   const sum = kind => payrollFields.filter(([, , group]) => group === kind).reduce((total, [key]) => total + cents(values[key]), 0);
-  const gross = sum('earning'), deductions = sum('deduction'), employer = sum('employer');
+  const custom = { earning: 0, deduction: 0, employer: 0 };
+  for (const [key, value] of Object.entries(values)) {
+    const group = customPayrollGroup(key);
+    if (group) custom[group] += cents(value);
+  }
+  const gross = sum('earning') + custom.earning, deductions = sum('deduction') + custom.deduction,
+    employer = sum('employer') + custom.employer;
   return { gross: gross / 100, deductions: deductions / 100, net: (gross - deductions) / 100,
     employer: employer / 100, totalCost: (gross + employer) / 100,
     taxes: ['inss', 'irrf', 'fgts', 'employerInss'].reduce((n, key) => n + cents(values[key]), 0) / 100 };
@@ -106,14 +115,17 @@ export function payrollPaymentTotals(values) {
 }
 
 export function validPayroll(values) {
-  return payrollFields.every(([key]) => values[key] === '' ||
+  const customKeys = Object.keys(values).filter(customPayrollGroup);
+  return customKeys.length <= 50 && [...payrollFields.map(([key]) => key), ...customKeys].every(key => values[key] === '' ||
     (typeof values[key] === 'string' && /^(?:0|[1-9]\d{0,7})(?:\.\d{1,2})?$/.test(values[key]) && Number(values[key]) <= 10000000));
 }
 
 const payrollCents = value => value == null || value === '' ? null : Math.round(Number(value) * 100);
 
-export function payrollRevisionChanges(previous, current) {
-  return payrollFields.flatMap(([key, label]) => {
+export function payrollRevisionChanges(previous, current, customFields = []) {
+  const named = new Map(customFields.map(([key, label]) => [key, label]));
+  const keys = new Set([...Object.keys(previous ?? {}), ...Object.keys(current ?? {})].filter(customPayrollGroup));
+  return [...payrollFields, ...Array.from(keys, key => [key, named.get(key) ?? 'Rubrica personalizada'])].flatMap(([key, label]) => {
     const before = payrollCents(previous?.[key]);
     const after = payrollCents(current?.[key]);
     return before === after ? [] : [{ key, label, before, after }];
@@ -127,6 +139,10 @@ export function payrollValuesForSave(previous, values) {
   for (const [key] of additionalPayrollFields) {
     if (changes.has(key)) saved[key] = values[key];
     else if (previous?.[key] != null) saved[key] = previous[key];
+  }
+  for (const key of new Set([...Object.keys(previous ?? {}), ...Object.keys(values)].filter(customPayrollGroup))) {
+    const value = Object.hasOwn(values, key) ? values[key] : previous[key];
+    if (value !== '' && value != null) saved[key] = value;
   }
   return saved;
 }
