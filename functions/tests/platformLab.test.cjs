@@ -46,3 +46,47 @@ test('laboratory is support-only and resets only its own records and files', {
     await deleteApp(app);
   }
 });
+
+test('demo links are support-managed, temporary and issue no company credentials', {
+  skip: !process.env.FIRESTORE_EMULATOR_HOST,
+}, async () => {
+  const {accessPlatformDemo} = require('../lib/platformDemo');
+  const app = initializeApp({projectId: 'demo-comunica-lab'});
+  const db = getFirestore();
+  const auth = {uid: SUPPORT_UID, token: {isDeveloper: true}};
+  const support = db.doc(`_platformSupport/${SUPPORT_UID}`);
+  const now = 1000;
+  const duration = 72 * 60 * 60 * 1000;
+  const access = (actor, action, token, time = now) => accessPlatformDemo(db, actor, action, token, time);
+  try {
+    await support.set({enabled: false, appId: 'comunica-salvador'});
+    await assert.rejects(access(auth, 'create'), {code: 'permission-denied'});
+    await support.update({enabled: true});
+    await assert.rejects(access(undefined, 'create'), {code: 'permission-denied'});
+    await assert.rejects(access({uid: 'employee', token: {isDeveloper: true}}, 'revoke'), {code: 'permission-denied'});
+    await assert.deepEqual(await access(auth, 'status'), {expiresAt: null});
+    const first = await access(auth, 'create');
+    assert.match(first.token, /^[a-f0-9]{64}$/);
+    assert.equal(first.expiresAt, now + duration);
+    assert.deepEqual(await access(auth, 'status'), {expiresAt: first.expiresAt});
+    assert.deepEqual(await access(undefined, 'visit', first.token), {
+      expiresAt: first.expiresAt,
+      remainingMs: duration,
+    });
+    const stored = await db.doc('_platformDemo/current').get();
+    assert.notEqual(stored.get('digest'), first.token);
+    assert.equal(stored.get('token'), undefined);
+    await assert.rejects(access(undefined, 'visit', 'invalid'), {code: 'invalid-argument'});
+    await assert.rejects(access(undefined, 'visit', 'a'.repeat(64)), {code: 'permission-denied'});
+    await assert.rejects(access(undefined, 'visit', first.token, first.expiresAt), {code: 'permission-denied'});
+
+    const second = await access(auth, 'create');
+    await assert.rejects(access(undefined, 'visit', first.token), {code: 'permission-denied'});
+    assert.equal((await access(undefined, 'visit', second.token)).expiresAt, second.expiresAt);
+    await access(auth, 'revoke');
+    await assert.rejects(access(undefined, 'visit', second.token), {code: 'permission-denied'});
+    assert.deepEqual(await access(auth, 'status'), {expiresAt: null});
+  } finally {
+    await deleteApp(app);
+  }
+});

@@ -28,6 +28,7 @@ import {listPublicVacancies, saveCandidateProfile, getCandidateApplication, getC
 import {randomUUID} from 'node:crypto';
 import {getPublicCompany, submitPublicReport, getPublicReportStatus, listPrivateReports, updatePrivateReport, deletePrivateReport, deleteConfirmedTestReport} from './whistleblowing';
 import {managePlatformLab} from './platformLab';
+import {accessPlatformDemo} from './platformDemo';
 import {maintainPlatformRecord} from './platformRecordMaintenance';
 import {getPlatformCompanyHealth} from './platformCompanyHealth';
 import {submitSalesLead} from './salesLeads';
@@ -145,6 +146,9 @@ export const deleteConfirmedWhistleblowingTest = onCall({invoker: 'public', maxI
 
 export const platformLab = onCall({invoker: 'public', maxInstances: 1, concurrency: 1, timeoutSeconds: 300}, async request =>
   managePlatformLab(request.auth, request.data?.action));
+
+export const platformDemo = onCall({invoker: 'public', maxInstances: 3, timeoutSeconds: 15}, request =>
+  accessPlatformDemo(getFirestore(), request.auth, request.data?.action, request.data?.token));
 
 export const platformRecordMaintenance = onCall({invoker: 'public', maxInstances: 1}, async request =>
   maintainPlatformRecord(getFirestore(), request.auth, request.data || {}));
