@@ -1,4 +1,4 @@
-import { payrollFields, payrollNature, payrollOutsideTotals, payrollPaymentTotals, payrollTotals } from './payrollModel.js';
+import { payrollBalanceLabels, payrollBalances, payrollFields, payrollNature, payrollOutsideTotals, payrollPaymentTotals, payrollTotals } from './payrollModel.js';
 import { decodePayrollReference, payrollReferenceUnits } from './payrollReferences.js';
 import { reportCurrency as money, reportOverview, reportTable } from './reportWorkbook.js';
 
@@ -25,7 +25,8 @@ export function payrollWorkbook(month, employees, records, { companyName, accoun
     const record = records[`${employee.id}_${month}`];
     if (!record || record.removed) return [];
     const totals = payrollTotals(record.values);
-    return [{ employee, record, totals, outside: payrollOutsideTotals(record.values, totals) }];
+    const outside = payrollOutsideTotals(record.values, totals);
+    return [{ employee, record, totals, outside, balances: payrollBalances(record.values, totals, outside) }];
   });
   const total = (group, key) => money(saved.reduce((sum, item) => sum + Math.round(item[group][key] * 100), 0) / 100);
 
@@ -51,27 +52,28 @@ export function payrollWorkbook(month, employees, records, { companyName, accoun
     reportOverview({ title: 'Apuração mensal da folha', context, groups: [
       { label: 'Folha apurada', metrics: [
         [['Colaboradores com apuração', saved.length], ['Bruto da folha', total('totals', 'gross')]],
-        [['Descontos da folha', total('totals', 'deductions')], ['Líquido da folha', total('totals', 'net')]],
+        [['Descontos da folha', total('totals', 'deductions')], [accountingOnly ? 'Líquido da folha' : payrollBalanceLabels.payrollNet, total('totals', 'net')]],
         [['Encargos e provisões', total('totals', 'employer')], ['Custo estimado da folha', total('totals', 'totalCost')]],
       ] },
       ...(!accountingOnly ? [{ label: 'Complementos e fechamento', metrics: [
         [['Complementos fora da folha', total('outside', 'complement')], ['Adiantamentos do complemento', total('outside', 'advance')]],
-        [['Descontos do complemento', total('outside', 'deduction')], ['Saldo do complemento', total('outside', 'balance')]],
-        [['Total a pagar', total('outside', 'totalPayable')], ['Custo com complementos', total('outside', 'costWithComplement')]],
+        [['Descontos do complemento', total('outside', 'deduction')], ['Custo com complementos', total('outside', 'costWithComplement')]],
+        [[payrollBalanceLabels.outsideBalance, total('balances', 'outsideBalance')], [payrollBalanceLabels.combined, total('balances', 'combined')]],
       ] }] : []),
     ] }),
     reportTable({ name: 'Resumo', title: 'Resumo por colaborador', context,
-      headers: ['Colaborador', 'Bruto (C)', 'Descontos (D)', 'Líquido estimado', ...(!accountingOnly ? ['Total a pagar'] : []), 'Encargos e provisões', 'Custo estimado'],
-      widths: [39, 17, 17, 19, ...(!accountingOnly ? [19] : []), 22, 19],
-      emphasis: accountingOnly ? [3] : [3, 4],
-      rows: saved.map(({ employee, totals, outside }) => [
+      headers: ['Colaborador', 'Bruto (C)', 'Descontos (D)', accountingOnly ? 'Líquido estimado' : payrollBalanceLabels.payrollNet,
+        ...(!accountingOnly ? [payrollBalanceLabels.outsideBalance, payrollBalanceLabels.combined] : []), 'Encargos e provisões', 'Custo estimado'],
+      widths: [39, 17, 17, 22, ...(!accountingOnly ? [19, 22] : []), 22, 19],
+      emphasis: accountingOnly ? [3] : [3, 4, 5],
+      rows: saved.map(({ employee, totals, balances }) => [
         employee.name, money(totals.gross), money(totals.deductions), money(totals.net),
-        ...(!accountingOnly ? [money(outside.totalPayable)] : []), money(totals.employer), money(totals.totalCost),
+        ...(!accountingOnly ? [money(balances.outsideBalance), money(balances.combined)] : []), money(totals.employer), money(totals.totalCost),
       ]),
     }),
     ]),
     ...(!accountingOnly ? [reportTable({ name: 'Complementos', title: 'Complementos fora do contracheque', context,
-      headers: ['Colaborador', 'Complemento (C)', 'Adiantamento (D)', 'Descontos (D)', 'Saldo do complemento', 'Total a pagar', 'Custo com complemento'],
+      headers: ['Colaborador', 'Complemento (C)', 'Adiantamento (D)', 'Descontos (D)', payrollBalanceLabels.outsideBalance, payrollBalanceLabels.combined, 'Custo com complemento'],
       widths: [39, 17, 18, 17, 22, 19, 24],
       emphasis: [4, 5],
       rows: saved.map(({ employee, outside }) => [

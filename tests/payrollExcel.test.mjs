@@ -26,15 +26,16 @@ test('exporta Excel identificado com a marca, os totais, os complementos e a tri
   }
   assert.deepEqual(overview[6].slice(0, 2), ['Colaboradores com apuração', 1]);
   assert.equal(summary.length, 7);
-  assert.deepEqual(summary[6], ['Ana', 2000.10, 20.05, 1980.05, 2080.05, 160.01, 2160.11]);
+  assert.deepEqual(summary[5].slice(3, 6), ['Saldo líquido da folha', 'Saldo por fora', 'Saldo total a pagar']);
+  assert.deepEqual(summary[6], ['Ana', 2000.10, 20.05, 1980.05, 100, 2080.05, 160.01, 2160.11]);
   assert.deepEqual(complements[6], ['Ana', 150, 50, 0, 100, 2080.05, 2310.11]);
   assert.deepEqual(details.slice(6).map(row => row[2]), ['Salário-base', 'Farmácia', 'FGTS', 'Complemento fora do contracheque', 'Adiantamento do complemento']);
-  assert.deepEqual(allocation[8], ['Ana', 'Líquido da folha', 1900, null, 1900, 1980.05, 80.05]);
-  assert.deepEqual(allocation[9], ['Ana', 'Saldo fora da folha', null, 80, 80, 100, 20]);
+  assert.deepEqual(allocation[8], ['Ana', 'Saldo líquido da folha', 1900, null, 1900, 1980.05, 80.05]);
+  assert.deepEqual(allocation[9], ['Ana', 'Saldo por fora', null, 80, 80, 100, 20]);
   assert.deepEqual(details.slice(6).map(row => row[6]), ['C', 'D', null, 'C', 'D']);
   assert.deepEqual(audit[6], ['Ana', 2, 'Conferido', '2026-10', 'one']);
   assert.equal(workbook[1].data[5][0].textColor, '#FFFFFF');
-  assert.equal(workbook[1].reportFilter, 'A6:G7');
+  assert.equal(workbook[1].reportFilter, 'A6:H7');
 });
 
 test('a aba técnica permite reimportar em lote as rubricas originais', async () => {
@@ -56,6 +57,9 @@ test('o arquivo contábil contém só as rubricas da folha e seus totais', async
   assert.deepEqual(reopened[1].data[6], ['Ana', 2000.10, 20.05, 1980.05, 160.01, 2160.11]);
   assert(!JSON.stringify(reopened).includes('Complemento fora do contracheque'));
   assert(!JSON.stringify(reopened).includes('Pagamento em banco/Pix'));
+  assert(!JSON.stringify(reopened).includes('Saldo por fora'));
+  assert(!JSON.stringify(reopened).includes('Saldo total a pagar'));
+  assert(!JSON.stringify(reopened).includes('2080.05'));
 });
 
 test('a exportação parcial limita as rubricas e referências e não expõe os totais completos', async () => {

@@ -357,3 +357,24 @@ test('importar valor ou revisar erro de rubrica personalizada não altera outras
   assert.deepEqual(resolved.changes.map(change => change.key), [bonus]);
   assert.deepEqual(previous.references, { [bonus]: 'days:2' });
 });
+
+test('saldo oficial, por fora e combinado são distintos e a conferência só usa o oficial', async () => {
+  const { payrollBalances, payrollPaymentTotals } = await import('../src/payrollModel.js');
+  const { buildBatch, planPayrollImport } = await import('../src/payrollBatch.js');
+  const values = { base: '2000.10', advance: '300.05', inss: '100', outsidePay: '350.10',
+    outsideAdvance: '150.05', outsideDeduction: '20', paymentBank: '1600.05' };
+  const balances = payrollBalances(values);
+  assert.deepEqual(balances, { payrollNet: 1600.05, outsideBalance: 180.05, combined: 1780.1 });
+  const { sections, total } = payrollPaymentTotals(values);
+  assert.equal(sections.find(section => section.key === 'paymentInside').due, 160005);
+  assert.equal(sections.find(section => section.key === 'paymentOutside').due, 18005);
+  assert.equal(total, 160005);
+  const employees = [{ id: 'p', name: 'Pessoa Exemplo' }];
+  const saved = { values, revision: 1 };
+  const [entry] = buildBatch([['Pessoa Exemplo', 1780.10]], ['name', 'net'], employees, { 'p_2026-12': saved }, '2026-12', {});
+  const official = entry.comparison.find(row => row.key === 'net');
+  assert.equal(official.previous, 160005);
+  assert.equal(official.received, 178010);
+  assert.equal(official.status, 'Valor divergente');
+  assert.deepEqual(planPayrollImport(entry, saved).totalsDifferences.map(item => item.projected), [160005]);
+});

@@ -38,3 +38,23 @@ export function savePayrollRevision({ db, company, uid, person, month, baseRevis
     transaction.set(doc(ref, 'history', String(revision)), data);
   });
 }
+
+// Independent transactions retain the existing per-cycle audit and rule checks.
+// Keep concurrency bounded and surface partial results instead of assuming an all-or-nothing write.
+export async function removeSelectedPayroll({ db, company, uid, month, selection }) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error('payroll-invalid-period');
+  const targets = [...new Map(selection.map(target => [target.person, target])).values()];
+  const succeeded = [];
+  const failed = [];
+  for (let offset = 0; offset < targets.length; offset += 4) {
+    const attempted = targets.slice(offset, offset + 4);
+    const results = await Promise.allSettled(attempted.map(({ person, revision }) =>
+      setPayrollRemoved({ db, company, uid, month, person, baseRevision: revision, removed: true })));
+    results.forEach((result, index) => {
+      const { person } = attempted[index];
+      if (result.status === 'fulfilled') succeeded.push({ person, revision: result.value });
+      else failed.push({ person, error: result.reason });
+    });
+  }
+  return { succeeded, failed };
+}

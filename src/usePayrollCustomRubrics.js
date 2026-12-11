@@ -26,16 +26,16 @@ export function normalizeCustomRubricInput(input, fields) {
 }
 
 const catalogField = item => {
-  const { label, group } = item.data();
+  const { label, group, archived } = item.data();
   const keyGroup = customKey.exec(item.id)?.[1];
   return keyGroup && keyGroup === group && typeof label === 'string' && label.trim() && label.length <= 80
-    ? [[item.id, label, group]]
+    ? [{ field: [item.id, label, group], archived: archived === true }]
     : [];
 };
 
 export function usePayrollCustomRubrics({ db, company, uid, enabled }) {
   const scope = `${company}:${uid}`;
-  const [catalog, setCatalog] = useState({ scope: '', fields: [], confirmed: false, error: false });
+  const [catalog, setCatalog] = useState({ scope: '', fields: [], archivedKeys: new Set(), confirmed: false, error: false });
   const write = useRef(null);
   useEffect(() => {
     if (!enabled || !company || !uid) return undefined;
@@ -43,17 +43,21 @@ export function usePayrollCustomRubrics({ db, company, uid, enabled }) {
       collection(db, 'artifacts', 'comunica-salvador', 'public', 'data', 'companies', company, 'payrollCustomRubrics'),
       { includeMetadataChanges: true },
       snapshot => {
-        const fields = snapshot.docs.filter(item => !item.metadata.hasPendingWrites).flatMap(catalogField)
-          .sort((a, b) => a[1].localeCompare(b[1], 'pt-BR'));
-        setCatalog({ scope, fields, confirmed: !snapshot.metadata.fromCache, error: false });
+        const records = snapshot.docs.filter(item => !item.metadata.hasPendingWrites).flatMap(catalogField)
+          .sort((a, b) => a.field[1].localeCompare(b.field[1], 'pt-BR'));
+        const fields = records.map(({ field }) => field);
+        const archivedKeys = new Set(records.filter(record => record.archived).map(({ field }) => field[0]));
+        setCatalog({ scope, fields, archivedKeys, confirmed: !snapshot.metadata.fromCache, error: false });
       },
-      () => setCatalog({ scope, fields: [], confirmed: false, error: true }),
+      () => setCatalog({ scope, fields: [], archivedKeys: new Set(), confirmed: false, error: true }),
     );
   }, [db, company, uid, enabled, scope]);
 
   const current = enabled && catalog.scope === scope && !catalog.error;
   const ready = current && catalog.confirmed;
   const fields = current ? catalog.fields : [];
+  const archivedKeys = current ? catalog.archivedKeys : new Set();
+  const path = ['artifacts', 'comunica-salvador', 'public', 'data', 'companies', company];
 
   async function create(input) {
     if (!ready) throw new Error('custom-rubric-offline');
@@ -61,7 +65,6 @@ export function usePayrollCustomRubrics({ db, company, uid, enabled }) {
     const { label, group } = normalizeCustomRubricInput(input, fields);
     const suffix = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
     const key = `custom_${group}_${suffix}`;
-    const path = ['artifacts', 'comunica-salvador', 'public', 'data', 'companies', company];
     const ref = doc(db, ...path, 'payrollCustomRubrics', key);
     const indexRef = doc(db, ...path, 'payrollCustomRubricIndex', 'current');
     write.current = key;
@@ -73,7 +76,7 @@ export function usePayrollCustomRubrics({ db, company, uid, enabled }) {
         if (keys.length >= maxCustomRubrics) throw new Error('custom-rubric-limit');
         const updatedAt = serverTimestamp();
         transaction.set(ref, { label, group, updatedBy: uid, updatedAt });
-        transaction.set(indexRef, { keys: [...keys, key], lastAdded: key, updatedBy: uid, updatedAt });
+        transaction.set(indexRef, { ...previous, keys: [...keys, key], lastAdded: key, updatedBy: uid, updatedAt });
       });
       return key;
     } finally {
@@ -81,5 +84,33 @@ export function usePayrollCustomRubrics({ db, company, uid, enabled }) {
     }
   }
 
-  return { fields, create, ready, error: enabled && catalog.scope === scope && catalog.error };
+  async function setArchived(key, archived) {
+    if (!ready) throw new Error('custom-rubric-offline');
+    if (write.current) throw new Error('custom-rubric-busy');
+    if (!customKey.test(key) || !fields.some(([id]) => id === key) || typeof archived !== 'boolean') {
+      throw new Error('custom-rubric-not-found');
+    }
+    const ref = doc(db, ...path, 'payrollCustomRubrics', key);
+    const indexRef = doc(db, ...path, 'payrollCustomRubricIndex', 'current');
+    write.current = key;
+    try {
+      await runTransaction(db, async transaction => {
+        const previous = (await transaction.get(ref)).data();
+        const index = (await transaction.get(indexRef)).data();
+        if (!previous || !index?.keys?.includes(key)) throw new Error('custom-rubric-not-found');
+        const priorArchivedKeys = index.archivedKeys ?? [];
+        if (!Array.isArray(priorArchivedKeys)) throw new Error('custom-rubric-invalid-index');
+        if ((previous.archived === true) === archived && priorArchivedKeys.includes(key) === archived) return;
+        const nextArchivedKeys = priorArchivedKeys.filter(id => id !== key);
+        if (archived) nextArchivedKeys.push(key);
+        const updatedAt = serverTimestamp();
+        transaction.update(ref, { archived, updatedBy: uid, updatedAt });
+        transaction.update(indexRef, { archivedKeys: nextArchivedKeys, lastArchived: key, updatedBy: uid, updatedAt });
+      });
+    } finally {
+      write.current = null;
+    }
+  }
+
+  return { fields, archivedKeys, create, setArchived, ready, error: enabled && catalog.scope === scope && catalog.error };
 }

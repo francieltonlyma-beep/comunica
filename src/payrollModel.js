@@ -91,9 +91,20 @@ export function payrollOutsideTotals(values, official = payrollTotals(values)) {
   };
 }
 
+export const payrollBalanceLabels = {
+  payrollNet: 'Saldo líquido da folha',
+  outsideBalance: 'Saldo por fora',
+  combined: 'Saldo total a pagar',
+};
+
+export function payrollBalances(values, official = payrollTotals(values), outside = payrollOutsideTotals(values, official)) {
+  return { payrollNet: official.net, outsideBalance: outside.balance, combined: outside.totalPayable };
+}
+
 export function payrollPaymentTotals(values) {
   const official = payrollTotals(values);
   const outside = payrollOutsideTotals(values, official);
+  const balances = payrollBalances(values, official, outside);
   const amount = value => {
     const cents = payrollCents(value);
     return Number.isFinite(cents) ? cents : null;
@@ -101,8 +112,8 @@ export function payrollPaymentTotals(values) {
   const sections = [
     ['advanceInside', 'Adiantamento da folha', values.advance, ['advanceBank', 'advanceCash']],
     ['advanceOutside', 'Adiantamento fora da folha', values.outsideAdvance, ['advanceOutsideBank', 'advanceOutsideCash']],
-    ['paymentInside', 'Líquido da folha', official.net, ['paymentBank', 'paymentCash']],
-    ['paymentOutside', 'Saldo fora da folha', outside.balance, ['paymentOutsideBank', 'paymentOutsideCash']],
+    ['paymentInside', payrollBalanceLabels.payrollNet, balances.payrollNet, ['paymentBank', 'paymentCash']],
+    ['paymentOutside', payrollBalanceLabels.outsideBalance, balances.outsideBalance, ['paymentOutsideBank', 'paymentOutsideCash']],
   ].map(([key, label, due, [bankKey, cashKey]]) => {
     const bank = amount(values[bankKey]);
     const cash = amount(values[cashKey]);
@@ -111,7 +122,7 @@ export function payrollPaymentTotals(values) {
     return { key, label, bank, cash, allocated, due: dueCents, difference: dueCents == null ? null : dueCents - allocated };
   });
   const total = sections.reduce((sum, item) => sum + item.allocated, 0);
-  return { sections, total };
+  return { sections, total, balances };
 }
 
 export function validPayroll(values) {

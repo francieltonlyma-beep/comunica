@@ -1316,7 +1316,9 @@ service cloud.firestore {
       }
       function validPayrollRubricIndex(d) {
         let prior = resource == null ? [] : resource.data.get('keys', []);
-        return d.keys().hasOnly(['keys','lastAdded','updatedBy','updatedAt'])
+        return d.keys().hasOnly(['keys','lastAdded','archivedKeys','lastArchived','updatedBy','updatedAt'])
+          && d.get('archivedKeys', []) == (resource == null ? [] : resource.data.get('archivedKeys', []))
+          && d.get('lastArchived', '') == (resource == null ? '' : resource.data.get('lastArchived', ''))
           && validPayrollCustomKey(d.lastAdded) && d.get('keys', null) is list
           && d.get('keys', []).size() == prior.size() + 1 && d.get('keys', []).size() <= 50
           && d.get('keys', []).hasAll(prior) && d.get('keys', []).hasAny([d.lastAdded]) && !prior.hasAny([d.lastAdded])
@@ -1324,13 +1326,52 @@ service cloud.firestore {
           && existsAfter(payrollCustomRubricPath(d.lastAdded))
           && d.updatedBy == request.auth.uid && d.updatedAt == request.time;
       }
+      // Archive/reactivate in a single transaction. Never remove known rubric IDs:
+      // saved payroll and exports continue to use the same category and name.
+      function validPayrollRubricArchive(key, d) {
+        let index = getAfter(payrollRubricIndexPath()).data;
+        return validPayrollCustomKey(key)
+          && d.diff(resource.data).affectedKeys().hasOnly(['archived','updatedBy','updatedAt'])
+          && d.archived is bool && d.archived != resource.data.get('archived', false)
+          && d.updatedBy == request.auth.uid && d.updatedAt == request.time
+          && index.lastArchived == key && index.updatedAt == request.time
+          && index.archivedKeys.hasAny([key]) == d.archived;
+      }
+      function validPayrollRubricIndexArchive(d) {
+        let key = d.lastArchived;
+        let prior = resource.data.get('archivedKeys', []);
+        let current = d.archivedKeys;
+        let before = get(payrollCustomRubricPath(key)).data;
+        let after = getAfter(payrollCustomRubricPath(key)).data;
+        return validPayrollCustomKey(key) && resource.data.get('keys', []).hasAny([key])
+          && d.diff(resource.data).affectedKeys().hasOnly(['archivedKeys','lastArchived','updatedBy','updatedAt'])
+          && current is list && current.size() <= 50
+          && d.updatedBy == request.auth.uid && d.updatedAt == request.time
+          && after.updatedAt == request.time
+          && after.get('archived', false) != before.get('archived', false)
+          && (after.archived
+            ? !prior.hasAny([key]) && current.hasAll(prior) && current.hasAny([key]) && current.size() == prior.size() + 1
+            : prior.hasAny([key]) && current == prior.removeAll([key]));
+      }
       match /payrollCustomRubricIndex/{key} {
         allow get: if key == 'current' && personnelAccess(true);
         allow create, update: if key == 'current' && personnelAccess(true) && validPayrollRubricIndex(request.resource.data);
+        allow update: if key == 'current' && personnelAccess(true) && validPayrollRubricIndexArchive(request.resource.data);
       }
       match /payrollCustomRubrics/{key} {
         allow read: if personnelAccess(true);
         allow create: if personnelAccess(true) && validPayrollCustomRubric(key, request.resource.data);
+        allow update: if personnelAccess(true) && validPayrollRubricArchive(key, request.resource.data);
+      }
+      function payrollBuiltinRubrics() {
+        return ['base','functionBonus','cashBonus','hazard','night','sunday','workedDayOff','holiday','attendance','commission','salesBonus','award','supplement','unregisteredDays','otherEarning','absence','cashDifference','transport','union','health','alimony','purchases','pharmacy','credit','advance','advanceOutside','inss','irrf','otherDeduction','fgts','employerInss','thirteenth','vacation','otherEmployer','overtime50','overtime100','overtimeOther','weeklyRest','vacationPay','vacationThird','thirteenthPay','foodDeduction','inssBase','fgtsBase','irrfBase','outsideBase','outsidePay','outsideAdvance','outsideDeduction','advanceBank','advanceCash','advanceOutsideBank','advanceOutsideCash','paymentBank','paymentCash','paymentOutsideBank','paymentOutsideCash'];
+      }
+      function archivedPayrollFieldsUnchanged(d, customKeys) {
+        return customKeys.size() == 0 || (
+          !d.values.diff(resource == null ? {} : resource.data.values).affectedKeys()
+            .hasAny(getAfter(payrollRubricIndexPath()).data.get('archivedKeys', []))
+          && !d.get('references', {}).diff(resource == null ? {} : resource.data.get('references', {})).affectedKeys()
+            .hasAny(getAfter(payrollRubricIndexPath()).data.get('archivedKeys', [])));
       }
       function validPayrollReferences(references) {
         let entries = references.values();
@@ -1357,10 +1398,13 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(employee))
           && d.note is string && d.note.size() <= 1500
           && changeReason is string && changeReason.size() <= 1500
-          && values is map && knownPayrollCustomKeys(values.keys().removeAll(['base','functionBonus','cashBonus','hazard','night','sunday','workedDayOff','holiday','attendance','commission','salesBonus','award','supplement','unregisteredDays','otherEarning','absence','cashDifference','transport','union','health','alimony','purchases','pharmacy','credit','advance','advanceOutside','inss','irrf','otherDeduction','fgts','employerInss','thirteenth','vacation','otherEmployer','overtime50','overtime100','overtimeOther','weeklyRest','vacationPay','vacationThird','thirteenthPay','foodDeduction','inssBase','fgtsBase','irrfBase','outsideBase','outsidePay','outsideAdvance','outsideDeduction','advanceBank','advanceCash','advanceOutsideBank','advanceOutsideCash','paymentBank','paymentCash','paymentOutsideBank','paymentOutsideCash']))
+          && values is map && knownPayrollCustomKeys(values.keys().removeAll(payrollBuiltinRubrics()))
           && values.keys().hasAll(['base','functionBonus','cashBonus','hazard','night','sunday','workedDayOff','holiday','attendance','commission','salesBonus','award','supplement','unregisteredDays','otherEarning','absence','cashDifference','transport','union','health','alimony','purchases','pharmacy','credit','advance','advanceOutside','inss','irrf','otherDeduction','fgts','employerInss','thirteenth','vacation','otherEmployer'])
           && payrollAmounts(values)
           && d.get('references', {}) is map && validPayrollReferences(d.get('references', {}))
+          && archivedPayrollFieldsUnchanged(d, values.keys().concat(d.get('references', {}).keys())
+            .concat(resource == null ? [] : resource.data.values.keys())
+            .concat(resource == null ? [] : resource.data.get('references', {}).keys()).removeAll(payrollBuiltinRubrics()))
           && d.updatedBy == request.auth.uid && d.updatedAt == request.time
           && d.revision is int && d.revision == (resource == null ? 1 : resource.data.revision + 1);
       }
