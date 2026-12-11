@@ -1376,13 +1376,13 @@ service cloud.firestore {
           && !('removed' in d) && d.get('replacesRemovedRevision', 0) is int
           && d.get('replacesRemovedRevision', 0) == resource.data.revision;
       }
-      function archivedPayrollFieldsUnchanged(d, customKeys) {
+      function archivedPayrollFieldsUnchanged(d) {
         let previous = resource == null || isPayrollRecreation(d) ? {} : resource.data;
-        return customKeys.size() == 0 || (
-          !d.values.diff(previous.get('values', {})).affectedKeys()
-            .hasAny(getAfter(payrollRubricIndexPath()).data.get('archivedKeys', []))
-          && !d.get('references', {}).diff(previous.get('references', {})).affectedKeys()
-            .hasAny(getAfter(payrollRubricIndexPath()).data.get('archivedKeys', [])));
+        let index = payrollRubricIndexPath();
+        let archived = existsAfter(index) ? getAfter(index).data.get('archivedKeys', []) : [];
+        return archived.size() == 0 || (
+          !d.values.diff(previous.get('values', {})).affectedKeys().hasAny(archived)
+          && !d.get('references', {}).diff(previous.get('references', {})).affectedKeys().hasAny(archived));
       }
       function validPayrollReferences(references) {
         let entries = references.values();
@@ -1415,9 +1415,7 @@ service cloud.firestore {
           && values.keys().hasAll(['base','functionBonus','cashBonus','hazard','night','sunday','workedDayOff','holiday','attendance','commission','salesBonus','award','supplement','unregisteredDays','otherEarning','absence','cashDifference','transport','union','health','alimony','purchases','pharmacy','credit','advance','advanceOutside','inss','irrf','otherDeduction','fgts','employerInss','thirteenth','vacation','otherEmployer'])
           && payrollAmounts(values)
           && d.get('references', {}) is map && validPayrollReferences(d.get('references', {}))
-          && archivedPayrollFieldsUnchanged(d, values.keys().concat(d.get('references', {}).keys())
-            .concat(resource == null ? [] : resource.data.values.keys())
-            .concat(resource == null ? [] : resource.data.get('references', {}).keys()).removeAll(payrollBuiltinRubrics()))
+          && archivedPayrollFieldsUnchanged(d)
           && d.updatedBy == request.auth.uid && d.updatedAt == request.time
           && d.revision is int && d.revision == (resource == null ? 1 : resource.data.revision + 1);
       }

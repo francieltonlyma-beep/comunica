@@ -353,6 +353,14 @@ try {
   assert.equal(kept.references[custom], customSaved.references[custom]);
   await assertSucceeds(toggleArchive('hr', custom, false, []));
   await assertSucceeds(savePayrollRevision({ ...customPayroll, baseRevision: 5, values: { ...customPayroll.values, [custom]: '50.00' } }));
+  await assertSucceeds(toggleArchive('hr', custom, true, [custom]));
+  await assertSucceeds(setPayrollRemoved({ ...removal, baseRevision: 6 }));
+  const restartWithArchived = { ...customPayroll, baseRevision: 7, recreate: true };
+  await assertFails(savePayrollRevision(restartWithArchived));
+  await assertSucceeds(savePayrollRevision({ ...restartWithArchived, values: importValues, references: {} }));
+  assert.equal((await getDoc(ref(client('hr'), november))).data().values[custom], undefined);
+  assert.equal((await getDoc(ref(client('hr'), november + '/history/7'))).data().values[custom], '50.00');
+  await assertSucceeds(toggleArchive('hr', custom, false, []));
   const batchReview = 'payrollBatchReviews/sample';
   const review = uid => ({ key: 'sample', decision: 'reviewed', evidence: '{}', month: '2026-10', person: 'person', note: 'Conferida',
     updatedBy: uid, updatedAt: serverTimestamp() });
