@@ -173,7 +173,7 @@ export function buildBatch(rows, columns, employees, records, month, overrides, 
     }
     const differences = comparison.filter(item => item.status !== 'Igual' && item.status !== 'Em branco nos dois');
     if (!employee) issues.push('Confirme o vínculo com o colaborador');
-    else if (removed) issues.push('Apuração excluída; restaure em Lançar rubricas antes de atualizar');
+    else if (removed && !importing) issues.push('Apuração excluída; sem apuração ativa para comparar');
     else if (!record) issues.push('Sem apuração salva nesta competência');
     for (const [key, label] of batchColumns) {
       if (official[key] != null && official[key] !== cents(calculated[key])) issues.push(`${label} difere da soma das rubricas`);
@@ -244,10 +244,9 @@ export function planPayrollImport(entry, previous, edits = {}, customFields) {
   let blocked = '';
   if (entry.wrongPeriod) blocked = 'Competência da linha diferente ou ausente';
   else if (!entry.employee) blocked = 'Vínculo do colaborador pendente';
-  else if (entry.removed || previous?.removed) blocked = 'Restaure a apuração excluída antes de importar';
   else if (entry.duplicateEmployee) blocked = 'Colaborador em mais de uma linha';
   else if (!validPayroll(values)) blocked = 'Valor fora do limite de uma rubrica';
-  else if (!Object.keys(fields).length) blocked = 'Nenhuma rubrica válida para gravar';
+  else if (!Object.values(fields).some(value => value !== '') && (previous?.removed || !Object.keys(fields).length)) blocked = 'Nenhuma rubrica válida para gravar';
 
   return { ...entry, valuesFromFile: entry.values, values, net: calculated.net, changes, blocked, warnings, totalsDifferences, pendingFields };
 }

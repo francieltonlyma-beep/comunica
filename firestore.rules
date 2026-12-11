@@ -1371,11 +1371,17 @@ service cloud.firestore {
       function payrollBuiltinRubrics() {
         return ['base','functionBonus','cashBonus','hazard','night','sunday','workedDayOff','holiday','attendance','commission','salesBonus','award','supplement','unregisteredDays','otherEarning','absence','cashDifference','transport','union','health','alimony','purchases','pharmacy','credit','advance','advanceOutside','inss','irrf','otherDeduction','fgts','employerInss','thirteenth','vacation','otherEmployer','overtime50','overtime100','overtimeOther','weeklyRest','vacationPay','vacationThird','thirteenthPay','foodDeduction','inssBase','fgtsBase','irrfBase','outsideBase','outsidePay','outsideAdvance','outsideDeduction','advanceBank','advanceCash','advanceOutsideBank','advanceOutsideCash','paymentBank','paymentCash','paymentOutsideBank','paymentOutsideCash'];
       }
+      function isPayrollRecreation(d) {
+        return resource != null && resource.data.get('removed', false) == true
+          && !('removed' in d) && d.get('replacesRemovedRevision', 0) is int
+          && d.get('replacesRemovedRevision', 0) == resource.data.revision;
+      }
       function archivedPayrollFieldsUnchanged(d, customKeys) {
+        let previous = resource == null || isPayrollRecreation(d) ? {} : resource.data;
         return customKeys.size() == 0 || (
-          !d.values.diff(resource == null ? {} : resource.data.values).affectedKeys()
+          !d.values.diff(previous.get('values', {})).affectedKeys()
             .hasAny(getAfter(payrollRubricIndexPath()).data.get('archivedKeys', []))
-          && !d.get('references', {}).diff(resource == null ? {} : resource.data.get('references', {})).affectedKeys()
+          && !d.get('references', {}).diff(previous.get('references', {})).affectedKeys()
             .hasAny(getAfter(payrollRubricIndexPath()).data.get('archivedKeys', [])));
       }
       function validPayrollReferences(references) {
@@ -1386,18 +1392,20 @@ service cloud.firestore {
           && (entries.size() == 0 || (entries.concat(['~']) == (serialized + '#~').split('#')
             && serialized.matches('^(' + reference + '#){' + string(entries.size() - 1) + '}' + reference + '$')));
       }
-      // Reversible removal of a payroll revision; retain every original accounting field.
+      // Removal/restoration changes only lifecycle metadata. A fresh launch
+      // has a new revision and explicitly identifies the tombstone it replaces.
       function validPayrollRemoval(d) {
         let removed = d.get('removed', false);
-        return removed is bool && (resource == null ? !removed :
-          (resource.data.get('removed', false) == removed
-            ? !removed
-            : d.diff(resource.data).affectedKeys().hasOnly(['removed','revision','updatedBy','updatedAt'])));
+        return removed is bool && (resource == null ? !removed && !('replacesRemovedRevision' in d) :
+          (isPayrollRecreation(d) ? true :
+            (resource.data.get('removed', false) == removed
+              ? !removed && !('replacesRemovedRevision' in d)
+              : d.diff(resource.data).affectedKeys().hasOnly(['removed','revision','updatedBy','updatedAt']))));
       }
       function validPayrollCycle(d, employee, period) {
         let values = d.values;
         let changeReason = d.get('changeReason', '');
-        return d.keys().hasOnly(['person','month','values','references','note','changeReason','revision','updatedBy','updatedAt','removed'])
+        return d.keys().hasOnly(['person','month','values','references','note','changeReason','revision','updatedBy','updatedAt','removed','replacesRemovedRevision'])
           && d.person == employee && d.month == period
           && period.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')
           && exists(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(employee))
