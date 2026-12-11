@@ -5849,9 +5849,11 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
     }
 
     if (editingUser) {
-      const {pin: ignoredOldPin, ...existingProfile} = editingUser;
-      const {pin: ignoredFormPin, terminationDate: ignoredTerminationDate, ...formProfile} = userForm;
-      const updatedData = { ...existingProfile, ...formProfile, updatedAt: Date.now() };
+      const formProfile = { ...userForm };
+      delete formProfile.pin;
+      delete formProfile.terminationDate;
+      const updatedData = { ...editingUser, ...formProfile, updatedAt: Date.now() };
+      delete updatedData.pin;
       const impact = employeeTransferImpact({employee: editingUser, draft: formProfile, roles: rolesList,
         departments: departmentsList, getDepartments: getUserDepts});
       if (!window.confirm([`Salvar as alterações no cadastro de ${editingUser.name}?`, ...impact].join('\n\n'))) return;
