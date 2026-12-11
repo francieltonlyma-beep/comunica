@@ -1,3 +1,4 @@
+import { reviewPointFacts } from './pointOperationalReview.js';
 import { isMissedWork } from './employeeAttendance.js';
 import { scheduleTone, shiftCalendarDate } from './scheduleCalendarModel.js';
 
@@ -137,8 +138,9 @@ export function buildPointDays({ month, today, now = at(today), rows, schedules,
   }
 
   const days = [];
+  let previous = null;
   for (const [date, data] of calendar) {
-    if (!date.startsWith(month)) continue;
+    if (date === nextMonth) continue;
     const { planned, shifts: dayShifts } = data;
     const end = planned.at(-1)?.at;
     const attendance = leaves.filter(row => includesDate(row, date)
@@ -179,7 +181,17 @@ export function buildPointDays({ month, today, now = at(today), rows, schedules,
       if (missed && marks.length) issues.push('absence');
       if (periods.some(period => !period.missed && !period.partial && marks.some(row => period.start <= row.at && row.at < period.end))) issues.push('leave');
     }
+    const reviewReady = Boolean(confirmedMonth && scheduleReady && past);
+    const differenceReady = reviewReady && !pending && !open && !inconsistent
+      && !issues.some(issue => ['missing', 'entry', 'exit', 'break', 'sequence', 'absence', 'leave', 'unscheduled'].includes(issue));
+    const facts = { reliable: differenceReady || (reviewReady && issues.length === 1 && issues[0] === 'unscheduled' && !open && !pending && !inconsistent), intervals, plannedMinutes };
+    const review = reviewPointFacts(facts, previous);
+    // A partial or disputed day invalidates the adjacent comparison, rather than
+    // silently borrowing an older exit. Days without records do not establish an exit.
+    if (marks.length || pending) previous = { ...facts, reliable: !pending && facts.reliable };
+    if (!date.startsWith(month)) continue;
     days.push({
+      reviewReady, differenceReady, review,
       date, records: records.reverse(), shifts: dayShifts, attendance, planned, pending, confirmed: marks.length,
       hasAbsence: attendance.length > 0, missing: issues.includes('missing'), missingMarks: past ? missingMarks : [], issues,
       plannedMinutes, worked, justified, balance: worked + justified - plannedMinutes, past, end: end || 0,

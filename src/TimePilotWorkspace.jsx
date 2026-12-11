@@ -13,6 +13,8 @@ import { accumulatedTimeBank, effectiveTimeBalance, pointTimeBalance, timeBalanc
 import TimeRecordParameters from './TimeRecordParameters.jsx';
 import { isMissedWork, MEDICAL_ATTENDANCE_LABELS } from './employeeAttendance.js';
 import { calendarRecordsForDay, shiftCalendarDate } from './scheduleCalendarModel.js';
+import { pointReviewLabels, summarizePointReview } from './pointOperationalReview.js';
+import { openPointOperationalReport, pointHours as hours } from './pointOperationalReport.js';
 import { buildPointDays, pointIssues, pointLabels as punchTypes, summarizePointDays } from './timePilotReview.js';
 
 const defaultPolicy = { adjustmentDays: 0, reasonLength: 4, deviceVerification: true };
@@ -37,15 +39,10 @@ const clock = new Intl.DateTimeFormat('pt-BR', { timeZone: zone, hourCycle: 'h23
 const summaryLabels = { planned: 'Previstas', worked: 'Trabalhadas', justified: 'Justificadas', balance: 'Saldo do mês' };
 const blockingIssues = new Set(['missing', 'entry', 'exit', 'break', 'sequence', 'absence', 'leave']);
 
-function hours(minutes) {
-  const total = Math.abs(minutes);
-  return `${minutes < 0 ? '−' : ''}${Math.floor(total / 60)}h ${String(total % 60).padStart(2, '0')}min`;
-}
-
 function csvCell(value) {
   if (typeof value === 'number') return String(value);
   const content = String(value ?? '');
-  return '"' + (/^[=+@-]/.test(content) ? "'" : '') + content.replaceAll('"', '""') + '"';
+  return '"' + (/^(?:[\t\r\n]|\s*[=+@-])/.test(content) ? "'" : '') + content.replaceAll('"', '""') + '"';
 }
 
 function attendanceLabel(record, medicalKinds) {
@@ -72,13 +69,18 @@ function PointClock() {
   return <p className="mt-4 text-5xl font-black tracking-tight tabular-nums sm:text-6xl">{time.format(now)}</p>;
 }
 
+function confirmedToday(rows, today) {
+  return (rows || []).filter(row => row.kind === 'punch' && calendar.format(row.occurredAt.toDate()) === today)
+    .sort((a, b) => a.occurredAt.toDate() - b.occurredAt.toDate());
+}
+
 function receipt(row) {
   download(`comunica-batida-piloto-${row.id}.txt`,
     `Comunica Gestão — comprovante de teste\nBatida: ${datetime.format(row.occurredAt.toDate())} (Brasília)\nIdentificador: ${row.id}\nUso exclusivo para validação do piloto.\n${reportSignature}\n`,
     'text/plain;charset=utf-8');
 }
 
-export default function TimePilotWorkspace({ functionsClient, db, appId, company, uid, admin, canReviewCompany, canClose, managerDepartments, employees, settings, absences, absencesReady, medicalKinds, departments, getDepartments, onCalendar, onEmployee, initialEmployee, initialMonth, dailyPresence = [], onReviewAttendance }) {
+export default function TimePilotWorkspace({ functionsClient, db, appId, company, companyName, uid, admin, canReviewCompany, canClose, managerDepartments, employees, settings, absences, absencesReady, medicalKinds, departments, getDepartments, onCalendar, onEmployee, initialEmployee, initialMonth, dailyPresence = [], onReviewAttendance }) {
   const canReview = canReviewCompany || managerDepartments.length > 0;
   const managedDepartments = canReviewCompany ? departments : departments.filter(item => managerDepartments.includes(item.id));
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -119,6 +121,9 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
   const enabled = settings?.enabled === true;
   const person = employees.find(item => item.id === target);
   const today = calendar.format(now);
+  // Read today's original records by civil date, independent of the workday
+  // grouping. The first hours of a month can belong to the previous workday.
+  const todayPunches = confirmedToday(rows, today);
   const schedules = scheduleRead?.target === target ? scheduleRead.rows : null;
   const scheduleReady = scheduleRead?.target === target && scheduleRead.ready && absencesReady;
   const operationalStatus = dailyPresence.find(row => row.date === today && row.userId === target)?.status;
@@ -133,6 +138,7 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
     month, today, now: nowMs, rows, schedules: schedules || [], absences, employee: target, confirmedMonth, scheduleReady,
   }) : [];
   const totals = summarizePointDays(days);
+  const review = summarizePointReview(days);
   const complete = confirmedMonth && scheduleReady;
   const pending = days.reduce((total, date) => total + date.pending, 0);
   const blockers = days.filter(date => date.issues.some(issue => blockingIssues.has(issue))).length;
@@ -144,8 +150,13 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
   const effectiveBalance = effectiveTimeBalance(balanceConfig, month);
   const treatment = pointTimeBalance(closure, balanceConfig, month, totals.balance);
   const accumulated = closureRead?.target === target && closureRead.ready ? accumulatedTimeBank(closures, month) : null;
-  const visibleDays = days.filter(date => filter === 'all' || (filter === 'pending' ? date.pending
-    : filter === 'differences' ? date.issues.length : date.issues.includes(filter)));
+  const visibleDays = days.filter(date => filter === 'all'
+    || (filter === 'pending' && date.pending)
+    || (filter === 'blockers' && date.issues.some(issue => blockingIssues.has(issue)))
+    || (filter === 'differences' && date.issues.length)
+    || (filter === 'review' && date.review.flags.some(flag => flag !== 'night'))
+    || (filter === 'night' && date.review.night > 0)
+    || date.issues.includes(filter));
   const signature = complete ? JSON.stringify(days.map(date => [
     date.date, date.planned, date.worked, date.justified, date.issues,
     date.records.map(row => [row.id, row.at, row.status || '', row.punchType || '']),
@@ -403,6 +414,17 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
     }
   }
 
+  function printMonth() {
+    if (!complete || !days.length || (closed && !fingerprint)) return;
+    const status = closed ? changedAfterClose ? 'Dados atuais · fechamento requer nova revisão' : `Mês fechado · revisão ${closure.revision}`
+      : 'Mês em aberto · dados sujeitos a conferência';
+    const shownTotals = closed && !changedAfterClose ? closure.totals : totals;
+    if (!openPointOperationalReport({
+      companyName, employeeName: person?.name || (isTeam ? 'Colaborador' : 'Meu ponto'),
+      month, status, days, totals: shownTotals, analysis: review,
+    })) setMessage('O navegador não abriu o relatório. Permita a abertura da janela para salvar o PDF.');
+  }
+
   function exportMonth() {
     const marks = days.flatMap(date => date.records.filter(row => row.kind === 'punch' || row.status === 'approved')
       .map(row => [date.date, datetime.format(row.occurredAt.toDate()), punchTypes[row.punchType || row.inferredType] || 'A classificar',
@@ -474,12 +496,18 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
                   <dialog ref={punchDialog} aria-labelledby="punch-confirm-title" className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-sm rounded-3xl border border-slate-200 bg-white p-6 text-slate-900 shadow-2xl backdrop:bg-slate-950/60"><div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-700 text-white"><Clock size={28} aria-hidden="true" /></div><h2 id="punch-confirm-title" className="text-xl font-extrabold">Confirmar batida?</h2><PointClock /><p className="my-3 text-sm text-slate-600">O Comunica verificará se você está no local autorizado e registrará o horário do servidor.</p><div className="grid gap-2"><button type="button" className={`${primary} min-h-12`} disabled={saving} onClick={registerPunch}>Confirmar registro</button><button type="button" className={button} onClick={() => punchDialog.current?.close()}>Cancelar</button></div></dialog>
                 </>)}
               <p className="mt-2 text-xs text-slate-600">A batida pelo aparelho só é registrada dentro da área autorizada.</p>
-              <button type="button" className={`${button} mt-3`} disabled={saving} onClick={() => startAdjustment(calendar.format(new Date()), null, true)}>Solicitar batida manual</button>
+              <div className="mt-3 flex flex-wrap justify-center gap-2">
+                <button type="button" className={button} disabled={saving} onClick={() => startAdjustment(calendar.format(new Date()), null, true)}>Solicitar batida manual</button>
+                <button type="button" className={button} onClick={() => setSelfTab('history')}>Ver espelho do mês</button>
+              </div>
               <div className="mx-auto mt-6 w-full max-w-lg border-t border-slate-200 pt-4 text-left">
                 <h3 className="font-bold">Registros de hoje</h3>
                 {month !== currentMonth ? <button type="button" className={`${button} mt-2 w-full`} onClick={() => setMonth(currentMonth)}>Ver mês atual</button> : !confirmedMonth ? <p className="mt-2 text-sm text-slate-600">Aguardando confirmação dos registros.</p> : <ol className="mt-3 space-y-2 border-l-2 border-blue-200 pl-4">
-                  {days.flatMap(date => date.records).filter(row => row.kind === 'punch' && calendar.format(row.occurredAt.toDate()) === today).sort((a, b) => a.at - b.at).map(row => <li key={row.id} className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 p-3 text-sm"><span>{punchTypes[row.punchType || row.inferredType] || 'Batida registrada'}</span><strong className="tabular-nums">{clock.format(row.occurredAt.toDate())}</strong></li>)}
-                  {!days.some(date => date.records.some(row => row.kind === 'punch' && calendar.format(row.occurredAt.toDate()) === today)) && <li className="text-sm text-slate-600">Nenhuma batida de hoje nesta competência.</li>}
+                  {todayPunches.map(row => <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 p-3 text-sm">
+                    <div><strong className="mr-2 tabular-nums">{clock.format(row.occurredAt.toDate())}</strong>{punchTypes[row.punchType] || 'Batida registrada'}</div>
+                    <button type="button" className={button} onClick={() => receipt(row)}>Comprovante de teste</button>
+                  </li>)}
+                  {!todayPunches.length && <li className="text-sm text-slate-600">Nenhuma batida de hoje.</li>}
                 </ol>}
               </div>
             </div>}
@@ -521,9 +549,12 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
               <h2 className="flex items-center gap-2 font-bold"><CalendarDays size={19} aria-hidden="true" /> Conferência mensal</h2>
               <p className="mt-1 text-sm text-slate-600">Compare a escala publicada com as batidas e os pedidos de ajuste.</p>
             </div>
-            <button className={`${button} inline-flex items-center gap-2`} disabled={!days.some(date => date.confirmed)} onClick={exportMonth} type="button">
-              <Download size={16} aria-hidden="true" /> Baixar CSV
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button className={`${button} inline-flex items-center gap-2`} disabled={!complete || !days.some(date => date.confirmed)} onClick={exportMonth} type="button">
+                <Download size={16} aria-hidden="true" /> CSV de marcações
+              </button>
+              <button className={button} disabled={!complete || !days.length || (closed && !fingerprint)} onClick={printMonth} type="button">Espelho em PDF</button>
+            </div>
           </div>
           <div className="mb-4 flex flex-wrap gap-3">
             {isTeam && <>
@@ -578,7 +609,20 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
                   <p>Tratamento: <strong>{timeBalanceModes[treatment.mode] || 'Sem classificação'}</strong></p>
                   {treatment.bank !== null && <p>Banco de horas nesta competência: <strong>{hours(treatment.bank)}</strong></p>}
                   {treatment.overtime !== null && <p>Horas extras para conferência: <strong>{hours(treatment.overtime)}</strong>{treatment.deficit > 0 && <> · Déficit: <strong>{hours(treatment.deficit)}</strong></>}</p>}
-                  {accumulated !== null && (treatment.mode === 'bank' || accumulated !== 0) && <p>Banco acumulado dos meses fechados e classificados: <strong>{hours(accumulated)}</strong></p>}
+                  {accumulated !== null && (treatment.mode === 'bank' || accumulated !== 0) && <>
+                    <p>Banco acumulado dos meses fechados e classificados: <strong>{hours(accumulated)}</strong></p>
+                    <details className="rounded-lg border border-slate-200 px-3 py-2">
+                      <summary className="cursor-pointer font-semibold">Extrato do banco por competência</summary>
+                      <p className="mt-2 text-xs text-slate-600">Histórico das competências classificadas e fechadas até este mês. Não aplica vencimento ou baixa automática.</p>
+                      <ul className="mt-2 divide-y divide-slate-200">
+                        {closures.filter(item => item.status === 'closed' && item.treatment === 'bank' && item.id <= month)
+                          .sort((a, b) => b.id.localeCompare(a.id)).map(item => <li key={item.id} className="flex flex-wrap justify-between gap-2 py-2">
+                            <span>{item.id.split('-').reverse().join('/')} · revisão {item.revision}</span><strong>{hours(item.totals.balance, true)}</strong>
+                          </li>)}
+                      </ul>
+                      {!closures.some(item => item.status === 'closed' && item.treatment === 'bank' && item.id <= month) && <p className="mt-2">Ainda não há competência fechada para o banco.</p>}
+                    </details>
+                  </>}
                 </div>}
                 <p className="mt-1 text-sm text-slate-600">Classificação operacional do saldo mensal: horas trabalhadas e justificadas menos a escala publicada. Não calcula adicionais, pagamento ou descontos.</p>
                 {changedAfterClose && <p className="mt-2 text-sm font-semibold text-amber-800">Há dados novos depois do fechamento. O RH precisa reabrir e conferir o mês antes de exportar.</p>}
@@ -596,6 +640,22 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
                   <ul className="mt-2 space-y-1 text-sm">{history.rows.map(item => <li className="break-words" key={item.revision}>
                     {item.status === 'closed' ? 'Fechado' : 'Reaberto'} · {datetime.format(item.updatedAt.toDate())} · {employees.find(employee => employee.id === item.updatedBy)?.name || item.updatedBy} · {item.reason}
                   </li>)}</ul>)}
+              </div>}
+              {complete && <div className="mb-4 rounded-xl border border-slate-200 p-4" aria-label="Diagnóstico da jornada">
+                <h3 className="font-bold">Diagnóstico da jornada</h3>
+                <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {[
+                    ['Batidas a resolver', blockers, 'blockers'],
+                    ['Ajustes pendentes', pending, 'pending'],
+                    ['Dias para revisar', review.attention, 'review'],
+                    ['Tempo observado 22h–5h', hours(review.night), 'night'],
+                  ].map(([label, value, id]) => <button key={id} type="button" aria-pressed={filter === id} onClick={() => setFilter(filter === id ? 'all' : id)}
+                    className={`${button} text-left ${filter === id ? 'border-blue-700 bg-blue-50 text-blue-900' : ''}`}>
+                    <span className="block text-xs">{label}</span><strong className="block text-base tabular-nums">{value}</strong>
+                  </button>)}
+                </div>
+                <p className="mt-3 text-sm">Somando apenas os dias apuráveis: <strong>{hours(review.credits)} acima da carga</strong> · <strong>{hours(review.debits)} abaixo da carga</strong>.</p>
+                <p className="mt-1 text-xs text-slate-600">Alertas informativos. Revise a escala e a regra coletiva aplicável antes de lançar horas, adicionais ou descontos. <a className="underline" href="https://legis.senado.gov.br/norma/530547/publicacao/37353698" target="_blank" rel="noreferrer">Consultar CLT</a>.</p>
               </div>}
               {activeDecision && <dialog ref={decisionDialog} onCancel={event => { event.preventDefault(); if (!saving) setDecision(null); }} className="fixed inset-0 z-50 m-auto max-h-[90vh] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-2xl border border-slate-300 bg-white p-5 text-slate-900 shadow-2xl" aria-labelledby="point-decision-title">
                 <form className="grid gap-3" onSubmit={submitDecision}>
@@ -616,6 +676,9 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
                   <select className={field} value={filter} onChange={event => setFilter(event.target.value)}>
                     <option value="all">Todos os dias</option>
                     <option value="pending">Ajustes pendentes ({pending})</option>
+                    <option value="blockers" disabled={!complete}>Batidas a resolver ({blockers})</option>
+                    <option value="review" disabled={!complete}>Dias para revisar ({review.attention})</option>
+                    <option value="night" disabled={!complete}>Batidas com trabalho entre 22h e 5h</option>
                     <option value="differences" disabled={!complete}>Todas as divergências ({days.filter(date => date.issues.length).length})</option>
                     {Object.entries(pointIssues).map(([issue, label]) => <option key={issue} value={issue} disabled={!complete}>{label} ({days.filter(date => date.issues.includes(issue)).length})</option>)}
                   </select>
@@ -629,6 +692,13 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
                     {date.issues.length > 0 && <ul className="mt-2 flex flex-wrap gap-2">
                       {date.issues.map(issue => <li key={issue} className="rounded-lg bg-amber-50 px-2 py-1 text-sm font-semibold text-amber-900">{pointIssues[issue]}</li>)}
                     </ul>}
+                    {!!date.review.flags.length && <ul className="mt-2 flex flex-wrap gap-2">
+                      {date.review.flags.map(flag => <li key={flag} className="rounded-lg bg-blue-50 px-2 py-1 text-sm font-semibold text-blue-900">
+                        {pointReviewLabels[flag]}{flag === 'night' ? ` · ${hours(date.review.night)}` : flag === 'rest'
+                          ? ` · ${hours(date.review.rest)}` : flag === 'meal' ? ` · ${hours(date.review.longestPause)} de ${hours(date.review.minimumPause)}`
+                            : flag === 'extra' ? ` · ${hours(date.review.abovePlan)} acima` : ''}
+                      </li>)}
+                    </ul>}
                   </div>
                   {onCalendar && <button type="button" className={button} onClick={() => onCalendar(date.date)}>Ver dia na escala</button>}
                 </div>
@@ -638,7 +708,7 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
                     {date.planned.length ? <ul className="space-y-1 text-sm">{date.planned.map(mark => <li key={mark.type}>{punchTypes[mark.type]} · {clock.format(mark.at)}{calendar.format(mark.at) !== date.date ? ' (+1 dia)' : ''}</li>)}</ul>
                       : <p className="text-sm text-slate-600">{date.shifts[0]?.status || 'Sem jornada publicada'}</p>}
                     {date.attendance.map((item, index) => <p key={item.id || index} className="mt-2 text-sm text-slate-600">{attendanceLabel(item, medicalKinds)}</p>)}
-                    {date.past && complete && <p className="mt-2 text-sm text-slate-600">{hours(date.worked)} trabalhadas · {hours(date.justified)} justificadas</p>}
+                    {date.past && complete && <p className="mt-2 text-sm text-slate-600">{hours(date.worked)} trabalhadas · {hours(date.justified)} justificadas{date.differenceReady && <> · Saldo do dia <strong>{hours(date.balance, true)}</strong></>}</p>}
                     {!isTeam && date.date <= today && complete && <div className="mt-2 flex flex-wrap gap-2">
                       {date.missingMarks.length ? date.missingMarks.map(mark => <button type="button" className={button} key={mark.type}
                         onClick={() => startAdjustment(date.date, mark)}>Ajustar {punchTypes[mark.type].toLocaleLowerCase('pt-BR')}</button>)
