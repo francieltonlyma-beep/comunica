@@ -20,7 +20,8 @@ test('uploads carry owner and record identifiers used by storage authorization',
   assert.match(storageRules, /function currentSessionUpload\(companyId, userId, folder\)/);
   assert.match(storageRules, /folder == 'images'[\s\S]*?request\.auth\.token\.get\('companyId', ''\) == companyId/);
   assert.match(storageRules, /boundUpload\(companyId, userId, folder, fileName\)/);
-  assert.match(storageRules, /folder in \['avatars', 'images', 'whistleblowing-poster'\][\s\S]*?request\.auth\.uid == userId[\s\S]*?request\.auth\.token\.get\('companyId', ''\) == companyId/);
+  assert.match(storageRules, /folder in \['avatars', 'images', 'whistleblowing-poster'\]\s*&& \(activeEmployee\(companyId\) \|\| activePlatformSupport\(\)\)/);
+  assert.match(storageRules, /allow create:[\s\S]*?\(activeEmployee\(companyId\) \|\| activePlatformSupport\(\)\)\s*&& boundUpload/);
 });
 
 test('restricted files are downloaded through authenticated storage reads', () => {
