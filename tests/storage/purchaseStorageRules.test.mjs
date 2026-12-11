@@ -1,5 +1,5 @@
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
-import { doc, setDoc, updateDoc } from 'firebase/firestore';
+import { deleteDoc, doc, setDoc, updateDoc } from 'firebase/firestore';
 import { ref, uploadBytes, getBytes } from 'firebase/storage';
 import { readFileSync } from 'node:fs';
 
@@ -72,6 +72,18 @@ try {
   await assertFails(getBytes(activityReader('responsible')));
   await assertSucceeds(getBytes(activityReader('replacement')));
   console.log('PASS: anexo da atividade verifica arquivo, prazo e envolvimento atual do colaborador.');
+
+  await env.withSecurityRulesDisabled(async context => {
+    await deleteDoc(doc(context.firestore(), `artifacts/comunica-salvador/public/data/companies/${companyId}/users/${userId}`));
+  });
+  await assertFails(getBytes(ref(reader.storage(bucket), path)));
+  const revokedFile = 'revoked-photo.jpg';
+  const revoked = env.authenticatedContext(userId, {
+    companyId, uploadAuthorized: true, uploadCompanyId: companyId, uploadFolder: 'attachments',
+    uploadFileName: revokedFile, uploadSize: 3, uploadContentType: 'image/jpeg', uploadPurchaseId: purchaseId,
+  });
+  await assertFails(uploadBytes(ref(revoked.storage(bucket), `companies/${companyId}/users/${userId}/attachments/${revokedFile}`),
+    new Uint8Array([1, 2, 3]), {contentType:'image/jpeg', customMetadata:{ownerUid:userId,purchaseId}}));
 
 } finally {
   await env.cleanup();

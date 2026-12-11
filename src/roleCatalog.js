@@ -1,4 +1,5 @@
 import { isCompanyEmployee } from './teamMembership.js';
+import { isInactiveEmployee } from './personnelModel.js';
 
 export const roleNameKey = (name) => String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('pt-BR');
 
@@ -30,6 +31,28 @@ export function getRoleUsers(role, roles, users, getUserDepts) {
   const roleDepartments = getRoleDepts(role);
   return users.filter(user => isCompanyEmployee(user) && roleNameKey(user.role) === roleNameKey(role.name)
     && (matches.length <= 1 || getUserDepts(user).some(id => roleDepartments.includes(id))));
+}
+
+// Em exclusão, IDs explícitos prevalecem. Um vínculo legado ambíguo ainda bloqueia.
+export function getRoleDeletionUsers(role, roles, users, getUserDepts, today) {
+  const matches = matchingRoles(roles, role.name);
+  const byId = new Map(roles.filter(item => !item.mergedIntoRoleId).map(item => [item.id, item]));
+  return users.filter(user => {
+    if (!isCompanyEmployee(user) || (today && isInactiveEmployee(user, today))) return false;
+    const linked = byId.get(user.roleId);
+    if (linked) return linked.id === role.id;
+    if (roleNameKey(user.role) !== roleNameKey(role.name)) return false;
+    if (matches.length <= 1) return true;
+    const sectors = getUserDepts(user);
+    const candidates = matches.filter(candidate => getRoleDepts(candidate).some(id => sectors.includes(id)));
+    return candidates.length === 0 || candidates.some(candidate => candidate.id === role.id);
+  });
+}
+
+export function roleSalaryRemovalBlocked(planRecord, operation = 'delete') {
+  if (planRecord == null) return false;
+  // The detached hierarchy record is retained as a historical revision, not deleted.
+  return operation !== 'delete' || planRecord.plan?.hierarchyOnly !== true || planRecord.plan.supervisor !== '';
 }
 
 export function mergeRoleFields(source, target) {

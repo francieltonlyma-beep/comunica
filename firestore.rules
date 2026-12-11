@@ -930,11 +930,11 @@ service cloud.firestore {
           || resource.data.get('requesterId', '') == request.auth.uid || resource.data.get('targetUserId', '') == request.auth.uid);
         allow read: if kind == 'documents' && documentAudience(app, company, resource.data);
         allow read: if kind == 'applications' && (support() || careerManager(app, company));
-        allow create: if kind == 'roles' && manages(app, company);
+        allow create: if kind == 'roles' && manages(app, company) && !exists(salaryPlanPath(id));
         allow update: if kind == 'roles' && manages(app, company)
           && (request.resource.data.get('mergedIntoRoleId', '') == resource.data.get('mergedIntoRoleId', '')
             || !existsAfter(salaryPlanPath(id)));
-        allow delete: if kind == 'roles' && manages(app, company) && !existsAfter(salaryPlanPath(id));
+        allow delete: if kind == 'roles' && manages(app, company) && canDeleteRoleWithSalaryHistory(id);
         allow create, update, delete: if kind in ['departments', 'settings', 'events', 'presence'] && manages(app, company) && !(kind == 'settings' && id in ['integra-access','purchase-approval']) && !(kind == 'settings' && id == 'schedule-rules' && request.method == 'delete');
         allow create, update: if kind == 'presence' && id.matches('pres-day-.+') && member(company)
           && canRecordTeamPresence(app, company, id, request.resource.data);
@@ -1203,6 +1203,11 @@ service cloud.firestore {
         return app == 'comunica-salvador' && member(company) && (profile.get('isAdmin', false) ||
           (profile.get('permissions', {}).get('personnel', false) &&
           (!confidential || profile.get('permissions', {}).get('personnelPrivate', false))));
+      }
+      // Minimal roster labels for historical payroll and confidential offboarding only.
+      // The dossier itself is server-only: stale membership or tokens cannot read it directly.
+      match /employeeHistoryDirectory/{employee} {
+        allow read: if personnelAccess(true);
       }
       match /departments/{unit} {
         allow update: if personnelAccess(true)
@@ -1475,6 +1480,11 @@ service cloud.firestore {
       function salaryPlanPath(role) {
         return /databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/salaryPlans/$(role);
       }
+      function canDeleteRoleWithSalaryHistory(role) {
+        let path = salaryPlanPath(role);
+        return !existsAfter(path) ||
+          (getAfter(path).data.plan.get('hierarchyOnly', false) == true && getAfter(path).data.plan.supervisor == '');
+      }
       function salaryPlanCoordinationPath() {
         return /databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/salaryPlanCoordination/current;
       }
@@ -1671,6 +1681,25 @@ service cloud.firestore {
             : request.resource.data.reviewReason is string && request.resource.data.reviewReason.size() >= 4
               && request.resource.data.reviewReason.size() <= 500);
       }
+      match /timePilotUsers/{uid}/balanceSettings/treatment {
+        function validBalanceSetting(d) {
+          let month = d.effectiveMonth;
+          let closed = /databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/timePilotUsers/$(uid)/closures/$(month);
+          return d.keys().hasOnly(['changes','effectiveMonth','revision','updatedAt','updatedBy'])
+            && month is string && month.matches('[0-9]{4}-(0[1-9]|1[0-2])')
+            && d.changes is map && d.changes.size() <= 600
+            && d.changes[month] in ['bank','overtime','unclassified']
+            && d.updatedAt == request.time && d.updatedBy == request.auth.uid
+            && exists(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(uid))
+            && (!exists(closed) || get(closed).data.status != 'closed')
+            && (resource == null
+              ? d.revision == 1 && d.changes.keys().hasOnly([month])
+              : d.revision == resource.data.revision + 1 && d.changes.diff(resource.data.changes).affectedKeys().hasOnly([month]));
+        }
+        allow get: if app == 'comunica-salvador' && member(company) && (request.auth.uid == uid || pointReviewAccess(uid));
+        allow create, update: if app == 'comunica-salvador' && member(company) && pointCompanyAccess()
+          && timePilotEnabled() && request.auth.uid != uid && validBalanceSetting(request.resource.data);
+      }
       match /timePilotUsers/{uid}/closures/{month} {
         function closurePath() {
           return /databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/timePilotUsers/$(uid)/closures/$(month);
@@ -1683,7 +1712,8 @@ service cloud.firestore {
             && t.balance is int && t.balance == t.worked + t.justified - t.planned;
         }
         function validClosure(d) {
-          return month.matches('[0-9]{4}-(0[1-9]|1[0-2])') && d.keys().hasOnly(['status','revision','updatedAt','updatedBy','reason','totals','fingerprint'])
+          return month.matches('[0-9]{4}-(0[1-9]|1[0-2])') && d.keys().hasOnly(['status','revision','updatedAt','updatedBy','reason','totals','fingerprint','treatment'])
+            && d.get('treatment', '') in ['', 'bank', 'overtime', 'unclassified']
             && d.status in ['closed', 'open'] && d.revision is int && d.revision > 0
             && d.updatedAt == request.time && d.updatedBy == request.auth.uid
             && d.reason is string && d.reason.size() >= 4 && d.reason.size() <= 500
@@ -1700,7 +1730,8 @@ service cloud.firestore {
           && (resource == null ? request.resource.data.status == 'closed' && request.resource.data.revision == 1
             : request.resource.data.revision == resource.data.revision + 1 && request.resource.data.status != resource.data.status
               && (request.resource.data.status == 'closed' || (request.resource.data.totals == resource.data.totals
-                && request.resource.data.fingerprint == resource.data.fingerprint)))
+                && request.resource.data.fingerprint == resource.data.fingerprint
+                && request.resource.data.get('treatment', '') == resource.data.get('treatment', ''))))
           && getAfter(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/timePilotUsers/$(uid)/closures/$(month)/history/$(string(request.resource.data.revision))).data == request.resource.data;
         match /history/{revision} {
           allow read: if canReadClosure();

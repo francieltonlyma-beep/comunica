@@ -25,8 +25,10 @@ export async function registerEmployee(database: Firestore, appId: string, compa
   const company = database.doc(`artifacts/${appId}/public/data/companies/${companyId}`);
   const secret = {...hashPin(pin), failures: 0, windowStart: timestamp, lockedUntil: 0, revision: 1};
   await database.runTransaction(async tx => {
-    const actor = await tx.get(company.collection('users').doc(actorId));
-    if (!actor.exists || actor.data()!.isAdmin !== true) throw new Error('Not authorized');
+    const [actor, priorEmployment] = await tx.getAll(company.collection('users').doc(actorId),
+      company.collection('employeeHistory').doc(userId));
+    if (!actor.exists || actor.data()!.isAdmin !== true || actor.data()!.terminationDate) throw new Error('Not authorized');
+    if (priorEmployment.exists) throw new Error('Employee identity retired');
     tx.create(company.collection('users').doc(userId), user);
     tx.create(company.collection('userDirectory').doc(userId), publicDirectoryProfile(user));
     tx.create(company.collection('presence').doc(presence.id), presence);

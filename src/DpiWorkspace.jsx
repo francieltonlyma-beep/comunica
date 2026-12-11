@@ -298,7 +298,7 @@ function Compensation({ db, company, uid, employees, roles, records, today, empl
     {person && <ul>{entries.filter(e => e.person === person).map(e => <li key={e.effective}>{e.effective.split('-').reverse().join('/')} · {money.format(e.amount)}</li>)}</ul>}<p role="status">{status}</p></section>;
 }
 
-export default function DpiWorkspace({ db, company, companyName, uid, roles, employees, activities, departments, getDepartments, openActivity, view, initialRoleId = '', salaryView, setSalaryView, employeeId = '', selectEmployee, openEmployee, activeEmployees, today, suggestRaise, openPayrollPoint }) {
+export default function DpiWorkspace({ db, company, companyName, uid, roles, employees, activities, departments, getDepartments, openActivity, view, initialRoleId = '', salaryView, setSalaryView, employeeId = '', selectEmployee, openEmployee, activeEmployees, today, suggestRaise, openPayrollPoint, onDeleteRole, deletingRole }) {
   const [records, setRecords] = useState(null);
   const [error, setError] = useState(false);
   const [roleId, setRoleId] = useState(initialRoleId);
@@ -505,7 +505,7 @@ export default function DpiWorkspace({ db, company, companyName, uid, roles, emp
       {error ? <p role="alert">Não foi possível carregar os planos salariais.</p> : records === null ? <p role="status">Consultando os planos…</p> : <>
       <SalaryExcelExport {...{ db, company, companyName, employees, standard, today }} roles={ordered} initialScope={salaryView} />
       <div hidden={salaryView !== 'hierarchy'}>
-        <SalaryHierarchy key={roleId} roles={ordered} records={records} initialRoleId={roleId} openEditor={openSalaryEditor} saveReports={saveReports} />
+        <SalaryHierarchy key={roleId} roles={ordered} records={records} initialRoleId={roleId} openEditor={openSalaryEditor} saveReports={saveReports} onDeleteRole={onDeleteRole} deletingRole={deletingRole} />
       </div>
       <div hidden={salaryView !== 'matrix'}>
       <div className={`mb-3 ${panel}`}>

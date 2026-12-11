@@ -29,7 +29,7 @@ import { pointDepartments } from './timePunchLocation.js';
 import ConversationInvites from './ConversationInvites.jsx';
 import React, { Suspense, lazy, useState, useEffect, useEffectEvent, useRef, useCallback } from 'react';
 const ScheduleConfigurationAudit = lazy(() => import('./ScheduleConfigurationAudit.jsx'));
-import { employeeRoleOptions, getRoleDepts, getRoleUsers, matchingRoles, mergeRoleFields, resolveEmployeeRole, roleNameKey } from './roleCatalog.js';
+import { employeeRoleOptions, getRoleDepts, getRoleDeletionUsers, getRoleUsers, matchingRoles, mergeRoleFields, resolveEmployeeRole, roleNameKey, roleSalaryRemovalBlocked } from './roleCatalog.js';
 import { useCompanyEmployees } from './useCompanyEmployees.js';
 import { useDialogFocus } from './useDialogFocus.js';
 import { loginErrorMessage } from './loginError';
@@ -89,6 +89,8 @@ const TimePilotWorkspace = lazy(() => import('./TimePilotWorkspace.jsx'));
 const DevelopmentWorkspace = lazy(() => import('./DevelopmentWorkspace.jsx'));
 const DpiWorkspace = lazy(() => import('./DpiWorkspace.jsx'));
 const PersonnelWorkspace = lazy(() => import('./PersonnelWorkspace.jsx'));
+const EmployeeOffboarding = lazy(() => import('./EmployeeOffboarding.jsx'));
+const EmployeeHistoryPanel = lazy(() => import('./EmployeeOffboarding.jsx').then(module => ({default: module.EmployeeHistoryPanel})));
 const AssignedPersonnelTasks = lazy(() => import('./PersonnelWorkspace.jsx').then(module => ({default: module.AssignedPersonnelTasks})));
 const loadIntegraWorkspace = () => import('./IntegraWorkspace.jsx');
 const IntegraWorkspace = lazy(loadIntegraWorkspace);
@@ -2302,9 +2304,20 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
   }, [authReady, dbUser, currentUser?.id, currentUser?.isDeveloper, activeCompany?.id, authScope.companyId, functionsClient]);
 
   useEffect(() => {
-    if (!dbUser || !currentUser?.id || currentUser.isDeveloper || !activeCompany?.id) return undefined;
+    if (!dbUser || dbUser.uid !== currentUser?.id || currentUser.isDeveloper || !activeCompany?.id
+      || authScope.companyId !== activeCompany.id) return undefined;
     const companyRef = doc(db, 'artifacts', appId, 'public', 'data', 'companies', activeCompany.id);
-    return onSnapshot(companyRef, snapshot => {
+    let alive = true;
+    const signOutRevoked = () => {
+      if (!alive || auth.currentUser?.uid !== dbUser.uid) return;
+      void signOut(auth).catch(error => console.error('Falha ao encerrar sessão revogada', error));
+      localStorage.removeItem('comunica_current_user');
+      localStorage.removeItem('comunica_active_company');
+    };
+    const stopProfile = onSnapshot(doc(companyRef, 'users', dbUser.uid), {includeMetadataChanges: true},
+      snapshot => { if (!snapshot.metadata.fromCache && !snapshot.exists()) signOutRevoked(); },
+      error => { if (error.code === 'permission-denied') signOutRevoked(); });
+    const stopCompany = onSnapshot(companyRef, snapshot => {
       if (!snapshot.exists() || snapshot.data().codeBlocked !== true || isDemoWorkspace) return;
       signOut(auth).catch(error => console.error('Falha ao encerrar sessão bloqueada', error));
       setCurrentUser(null);
@@ -2317,7 +2330,8 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
       localStorage.removeItem('comunica_active_company');
       setLoginError('Acesso não autorizado. Por favor, contate o suporte da plataforma.');
     });
-  }, [dbUser, currentUser?.id, currentUser?.isDeveloper, activeCompany?.id]);
+    return () => { alive = false; stopProfile(); stopCompany(); };
+  }, [dbUser, currentUser?.id, currentUser?.isDeveloper, activeCompany?.id, authScope.companyId]);
 
   useEffect(() => {
     setSupportRequests({});
@@ -5767,45 +5781,21 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
     setShowUserModal(true);
   };
 
-  const handleDeleteUser = async (userId) => {
-    if (isRemovingUser) return;
-    if (!currentUser || !currentUser.isAdmin) {
-      triggerNotification('Operação negada. Apenas administradores do RH podem remover contas.', 'error');
-      return;
-    }
-    const targetUser = employeesList.find(user => user.id === userId);
-    if (!targetUser) {
-      triggerNotification('Colaborador não encontrado. Atualize a lista e tente novamente.', 'error');
-      setPendingUserRemoval(null);
-      return;
-    }
-    if (currentUser.id === userId) {
-      triggerNotification('Você não pode remover o próprio acesso por esta tela.', 'error');
-      setPendingUserRemoval(null);
-      return;
-    }
-    if (employeesList.length <= 1) {
-      triggerNotification('É necessário manter ao menos um funcionário ativo no portal.', 'error');
-      setPendingUserRemoval(null);
-      return;
-    }
-    if (targetUser.isAdmin && employeesList.filter(user => user.isAdmin).length <= 1) {
-      triggerNotification('Defina outro administrador antes de remover o último administrador da empresa.', 'error');
-      setPendingUserRemoval(null);
-      return;
-    }
+  const handleOffboardEmployee = async (target, effective) => {
+    if (isRemovingUser || !currentUser?.isAdmin || currentUser.id === target.id || !activeCompany?.id
+        || !dbUser || !functionsClient) return;
     setIsRemovingUser(true);
     try {
-      if (!isFirebaseAvailable || !dbUser || !functionsClient || !activeCompany?.id) throw new Error('Sessão indisponível');
       const response = await httpsCallable(functionsClient, 'removeEmployee')({
-        appId, companyId: activeCompany.id, userId,
+        appId, companyId: activeCompany.id, userId: target.id, mode: 'offboard', effective,
+        expectedUpdatedAt: Number(target.updatedAt || 0),
       });
-      if (response.data?.removed !== true) throw new Error('Remoção não confirmada');
+      if (response.data?.removed !== true) throw new Error('Desligamento não confirmado');
       setPendingUserRemoval(null);
-      triggerNotification('Acesso do colaborador revogado e presença atualizada.');
-    } catch (error) {
-      console.error('Falha na remoção do colaborador', error);
-      triggerNotification('Não foi possível remover o colaborador. Confira a conexão e a equipe atual.', 'error');
+      setShowUserModal(false);
+      triggerNotification('Acesso revogado. A ficha foi preservada no Histórico de desligamentos.');
+    } catch {
+      triggerNotification('Não foi possível desligar. Confira a data, atualize a ficha e garanta que resta outro administrador ativo.', 'error');
     } finally {
       setIsRemovingUser(false);
     }
@@ -5859,26 +5849,16 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
     }
 
     if (editingUser) {
-      const {pin: ignoredOldPin, terminationDate: previousTermination, ...existingProfile} = editingUser;
-      const {pin: ignoredFormPin, terminationDate = '', ...formProfile} = userForm;
-      if (terminationDate && (terminationDate > hrDay() || (formProfile.hireDate && terminationDate < formProfile.hireDate))) {
-        triggerNotification('A data de demissão deve estar entre a admissão e hoje.', 'error');
-        return;
-      }
-      const terminationChanged = terminationDate !== (previousTermination || '');
+      const {pin: ignoredOldPin, ...existingProfile} = editingUser;
+      const {pin: ignoredFormPin, terminationDate: ignoredTerminationDate, ...formProfile} = userForm;
       const updatedData = { ...existingProfile, ...formProfile, updatedAt: Date.now() };
-      if (terminationChanged) updatedData.terminationDate = terminationDate;
-      const confirmation = terminationChanged
-        ? terminationDate
-          ? `Registrar a demissão de ${editingUser.name} em ${displayDay(terminationDate)} e marcar o perfil como inativo?`
-          : `Remover a data de demissão de ${editingUser.name} e marcar o perfil como ativo?`
-        : `Salvar as alterações no cadastro de ${editingUser.name}?`;
       const impact = employeeTransferImpact({employee: editingUser, draft: formProfile, roles: rolesList,
         departments: departmentsList, getDepartments: getUserDepts});
-      if (!window.confirm([confirmation, ...impact].join('\n\n'))) return;
+      if (!window.confirm([`Salvar as alterações no cadastro de ${editingUser.name}?`, ...impact].join('\n\n'))) return;
       if (!await saveDoc('users', editingUser.id, updatedData)) return;
       setUsersList(prev => prev.map(user => user.id === editingUser.id ? { ...user, ...updatedData } : user));
-      triggerNotification(terminationChanged && terminationDate ? 'Demissão registrada. Perfil inativo.' : 'Ficha de cadastro atualizada.');
+      triggerNotification('Ficha de cadastro atualizada.');
+
     } else {
       const hire = admissionSource?.companyId === activeCompany?.id && admissionSource?.uid === dbUser?.uid ? admissionSource : null;
       const uId = hire?.employeeId || `u-${Date.now()}`;
@@ -6109,7 +6089,7 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
     }
   };
 
-  async function checkRoleSalaryLinks(roleId) {
+  async function checkRoleSalaryLinks(roleId, operation = 'merge') {
     const plans = getTenantCollection('salaryPlans');
     const coordination = doc(getTenantCollection('salaryPlanCoordination'), 'current');
     // Capture the coordination timestamp before checking links so a concurrent plan write invalidates the result.
@@ -6118,10 +6098,11 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
       getDocFromServer(doc(plans, roleId)),
       getDocsFromServer(query(plans, where('plan.supervisor', '==', roleId), limit(1))),
     ]);
-    if (plan.exists() || !subordinates.empty) {
-      throw new Error(plan.exists()
-        ? 'Este cargo tem um plano salarial ou histórico de hierarquia. Mantenha o cadastro para preservar as revisões. Você pode inativar o plano.'
-        : 'Este cargo é superior de outros cargos. Reatribua os subordinados na hierarquia antes de continuar.');
+    if (!subordinates.empty) throw new Error('Este cargo é superior de outros cargos. Reatribua os subordinados na hierarquia antes de continuar.');
+    if (roleSalaryRemovalBlocked(plan.data(), operation)) {
+      throw new Error(plan.data()?.plan?.hierarchyOnly && plan.data().plan.supervisor
+        ? 'Desvincule o superior direto na hierarquia antes de continuar.'
+        : 'Este cargo mantém um plano salarial. O cadastro deve ser preservado para manter as revisões.');
     }
     return async transaction => {
       const current = (await transaction.get(coordination)).data()?.updatedAt;
@@ -6201,24 +6182,22 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
       ]);
       const catalog = roles.docs.map(item => ({ ...item.data(), id: item.id }));
       const current = catalog.find(item => item.id === role.id && !item.mergedIntoRoleId);
-      if (!current) return;
-      const duplicate = matchingRoles(catalog, current.name).some(item => item.id !== current.id);
-      if (duplicate) {
-        triggerNotification('Use “Unificar duplicado” para reunir os setores e os vínculos desse cargo.', 'error');
-        return;
-      }
-      const linked = getRoleUsers(current, catalog, users.docs.map(item => ({ ...item.data(), id: item.id })), getUserDepts);
-      if (linked.length || !vacancies.empty || catalog.some(item => item.mergedIntoRoleId === current.id)) {
-        triggerNotification(linked.length
-          ? 'Abra a lista de colaboradores no cartão do cargo e atualize os cadastros antes de excluir.'
-          : 'Este cargo mantém vínculos com vagas ou cargos unificados.', 'error');
-        return;
-      }
-      if (!window.confirm(`Excluir o cargo "${current.name}"?`)) return;
-      const verifySalaryLinks = await checkRoleSalaryLinks(current.id);
+      if (!current) throw new Error('Cargo já removido ou unificado. Confira a lista atualizada.');
+      const linked = getRoleDeletionUsers(current, catalog, users.docs.map(item => ({ ...item.data(), id: item.id })), getUserDepts, hrDay());
+      if (linked.length) throw new Error(`Cargo com ${linked.length} vínculo(s) ativo(s) ou ambíguo(s). Confira os cadastros dos colaboradores antes de excluir.`);
+      if (!vacancies.empty) throw new Error('Existe uma vaga vinculada a este cargo. Confira o Banco de Talentos antes de excluir.');
+      if (catalog.some(item => item.mergedIntoRoleId === current.id)) throw new Error('Este cargo é o destino de cargos unificados e deve ser preservado.');
+      const verifySalaryLinks = await checkRoleSalaryLinks(current.id, 'delete');
+      if (!window.confirm(`Excluir "${current.name}" da lista de cargos? O histórico de hierarquia será preservado.`)) return;
+      const target = doc(getTenantCollection('roles'), current.id);
       await runTransaction(db, async transaction => {
-        await verifySalaryLinks(transaction);
-        transaction.delete(doc(getTenantCollection('roles'), current.id));
+        const [fresh] = await Promise.all([transaction.get(target), verifySalaryLinks(transaction)]);
+        const latest = fresh.data();
+        if (!latest || latest.mergedIntoRoleId || latest.name !== current.name ||
+          JSON.stringify(getRoleDepts(latest).sort()) !== JSON.stringify(getRoleDepts(current).sort())) {
+          throw new Error('O cargo mudou durante a consulta. Confira os dados e tente novamente.');
+        }
+        transaction.delete(target);
       });
       void recordAuditEvent({ action: 'record.deleted', collectionName: 'roles', documentId: current.id });
       triggerNotification(`Cargo "${current.name}" removido do sistema.`);
@@ -12354,6 +12333,7 @@ const handleDownload = async (fileUrl, fileName) => {
                 view={managementView === 'salary' ? 'salary' : managementView === 'managers' ? 'management' : 'performance'}
                 initialRoleId={managementView === 'salary' ? salaryRoleId : ''} salaryView={teamSalaryView} setSalaryView={setTeamSalaryView} suggestRaise={suggestedRaisePerson}
                 roles={rolesList} employees={employeesList} activeEmployees={activeEmployees} today={employeeStatusDay}
+                onDeleteRole={currentUser.isAdmin ? handleDeleteRole : undefined} deletingRole={savingRole}
                 employeeId={personnelEmployee} selectEmployee={setPersonnelEmployee} openEmployee={openTeamEmployeeView}
                 openPayrollPoint={canOpenModule('time-pilot') ? openPoint : undefined}
                 departments={departmentsList} getDepartments={getUserDepts}
@@ -12397,6 +12377,10 @@ const handleDownload = async (fileUrl, fileName) => {
                       <button type="button" onClick={() => { setAdmissionSource(null); setEditingUser(null); setUserForm({ name: '', role: '', depts: [], avatar: DEFAULT_AVATAR, isAdmin: false, pin: '1234', emergencyName: '', emergencyPhone: '', emergencyRelationship: '', prodGroup: '', managerId: '', birthDate: '', hireDate: '', terminationDate: '' }); setShowUserModal(true); }} className="bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs py-2.5 px-4 rounded-xl flex items-center gap-1.5 shadow-lg transition-all flex-shrink-0"><Plus className="h-4 w-4" /> Novo colaborador</button>
                     </div>
                   </div>
+
+                  {isFirebaseAvailable && dbUser && activeCompany?.id && <Suspense fallback={<p>Carregando histórico…</p>}>
+                    <EmployeeHistoryPanel key={activeCompany.id + dbUser.uid} db={db} company={activeCompany.id} uid={dbUser.uid} onSelect={setPendingUserRemoval} />
+                  </Suspense>}
 
                   {(employeeAttention || headcountEmployeeIds) && <div className="flex flex-wrap items-center gap-3 rounded-xl bg-blue-50 p-3 text-xs text-blue-950">
                     <strong>{headcountEmployeeIds ? 'Ocupantes do cargo e setor selecionados' : employeeViews[employeeAttention][0]}</strong>
@@ -12505,9 +12489,10 @@ const handleDownload = async (fileUrl, fileName) => {
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => setPendingUserRemoval({ id: user.id, name: user.name })}
+                                  onClick={() => setPendingUserRemoval(user)}
                                   className="p-2 hover:bg-white rounded-xl text-slate-400 hover:text-rose-600 transition-all border border-transparent hover:border-rose-100"
-                                  title="Remover Cadastro"
+                                  aria-label={`Desligamento e exportação de ${user.name}`}
+                                  title="Desligamento e exportação"
                                 >
                                   <Trash2 className="h-4.5 w-4.5" />
                                 </button>
@@ -12577,7 +12562,7 @@ const handleDownload = async (fileUrl, fileName) => {
                       )}
                       {visibleRoles.map(({ role, idx, roleDepartments }) => {
                         const isEditing = editingRoleId !== null && editingRoleId === role.id;
-                        const linkedUsers = getRoleUsers(role, rolesList, employeesList, getUserDepts);
+                        const linkedUsers = getRoleDeletionUsers(role, rolesList, employeesList, getUserDepts, employeeStatusDay);
                         const duplicates = matchingRoles(rolesList, role.name);
                         const mergeTarget = duplicates[0]?.id !== role.id ? duplicates[0] : null;
 
@@ -12633,7 +12618,7 @@ const handleDownload = async (fileUrl, fileName) => {
                                     {duplicates.length > 1 && <span className="text-[10px] font-bold text-amber-800">Nome duplicado</span>}
                                   </div>
                                   <details className="mt-1 text-[10px] text-slate-600">
-                                    <summary className="cursor-pointer font-bold">{linkedUsers.length} {linkedUsers.length === 1 ? 'colaborador vinculado' : 'colaboradores vinculados'}</summary>
+                                    <summary className="cursor-pointer font-bold">{linkedUsers.length} {linkedUsers.length === 1 ? 'vínculo ativo ou a revisar' : 'vínculos ativos ou a revisar'}</summary>
                                     {linkedUsers.length ? <ul className="mt-1 space-y-1">
                                       {linkedUsers.map(user => (
                                         <li key={user.id}>
@@ -12641,7 +12626,7 @@ const handleDownload = async (fileUrl, fileName) => {
                                           <span> · {getUserDepts(user).map(id => departmentsList.find(dept => dept.id === id)?.name || id).join(', ') || 'Sem setor'}</span>
                                         </li>
                                       ))}
-                                    </ul> : <p className="mt-1">Nenhum cadastro encontrado para este cargo.</p>}
+                                    </ul> : <p className="mt-1">Nenhum vínculo ativo ou pendente de revisão para este cargo.</p>}
                                   </details>
                                   <p className="mt-2 max-w-2xl whitespace-pre-wrap break-words text-[10px] leading-4 text-slate-500 [overflow-wrap:anywhere]">{role.description || 'Descrição das atividades ainda não cadastrada.'}</p>
                                 </div>
@@ -12656,14 +12641,15 @@ const handleDownload = async (fileUrl, fileName) => {
                                   >
                                     <Edit2 className="h-3.5 w-3.5" />
                                   </button>
-                                  {mergeTarget ? <button
+                                  {mergeTarget && <button
                                     type="button"
                                     disabled={savingRole}
                                     onClick={() => handleMergeRole(role, mergeTarget)}
                                     className="rounded-lg px-2 py-1 font-bold text-blue-700 hover:bg-blue-50 disabled:opacity-50"
                                   >
                                     Unificar duplicado
-                                  </button> : <button
+                                  </button>}
+                                  <button
                                     type="button"
                                     disabled={savingRole}
                                     onClick={() => handleDeleteRole(role)}
@@ -12671,7 +12657,7 @@ const handleDownload = async (fileUrl, fileName) => {
                                     title="Remover Cargo"
                                   >
                                     <Trash2 className="h-3.5 w-3.5" />
-                                  </button>}
+                                  </button>
                                 </div>
                               </>
                             )}
@@ -14119,20 +14105,14 @@ const handleDownload = async (fileUrl, fileName) => {
           </div>
         </div>
       )}
-      {pendingUserRemoval && (
-        <div className="fixed inset-0 z-[1000] bg-slate-950/65 flex items-center justify-center p-4">
-          <div role="dialog" aria-modal="true" aria-labelledby="remove-user-title" className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
-            <div className="flex items-start justify-between gap-4">
-              <div className="flex items-center gap-3"><span className="rounded-xl bg-rose-50 p-2.5 text-rose-600"><Trash2 className="h-5 w-5" /></span><h2 id="remove-user-title" className="text-lg font-bold text-slate-900">Remover colaborador?</h2></div>
-              <button type="button" disabled={isRemovingUser} onClick={() => setPendingUserRemoval(null)} aria-label="Cancelar remoção" className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-50"><X className="h-5 w-5" /></button>
-            </div>
-            <p className="mt-4 text-sm leading-6 text-slate-600"><strong className="text-slate-900">{pendingUserRemoval.name}</strong> deixará de aparecer na equipe e no painel de presença. Esta ação não pode ser desfeita por esta tela.</p>
-            <div className="mt-6 flex justify-end gap-2">
-              <button type="button" disabled={isRemovingUser} onClick={() => setPendingUserRemoval(null)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Cancelar</button>
-              <button type="button" disabled={isRemovingUser} onClick={() => handleDeleteUser(pendingUserRemoval.id)} className="rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50">{isRemovingUser ? 'Removendo…' : 'Remover colaborador'}</button>
-            </div>
-          </div>
-        </div>
+      {pendingUserRemoval && currentUser?.isAdmin && dbUser && activeCompany?.id && (
+        <Suspense fallback={<p role="status">Carregando ficha…</p>}>
+          <EmployeeOffboarding key={`${activeCompany.id}:${dbUser.uid}:${pendingUserRemoval.id}`}
+            {...{ functionsClient, appId }} companyId={activeCompany.id} uid={dbUser.uid} target={pendingUserRemoval}
+            busy={isRemovingUser} onClose={() => setPendingUserRemoval(null)}
+            onOffboard={effective => handleOffboardEmployee(pendingUserRemoval, effective)}
+            onArchived={() => { setPendingUserRemoval(null); triggerNotification('Ficha movida para o Arquivo do RH.'); }} />
+        </Suspense>
       )}
       {showUserModal && tabReleased('management') && (
         <div className="fixed inset-0 bg-slate-950/60 flex items-center justify-center p-4 z-[999]">
@@ -14174,11 +14154,7 @@ const handleDownload = async (fileUrl, fileName) => {
               </div>
               {editingUser && (
                 <div className="grid gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
-                  <label htmlFor="employee-termination-date" className="text-[10px] font-bold uppercase text-slate-600">Data de demissão</label>
-                  <input id="employee-termination-date" type="date" value={userForm.terminationDate || ''} min={userForm.hireDate || undefined} max={employeeStatusDay}
-                    onChange={event => setUserForm({ ...userForm, terminationDate: event.target.value })}
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs" />
-                  <p className="text-xs text-slate-600">Situação ao salvar <strong>{isInactiveEmployee(userForm, employeeStatusDay) ? 'Inativo' : 'Ativo'}</strong></p>
+                  <p className="text-xs text-slate-600">Situação: <strong>{isInactiveEmployee(userForm, employeeStatusDay) ? 'Inativo' : 'Ativo'}</strong>. Para encerrar os acessos, use <strong>Desligamento e exportação</strong> na lista de colaboradores.</p>
                 </div>
               )}
 
