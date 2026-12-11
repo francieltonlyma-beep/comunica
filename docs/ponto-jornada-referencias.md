@@ -1,0 +1,20 @@
+# Ponto do Comunica: referências e limites do piloto
+Pesquisa em 11 de dezembro de 2026.
+
+| Referência | Aplicação no Comunica |
+| --- | --- |
+| [CLT, arts. 58, 59, 66, 71, 73 e 74](https://legis.senado.gov.br/norma/530547/publicacao/37353698) | A conferência destaca descanso entre jornadas abaixo de 11h, pausa abaixo da referência geral, mais de 2h trabalhadas acima da escala e minutos físicos de trabalho entre 22h e 5h, referência urbana. Indícios são apresentados para conferência com a jornada contratual, regime e instrumento coletivo. Não alteram as marcações, não bloqueiam batidas ou fechamento, não aplicam tolerâncias ao saldo e não geram verbas/descontos. |
+| [Portaria MTP 671/2021, compilada em 08/12/2026, arts. 73–91 e anexos](https://www.gov.br/trabalho-e-emprego/pt-br/assuntos/legislacao/portarias-1/portarias-vigentes-3/WORDPortarian671de8denovembrode2021compilada08.12.20261.pdf#page=23) e [orientações e leiautes do MTE](https://www.gov.br/trabalho-e-emprego/pt-br/assuntos/inspecao-do-trabalho/fiscalizacao-do-trabalho/rep) | O módulo piloto distingue dados originais de ajustes aprovados ou em análise. O relatório em PDF é operacional, não fiscal. Antes de uso como registrador oficial, revisar requisitos de REP-P ou integração com registrador externo. |
+| [Pontotel: apontamentos diários](https://suporte.pontotel.com.br/pt-br/article/como-visualizar-o-calculo-dos-apontamentos-diarios-no-aplicativo-gestao-eit9co/) e [TOTVS/Ahgora: espelho, ajustes e aprovação](https://centraldeatendimento.totvs.com/hc/pt-br/articles/56836014206611-TOTVS-RH-Ponto-Eletr%C3%B4nico-Linha-Ahgora-App-Meu-Ponto-Eletr%C3%B4nico-antigo-My-Ahgora-FAQ-Espelho-de-Ponto) | Inspiração para diagnóstico acionável, saldos diários separados, espelho com escala e batidas, fila de ajustes e extrato por competência. O fluxo de revisão e reabertura já existia. |
+
+## Critérios da conferência
+- Só os dias já concluídos e sincronizados entram no diagnóstico. Batida faltante, ajuste pendente e conflito de frequência devem ser resolvidos antes de interpretar o saldo diário como confirmado. A conferência usa a escala publicada; sem escala, trabalho registrado é exibido para revisão, não como extra confirmado.
+- O tempo observado entre 22h e 5h é o tempo de relógio entre pares válidos descontando pausas registradas; não é hora reduzida, prorrogação noturna ou remuneração. A duração da pausa para alerta considera a maior lacuna entre trechos efetivos, não soma lacunas.
+- Os alertas novos são calculados na visualização. As revisões, totais e documentos de fechamentos existentes continuam como registrados; a assinatura de conferência do fechamento não inclui os alertas novos.
+- O CSV continua sendo uma lista de marcações; o PDF acrescenta escala, originais, ajustes e ocorrências. Não inclui coordenadas, dados médicos ou texto de justificativas.
+
+## Próximas etapas para uso oficial ou integração
+1. Definir se o Comunica será registrador REP-P próprio (avaliar INPI e atestado técnico) ou tratar dados de um registrador oficial. Para integração, preservar e rastrear a origem.
+2. Validar a arquitetura de captura fiel, data/hora, serialização, integridade, contingência/offline e acessibilidade. Não impedir marcações por horário ou autorização prévia de sobrejornada; examinar com RH e jurídico como tratar geolocalização e falha de verificação sem perder a marcação. O piloto mantém o fluxo atual de área autorizada e ajuste manual, não presumido suficiente para uso oficial.
+3. Implementar e testar conforme os leiautes vigentes do MTE: AFD pelo registrador, AEJ e espelho pelo tratamento, comprovante e assinaturas aplicáveis. Não renomear o relatório piloto para sugerir homologação.
+4. Parametrizar com vigência e regra coletiva: tolerância por batida/dia, 12×36, escalas e feriados locais, política de banco e compensação, prazos, limites e adicionais. Fechar em duas etapas: ciência/contestação do colaborador e revisão do RH. Integrar à folha apenas valores validados, sem aplicar parâmetros novos a meses fechados.

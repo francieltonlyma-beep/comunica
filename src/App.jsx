@@ -12191,7 +12191,7 @@ const handleDownload = async (fileUrl, fileName) => {
             <Suspense fallback={<ModuleLoading label="o ponto e jornada" />}>
               <TimePilotWorkspace functionsClient={functionsClient} key={JSON.stringify([timePilotCompany, dbUser.uid, pointContext?.employee, pointContext?.month, pointReminderLaunch])} db={db}
                 initialEmployee={pointContext?.employee} initialMonth={pointContext?.month} appId={appId}
-                company={timePilotCompany} uid={dbUser.uid} employees={employeesList}
+                company={timePilotCompany} companyName={activeCompany?.id === timePilotCompany ? activeCompany.name : ''} uid={dbUser.uid} employees={employeesList}
                 absences={absences} absencesReady={scheduleCoverageSources.companyId === timePilotCompany && scheduleCoverageSources.absences === 'ready'}
                 medicalKinds={confidentialPersonnel ? medicalKinds : null} departments={departmentsList} getDepartments={getUserDepts}
                 dailyPresence={timePilotCompany === activeCompany?.id ? operationalPresence : []}
