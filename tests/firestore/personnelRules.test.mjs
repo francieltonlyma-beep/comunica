@@ -387,6 +387,14 @@ try {
     active: true, supervisor: 'b', effective: '', cct: '', minimum: '', base: '',
     bandRate: '', levelRate: '', score: '', months: '', overrides: Array(9).fill(''), hierarchyOnly: true,
   }));
+  await assertFails(deleteDoc(ref(adminDb, rolePath('c'))));
+  const detachedHierarchy = { ...(await getDoc(ref(adminDb, salaryPath('c')))).data().plan, supervisor: '' };
+  await assertSucceeds(saveSalary('hr', 'c', 2, detachedHierarchy));
+  await assertFails(deleteDoc(ref(client('general'), rolePath('c'))));
+  await assertSucceeds(deleteDoc(ref(adminDb, rolePath('c'))));
+  assert.equal((await getDoc(ref(adminDb, salaryPath('c') + '/history/1'))).data().plan.supervisor, 'b');
+  assert.equal((await getDoc(ref(adminDb, salaryPath('c') + '/history/2'))).data().plan.supervisor, '');
+  await assertFails(setDoc(ref(adminDb, rolePath('c')), { name: 'Outro cargo' }));
 
   console.log('Acesso por empresa e permissão, histórico, PDFs, concorrência e delegação validados.');
   // Test selective removal and partial success against the same audited user entry point.
@@ -412,6 +420,17 @@ try {
   assert.equal((await getDoc(bulkCycle('person'))).data().removed, undefined);
   assert.equal((await getDoc(bulkCycle('general'))).data().removed, undefined);
   assert.deepEqual((await getDoc(bulkCycle('person', '2026-11'))).data(), priorMonthBeforeBatch);
+  const formerPublic = 'employeeHistoryDirectory/ex';
+  const formerPrivate = 'employeeHistory/ex';
+  await env.withSecurityRulesDisabled(async ctx => {
+    await setDoc(ref(ctx.firestore(), formerPublic), { id: 'ex', name: 'Fictício', terminationDate: '2026-12-01' });
+    await setDoc(ref(ctx.firestore(), formerPrivate), { profile: { name: 'Fictício' } });
+  });
+  await assertSucceeds(getDoc(ref(client('hr'), formerPublic)));
+  await assertFails(getDoc(ref(client('general'), formerPublic)));
+  await assertFails(getDoc(ref(client('hr', 'other'), formerPublic)));
+  await assertFails(getDoc(ref(client('hr'), formerPrivate)));
+  await assertFails(getDoc(ref(client('ex'), formerPublic)));
 } finally {
   await env.cleanup();
 }

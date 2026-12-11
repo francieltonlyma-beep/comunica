@@ -23,7 +23,7 @@ service firebase.storage {
         && request.auth.token.get('isDeveloper', false) != true
         && request.auth.token.get('companyId', '') == companyId
         && companyCodeActive(companyId)
-        && firestore.exists(userPath(companyId, request.auth.uid));
+        && firestore.get(userPath(companyId, request.auth.uid)).data.get('terminationDate', '') == '';
     }
 
     function activeAdmin(companyId) {
@@ -52,11 +52,7 @@ service firebase.storage {
     }
 
     function authorizedEmployeeUpload(companyId, userId, folder, fileName) {
-      return authorizedUpload(companyId, userId, folder, fileName)
-        && companyCodeActive(companyId)
-        && request.auth.uid != 'platform-support-francielton'
-        && request.auth.token.get('isDeveloper', false) != true
-        && request.auth.token.get('companyId', '') == companyId;
+      return authorizedUpload(companyId, userId, folder, fileName) && activeEmployee(companyId);
     }
 
     function authorizedAdminUpload(companyId, userId, folder, fileName) {
@@ -82,7 +78,7 @@ service firebase.storage {
       return /databases/(default)/documents/artifacts/comunica-salvador/public/data/companies/$(companyId)/activities/$(activityId);
     }
     function authorizedPurchaseRead(companyId, userId, fileName) {
-      return request.auth != null
+      return request.auth != null && (activeEmployee(companyId) || activePlatformSupport())
         && request.auth.token.get('purchaseReadId','') == resource.metadata.get('purchaseId','')
         && request.auth.token.get('purchaseReadPath','') == 'companies/' + companyId + '/users/' + userId + '/attachments/' + fileName;
     }
@@ -230,12 +226,11 @@ service firebase.storage {
         && ((folder == 'documents' && canReadDocument(companyId))
         || (folder == 'attachments' && canReadAttachment(companyId,userId,fileName))
         || (folder in ['avatars', 'images', 'whistleblowing-poster']
-          && ((request.auth != null && request.auth.uid == userId
-              && request.auth.token.get('companyId', '') == companyId)
-            || activeEmployee(companyId) || activePlatformSupport())));
+          && (activeEmployee(companyId) || activePlatformSupport())));
 
       allow create: if request.auth != null
         && (!companyId.matches('demo-[a-f0-9-]{36}') || demoStorageActive(companyId))
+        && (activeEmployee(companyId) || activePlatformSupport())
         && boundUpload(companyId, userId, folder, fileName);
 
       // Objetos são imutáveis: uma troca cria outro nome e o anterior é removido.

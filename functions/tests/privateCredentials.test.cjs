@@ -7,6 +7,7 @@ if (process.env.FIRESTORE_EMULATOR_HOST !== '127.0.0.1:8080') throw new Error('L
 const app = initializeApp({projectId: 'demo-comunica-credentials'});
 const db = getFirestore(app);
 const {registerEmployee} = require('../lib/employeeRegistration');
+const {removeEmployeeAccess, employeeHistoryDossier, archiveEmployeeCard} = require('../lib/employeeRemoval');
 const {SUPPORT_UID, verifyPlatformSupport} = require('../lib/platformSupport');
 
 test('support requires private authorization and private PIN, independent of public flags', async () => {
@@ -57,6 +58,55 @@ test('employee registration is atomic, private and restricted to current company
   await assert.rejects(()=>create('admin','platform-support-francielton'));
   await company.collection('users').doc('admin').update({isAdmin:false});
   await assert.rejects(()=>create('admin','revoked'));
+});
+test('employee registration and offboarding preserve history while revoking the scoped identity', async () => {
+  const appId = 'comunica-salvador';
+  const companyId = 'offboarding-fixture-' + Date.now();
+  const company = db.doc(`artifacts/${appId}/public/data/companies/${companyId}`);
+  await company.set({name:'Fictícia'});
+  const user = id => company.collection('users').doc(id);
+  const directory = id => company.collection('userDirectory').doc(id);
+  const actor = uid => ({uid, companyId, isDeveloper:false});
+  await user('admin').set({isAdmin:true});
+  await user('rh').set({permissions:{personnel:true,personnelPrivate:true}});
+  await user('ordinary').set({name:'Consulente'});
+  await company.collection('departments').doc('desk').set({name:'Atendimento',managerId:'ex',managerSince:'2026-01-01'});
+  const profile = {name:'Ex-funcionário fictício', role:'Líder', depts:['desk'], hireDate:'2025-01-01', emergencyName:'Contato fictício'};
+  const result = await registerEmployee(db, appId, companyId, 'admin', 'ex', profile, '5273');
+  await user('ex').update({pushTokens:['private-token']});
+  await user('ordinary').update({managerId:'ex'});
+  await directory('ordinary').set({name:'Consulente',managerId:'ex'});
+  const closure = company.collection('timePilotUsers').doc('ex').collection('closures').doc('2026-01');
+  await closure.set({status:'closed',updatedAt:FieldValue.serverTimestamp(),totals:{worked:900,balance:60}});
+  const payroll = company.collection('payrollCycles').doc('ex_2026-01');
+  await payroll.set({person:'ex',notes:'Preservar'});
+  await assert.rejects(() => employeeHistoryDossier(db, appId, companyId, 'ex', actor('ordinary')));
+  await assert.rejects(() => employeeHistoryDossier(db, appId, companyId, 'ex', {...actor('admin'),companyId:'other'}));
+  const before = await employeeHistoryDossier(db, appId, companyId, 'ex', actor('rh'));
+  assert.equal(before.employee.emergencyName,'Contato fictício');
+  assert.ok(before.indicators.some(row=>row.value===15));
+  await assert.rejects(() => removeEmployeeAccess(db, appId, companyId, 'ex', actor('rh')));
+  await assert.rejects(() => removeEmployeeAccess(db, appId, companyId, 'ex', actor('admin'), '2025-03-01', 0));
+  const removed = await removeEmployeeAccess(db, appId, companyId, 'ex', actor('admin'), '2025-03-01', result.user.updatedAt);
+  assert.equal(removed.presenceRemoved,1);
+  assert.equal(removed.managerLinksRemoved,2);
+  assert.equal((await user('ex').get()).exists,false);
+  assert.equal((await directory('ex').get()).exists,false);
+  assert.equal((await user('ordinary').get()).data().managerId,'');
+  assert.equal((await directory('ordinary').get()).data().managerId,'');
+  assert.equal((await company.collection('departments').doc('desk').get()).data().managerId,'');
+  assert.equal((await closure.get()).exists,true);
+  assert.equal((await payroll.get()).data().notes,'Preservar');
+  assert.equal(await privateCredentials(db).verify({appId,companyId,userId:'ex'}, '5273'),'invalid');
+  const after = await employeeHistoryDossier(db, appId, companyId, 'ex', actor('rh'));
+  assert.equal(after.employee.terminationDate,'2025-03-01');
+  assert.equal(after.employee.pushTokens,undefined);
+  assert.deepEqual(after.departmentNames,['Atendimento']);
+  await assert.rejects(() => archiveEmployeeCard(db, appId, companyId, 'ex', actor('admin'), ''));
+  assert.deepEqual(await archiveEmployeeCard(db, appId, companyId, 'ex', actor('admin'), 'xlsx'),{archived:true});
+  assert.equal((await employeeHistoryDossier(db, appId, companyId, 'ex', actor('admin'))).employee.name,profile.name);
+  await assert.rejects(() => registerEmployee(db, appId, companyId, 'admin', 'ex', profile, '6342'));
+  assert.equal((await registerEmployee(db, appId, companyId, 'admin', 'new-account', profile, '6342')).user.id,'new-account');
 });
 after(async () => { await db.terminate(); await deleteApp(app); });
 

@@ -20,7 +20,7 @@ import {getStorage} from "firebase-admin/storage";
 import {privateCredentials, credentialKey, hashPin} from "./privateCredentials";
 import {publicDirectoryProfile} from './userDirectory';
 import {registerEmployee} from './employeeRegistration';
-import {removeEmployeeAccess} from './employeeRemoval';
+import {archiveEmployeeCard, employeeHistoryDossier, removeEmployeeAccess} from './employeeRemoval';
 import {SUPPORT_UID, verifyPlatformSupport} from './platformSupport';
 import {registerPlatformPushToken, getSupportNotificationTokens} from './platformSupportPush';
 import {listAccessibleDocuments} from './documents';
@@ -546,15 +546,19 @@ export const removeEmployee = onCall({invoker: 'public'}, async request => {
   const companyId = isDeveloper
     ? String(request.data?.companyId || '')
     : String(request.auth.token.companyId || '');
+  const actor = {uid: request.auth.uid, companyId: String(request.auth.token.companyId || ''), isDeveloper};
+  const mode = request.data?.mode || 'offboard';
   try {
-    const result = await removeEmployeeAccess(getFirestore(), appId, companyId, targetId, {
-      uid: request.auth.uid,
-      companyId: String(request.auth.token.companyId || ''),
-      isDeveloper,
-    });
+    if (mode === 'dossier') return await employeeHistoryDossier(getFirestore(), appId, companyId, targetId, actor);
+    if (mode === 'archive') return await archiveEmployeeCard(getFirestore(), appId, companyId, targetId, actor, String(request.data?.exportedFormat || ''));
+    if (mode !== 'offboard') throw new Error('Invalid mode');
+    const revision = request.data?.expectedUpdatedAt;
+    if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 0)) throw new Error('Invalid revision');
+    const result = await removeEmployeeAccess(getFirestore(), appId, companyId, targetId, actor,
+      String(request.data?.effective || ''), revision);
     return {removed: true, ...result};
   } catch {
-    throw new HttpsError('failed-precondition', 'Não foi possível remover o colaborador. Confira a permissão e a equipe atual.');
+    throw new HttpsError('failed-precondition', 'Não foi possível concluir a ação. Confira as permissões, a data e a equipe atual.');
   }
 });
 
@@ -655,7 +659,7 @@ export const refreshUploadSession = onCall({invoker: 'public', maxInstances: 5},
     throw new HttpsError('permission-denied', 'Acesso à empresa não autorizado.');
   }
   const profile = await database.doc(`artifacts/${appId}/public/data/companies/${companyId}/users/${request.auth.uid}`).get();
-  if (!profile.exists) throw new HttpsError('permission-denied', 'Colaborador não encontrado nesta empresa.');
+  if (!profile.exists || profile.data()?.terminationDate) throw new HttpsError('permission-denied', 'Colaborador não encontrado nesta empresa.');
   const profileData = profile.data() || {};
   const isAdmin = profileData.isAdmin === true;
   if (purchaseId && !isAdmin && purchaseRequesterId !== request.auth.uid && !purchaseParticipants.includes(request.auth.uid)) {
@@ -767,7 +771,7 @@ export const getLoginDirectory = onCall({invoker: "public"}, async (request) => 
   const usersSnapshot = await getFirestore().collection(`artifacts/${appId}/public/data/companies/${company.id}/users`).get();
   const users = usersSnapshot.docs
     .map((item) => ({id: item.id, ...item.data()} as UserRecord))
-    .filter((user) => !user.isDeveloper)
+    .filter((user) => !user.isDeveloper && !user.terminationDate)
     .map((user) => ({id: user.id, name: String(user.name || ""), role: String(user.role || "Colaborador"), avatar: String(user.avatar || "")}))
     .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
   return {company, users};
@@ -781,7 +785,7 @@ export const authenticateWithPin = onCall({invoker: "public"}, async (request) =
   const userDocument = await getFirestore().doc(`artifacts/${appId}/public/data/companies/${company.id}/users/${userId}`).get();
   if (!userDocument.exists) throw new HttpsError("not-found", "Colaborador não encontrado.");
   const user = {...userDocument.data(), id: userDocument.id} as UserRecord;
-  if (user.id === SUPPORT_UID || user.isDeveloper || !await validatePrivatePin(appId, company.id, user.id, request.data?.pin)) throw new HttpsError("permission-denied", "PIN inválido.");
+  if (user.id === SUPPORT_UID || user.isDeveloper || user.terminationDate || !await validatePrivatePin(appId, company.id, user.id, request.data?.pin)) throw new HttpsError("permission-denied", "PIN inválido.");
   const requiresPinChange = user.mustChangePin === true || !user.lastLoginAt;
   await userDocument.ref.update({lastLoginAt: Date.now(), ...(requiresPinChange ? {mustChangePin: true} : {})});
   return {...await createSession(company, user), requiresPinChange};

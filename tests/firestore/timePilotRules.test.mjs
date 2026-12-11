@@ -187,6 +187,30 @@ try {
   await assertSucceeds(saveClosure(hr, change('hr', 3, 'closed')));
   await assertSucceeds(getDoc(history(person, 1)));
   await assertFails(getDoc(history(outside, 1)));
+  const balanceRef = (db, uid = 'person') => doc(db, base, 'timePilotUsers', uid, 'balanceSettings', 'treatment');
+  const bankConfig = (actor, revision, month, changes) => ({
+    changes, effectiveMonth: month, revision, updatedAt: serverTimestamp(), updatedBy: actor,
+  });
+  await assertFails(setDoc(balanceRef(person), bankConfig('person', 1, '2026-02', { '2026-02': 'bank' })));
+  await assertFails(setDoc(balanceRef(manager), bankConfig('manager', 1, '2026-02', { '2026-02': 'bank' })));
+  await assertFails(setDoc(balanceRef(hr), bankConfig('hr', 1, '2026-01', { '2026-01': 'bank' })));
+  await assertFails(setDoc(balanceRef(hr), bankConfig('hr', 1, '2026-13', { '2026-13': 'bank' })));
+  await assertFails(setDoc(balanceRef(hr), bankConfig('hr', 1, '2026-02', { '2026-02': 'percentage' })));
+  await assertFails(setDoc(balanceRef(hr), bankConfig('hr', 1, '2026-02', { '2026-02': 'bank', '2026-03': 'overtime' })));
+  await assertSucceeds(setDoc(balanceRef(hr), bankConfig('hr', 1, '2026-02', { '2026-02': 'bank' })));
+  await assertFails(setDoc(balanceRef(hr), bankConfig('hr', 2, '2026-03', { '2026-02': 'overtime', '2026-03': 'overtime' })));
+  await assertSucceeds(setDoc(balanceRef(hr), bankConfig('hr', 2, '2026-03', { '2026-02': 'bank', '2026-03': 'overtime' })));
+  await assertSucceeds(getDoc(balanceRef(person)));
+  await assertSucceeds(getDoc(balanceRef(manager)));
+  await assertFails(getDoc(balanceRef(limitedManager)));
+  await assertFails(getDoc(balanceRef(peer)));
+  await assertFails(getDoc(balanceRef(outside)));
+  await assertFails(saveClosure(hr, { ...change('hr', 4, 'open'), treatment: 'overtime' }));
+  await assertSucceeds(saveClosure(hr, change('hr', 4, 'open')));
+  await assertFails(saveClosure(hr, { ...change('hr', 5, 'closed'), treatment: 'percentage' }));
+  await assertSucceeds(saveClosure(hr, { ...change('hr', 5, 'closed'), treatment: 'bank' }));
+  await assertFails(saveClosure(hr, change('hr', 6, 'open')));
+  await assertSucceeds(saveClosure(hr, { ...change('hr', 6, 'open'), treatment: 'bank' }));
   await assertSucceeds(setDoc(config(support), pilot(supportId, false)));
   await assertFails(setDoc(record(person, 'person', 'disabled'), punch()));
   await assertSucceeds(getDoc(record(person, 'person', 'mark')));

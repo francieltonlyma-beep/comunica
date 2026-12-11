@@ -8,6 +8,8 @@ import TimeDeviceButton from './TimeDeviceButton.jsx';
 import TimePunchAreas from './TimePunchAreas.jsx';
 import { getPunchPosition, pointDepartments } from './timePunchLocation.js';
 import { brandedCsvRows, reportSignature } from './reportBrand.js';
+import TimeBalanceParameters from './TimeBalanceParameters.jsx';
+import { accumulatedTimeBank, effectiveTimeBalance, pointTimeBalance, timeBalanceMode, timeBalanceModes } from './timeBalanceTreatment.js';
 import TimeRecordParameters from './TimeRecordParameters.jsx';
 import { isMissedWork, MEDICAL_ATTENDANCE_LABELS } from './employeeAttendance.js';
 import { calendarRecordsForDay, shiftCalendarDate } from './scheduleCalendarModel.js';
@@ -91,6 +93,7 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
   const [read, setRead] = useState(null);
   const [scheduleRead, setScheduleRead] = useState(null);
   const [closureRead, setClosureRead] = useState(null);
+  const [balanceRead, setBalanceRead] = useState(null);
   const [department, setDepartment] = useState('');
   const [adjustmentType, setAdjustmentType] = useState('');
   const [linkedDay, setLinkedDay] = useState('');
@@ -136,8 +139,11 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
   const closures = closureRead?.target === target ? closureRead.rows : null;
   const closure = closures?.find(item => item.id === month);
   const closed = closure?.status === 'closed';
-  const accumulated = closures?.filter(item => item.id <= month && item.status === 'closed')
-    .reduce((sum, item) => sum + item.totals.balance, 0);
+  const activeBalanceRead = balanceRead?.target === target ? balanceRead : null;
+  const balanceConfig = activeBalanceRead?.config;
+  const effectiveBalance = effectiveTimeBalance(balanceConfig, month);
+  const treatment = pointTimeBalance(closure, balanceConfig, month, totals.balance);
+  const accumulated = closureRead?.target === target && closureRead.ready ? accumulatedTimeBank(closures, month) : null;
   const visibleDays = days.filter(date => filter === 'all' || (filter === 'pending' ? date.pending
     : filter === 'differences' ? date.issues.length : date.issues.includes(filter)));
   const signature = complete ? JSON.stringify(days.map(date => [
@@ -147,7 +153,7 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
   const [fingerprintRead, setFingerprintRead] = useState(null);
   const fingerprint = fingerprintRead?.signature === signature ? fingerprintRead.value : '';
   const changedAfterClose = closed && fingerprint && fingerprint !== closure.fingerprint;
-  const readyToClose = complete && Boolean(closureRead?.ready && fingerprint) && month < currentMonth
+  const readyToClose = complete && Boolean(closureRead?.ready && activeBalanceRead?.ready && fingerprint) && month < currentMonth
     && days.length > 0 && days.every(date => date.past) && !pending && !blockers;
   const activeDecision = decision?.scope === scope;
   const selectView = next => { setView(next); setFilter('all'); setDecision(null); };
@@ -177,7 +183,11 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
     }), () => setSnapshot({ target, rows: [], error: true }));
     const stopSchedule = listen(scheduleSource, setScheduleRead);
     const stopClosures = listen(closureSource, setClosureRead);
-    return () => { stopSchedule(); stopClosures(); };
+    const stopBalance = onSnapshot(doc(db, ...tenant, 'timePilotUsers', target, 'balanceSettings', 'treatment'),
+      { includeMetadataChanges: true },
+      snapshot => setBalanceRead({ target, config: snapshot.data() || null, ready: !snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites }),
+      () => setBalanceRead({ target, ready: false, error: true }));
+    return () => { stopSchedule(); stopClosures(); stopBalance(); };
   }, [db, appId, company, enabled, target]);
 
   useEffect(() => {
@@ -206,6 +216,20 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
       if (latest.adjustmentDays !== policy.adjustmentDays || latest.reasonLength !== policy.reasonLength || (latest.deviceVerification !== false) !== (policy.deviceVerification !== false)) throw new Error('stale');
       transaction.set(ref, { ...next, updatedAt: serverTimestamp(), updatedBy: uid });
     }), 'Parâmetros salvos.');
+  }
+
+  async function saveBalanceTreatment(mode) {
+    if (!isTeam || !canReviewCompany || !target || target === uid || !activeBalanceRead?.ready || !closureRead?.ready || closed || !timeBalanceMode(mode)) return;
+    const reference = doc(db, ...base, 'timePilotUsers', target, 'balanceSettings', 'treatment');
+    const monthReference = doc(db, ...base, 'timePilotUsers', target, 'closures', month);
+    await save(() => runTransaction(db, async transaction => {
+      const [setting, closureSnapshot] = await Promise.all([transaction.get(reference), transaction.get(monthReference)]);
+      if (closureSnapshot.data()?.status === 'closed') throw new Error('closureChanged');
+      const config = setting.data() || null;
+      if ((config?.revision || 0) !== (balanceConfig?.revision || 0)) throw new Error('stale');
+      transaction.set(reference, { changes: { ...config?.changes, [month]: mode }, effectiveMonth: month,
+        revision: (config?.revision || 0) + 1, updatedAt: serverTimestamp(), updatedBy: uid });
+    }), 'Tratamento do saldo salvo.');
   }
 
   async function save(action, success) {
@@ -321,7 +345,15 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
       success = await save(() => runTransaction(db, async transaction => {
         const latest = (await transaction.get(reference)).data();
         if ((latest?.revision || 0) !== (closure?.revision || 0) || (latest?.status === 'closed') === closing) throw new Error('closureChanged');
+        let savedTreatment = latest?.treatment;
+        if (closing) {
+          const setting = (await transaction.get(doc(db, ...base, 'timePilotUsers', target, 'balanceSettings', 'treatment'))).data();
+          const latestTreatment = effectiveTimeBalance(setting, month);
+          if (latestTreatment.mode !== effectiveBalance.mode || latestTreatment.month !== effectiveBalance.month) throw new Error('stale');
+          savedTreatment = latestTreatment.mode;
+        }
         const record = {
+          ...(savedTreatment ? { treatment: savedTreatment } : {}),
           status: decision.status, revision: (latest?.revision || 0) + 1, updatedAt: serverTimestamp(), updatedBy: uid,
           reason, totals: closing ? totals : latest.totals, fingerprint: closing ? fingerprint : latest.fingerprint,
         };
@@ -385,6 +417,10 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
       ['Competência', 'ID do colaborador', 'Colaborador', 'Revisão', 'Minutos previstos', 'Minutos trabalhados', 'Minutos justificados', 'Saldo em minutos'],
       [month, target, person?.name, closure.revision, closure.totals.planned, closure.totals.worked, closure.totals.justified, closure.totals.balance],
     ];
+    if (treatment.mode === 'bank' || treatment.mode === 'overtime') {
+      csv[0].push('Tratamento do saldo', 'Minutos de banco', 'Minutos extras para conferência', 'Déficit em minutos');
+      csv[1].push(timeBalanceModes[treatment.mode], treatment.bank, treatment.overtime, treatment.deficit);
+    }
     download(`comunica-resumo-ponto-${month}.csv`, ['\uFEFF', brandedCsvRows(csv).map(row => row.map(csvCell).join(';')).join('\r\n')], 'text/csv;charset=utf-8');
   }
 
@@ -525,9 +561,12 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
               {scheduleRead?.target === target && scheduleRead.error ? <p role="alert">Não foi possível carregar a escala deste colaborador.</p>
                 : !complete && <p role="status" className="mb-3 text-sm text-slate-600">Aguardando a sincronização da escala, das ausências e das batidas.</p>}
               {closureRead?.target === target && closureRead.error && <p role="alert">O fechamento e o saldo acumulado estão indisponíveis.</p>}
+              {activeBalanceRead?.error && <p role="alert">Não foi possível consultar o tratamento do saldo de horas.</p>}
+              {isTeam && canReviewCompany && activeBalanceRead?.ready && closureRead?.target === target && closureRead.ready && !closed
+                && <TimeBalanceParameters key={JSON.stringify([target, month, balanceConfig?.revision])} month={month} treatment={effectiveBalance} busy={saving} onSave={saveBalanceTreatment} />}
               {complete && <div className="mb-4 rounded-xl bg-slate-50 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="font-bold">Fechamento e banco de horas</h3>
+                  <h3 className="font-bold">Fechamento e saldo de horas</h3>
                   <span className="rounded-lg bg-white px-3 py-1 text-sm font-semibold">{closed ? `Mês fechado · revisão ${closure.revision}` : closure ? 'Mês reaberto' : 'Mês em aberto'}</span>
                 </div>
                 <dl className="my-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -535,8 +574,13 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
                     <dt className="text-sm text-slate-600">{label}</dt><dd className="font-semibold tabular-nums">{hours((closed ? closure.totals : totals)[key])}</dd>
                   </div>)}
                 </dl>
-                {accumulated !== undefined && <p className="text-sm">Saldo acumulado dos meses fechados até esta competência <strong>{hours(accumulated)}</strong></p>}
-                <p className="mt-1 text-sm text-slate-600">Saldo operacional calculado pelas horas trabalhadas e justificadas, com base na escala publicada.</p>
+                {(closed || activeBalanceRead?.ready) && <div className="space-y-1 text-sm">
+                  <p>Tratamento: <strong>{timeBalanceModes[treatment.mode] || 'Sem classificação'}</strong></p>
+                  {treatment.bank !== null && <p>Banco de horas nesta competência: <strong>{hours(treatment.bank)}</strong></p>}
+                  {treatment.overtime !== null && <p>Horas extras para conferência: <strong>{hours(treatment.overtime)}</strong>{treatment.deficit > 0 && <> · Déficit: <strong>{hours(treatment.deficit)}</strong></>}</p>}
+                  {accumulated !== null && (treatment.mode === 'bank' || accumulated !== 0) && <p>Banco acumulado dos meses fechados e classificados: <strong>{hours(accumulated)}</strong></p>}
+                </div>}
+                <p className="mt-1 text-sm text-slate-600">Classificação operacional do saldo mensal: horas trabalhadas e justificadas menos a escala publicada. Não calcula adicionais, pagamento ou descontos.</p>
                 {changedAfterClose && <p className="mt-2 text-sm font-semibold text-amber-800">Há dados novos depois do fechamento. O RH precisa reabrir e conferir o mês antes de exportar.</p>}
                 {isTeam && canClose && !closed && <p className="mt-2 text-sm text-slate-600">{month >= currentMonth ? 'O fechamento fica disponível após o fim do mês.'
                   : pending || blockers ? `${pending} ajuste(s) pendente(s) e ${blockers} dia(s) com marcações ou faltas a resolver.`
