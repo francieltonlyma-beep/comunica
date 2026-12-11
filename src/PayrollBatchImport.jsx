@@ -20,7 +20,8 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
   const waitingForRevision = entry => (saved[entry.employee?.id] ?? 0) > entry.revision;
   const isReady = entry => !entry.blocked && entry.changes.length > 0 && !waitingForRevision(entry);
   const selected = planned.filter(entry => isReady(entry) && !excluded[entry.index]);
-  const updates = selected.filter(entry => entry.revision > 0).length;
+  const updates = selected.filter(entry => entry.revision > 0 && !entry.removed).length;
+  const recreations = selected.filter(entry => entry.removed).length;
   const pending = planned.filter(entry => entry.blocked).length;
   const withWarnings = selected.filter(entry => entry.warnings.length).length;
   const period = month.split('-').reverse().join('/');
@@ -41,7 +42,7 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
         setStatus(`Gravando apurações · ${start} de ${selected.length} processadas…`);
         const group = selected.slice(start, start + 5);
         const result = await Promise.allSettled(group.map(async entry => savePayrollRevision({
-          db, company, uid, month, person: entry.employee.id, baseRevision: entry.revision, values: entry.values,
+          db, company, uid, month, person: entry.employee.id, baseRevision: entry.revision, values: entry.values, recreate: entry.removed,
           changeReason: entry.warnings.length
             ? `Importação de rubricas por planilha com pendências: ${entry.warnings.join(' · ')}`.slice(0, 1500)
             : 'Importação de rubricas por planilha',
@@ -52,8 +53,7 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
             completed[employee.id] = group[index].revision + 1;
             count += 1;
           } else {
-            failures[row] = item.reason?.message === 'payroll-removed' ? 'Apuração excluída. Restaure antes de importar.'
-              : item.reason?.message === 'payroll-revision-conflict'
+            failures[row] = ['payroll-revision-conflict', 'payroll-state-conflict'].includes(item.reason?.message)
               ? 'Apuração alterada por outra pessoa. Revise os valores antes de tentar de novo.'
               : 'Falha ao gravar. Confira a conexão e a permissão de RH.';
           }
@@ -73,7 +73,7 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h5 className="text-base font-semibold">Prévia da importação</h5>
-        <p>{selected.length} para gravar · {updates} para atualizar · {withWarnings} com divergências · {pending} bloqueadas</p>
+        <p>{selected.length} para gravar · {updates} para atualizar{recreations > 0 && <> · {recreations} novas após exclusão</>} · {withWarnings} com divergências · {pending} bloqueadas</p>
       </div>
       <button type="button" onClick={() => setConfirming(true)} disabled={busy || !selected.length}
         className="rounded-lg bg-blue-800 px-4 py-2 font-semibold text-white disabled:opacity-50">
@@ -82,6 +82,7 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
     </div>
     {confirming && <section className="space-y-2 rounded-lg border border-blue-300 p-3">
       <p>Gravar {selected.length} apurações da competência {period}?</p>
+      {recreations > 0 && <p>{recreations} apurações serão recriadas apenas com os dados desta importação. As excluídas ficam no histórico.</p>}
       {withWarnings > 0 && <p>{withWarnings} com divergências. As rubricas válidas serão gravadas e as pendências ficarão no histórico.</p>}
       <div className="flex flex-wrap gap-2">
         <button type="button" onClick={saveBatch} disabled={busy || !selected.length}
@@ -102,7 +103,7 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
           const name = entry.name || entry.code || `Linha ${header + entry.index + 2}`;
           const applied = saved[entry.employee?.id];
           const rowStatus = waitingForRevision(entry) ? 'Gravada' : entry.blocked || (entry.changes.length
-            ? entry.revision ? 'Atualizar apuração' : 'Criar apuração'
+            ? entry.removed ? 'Criar nova apuração' : entry.revision ? 'Atualizar apuração' : 'Criar apuração'
             : applied ? 'Gravada' : 'Sem alterações');
           const draft = drafts[entry.index] ?? {};
           const editable = fields.filter(([key]) => Object.hasOwn(entry.valuesFromFile, key) ||
@@ -138,7 +139,7 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
                 </ul>}
                 {entry.net < 0 && <p className="mt-2 text-amber-800 dark:text-amber-200">Descontos excedem os proventos.</p>}
                 <div className="mt-2 grid gap-2 sm:grid-cols-2">{editable.map(([key, label, group]) => {
-                  const previous = records[`${entry.employee?.id}_${month}`]?.values?.[key];
+                  const previous = entry.removed ? undefined : records[`${entry.employee?.id}_${month}`]?.values?.[key];
                   const original = entry.valuesFromFile[key];
                   const unresolved = entry.pendingFields.has(key);
                   return <label key={key} className="block min-w-0 space-y-1">

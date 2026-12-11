@@ -297,10 +297,10 @@ test('rateio salvo fica fora da comparação com o contracheque', async () => {
   assert.deepEqual(comparePayroll({ paymentBank: '1600' }, [payment], false, true).map(row => row.difference), [10000]);
 });
 
-test('apuração excluída não participa das comparações e não é reativada na importação', async () => {
+test('apuração excluída não participa das comparações e a importação inicia sem valores antigos', async () => {
   const { buildBatch, hasPendingBatchEntry, compareBatchVersions, planPayrollImport } = await import('../src/payrollBatch.js');
   const employees = [{ id: 'p', name: 'Pessoa Exemplo' }];
-  const saved = { revision: 2, removed: true, values: { base: '5000.00' } };
+  const saved = { revision: 2, removed: true, values: { base: '5000.00', inss: '160.00', outsidePay: '90.00' } };
   const [current] = buildBatch([['Pessoa Exemplo', '1200']], ['name', 'base'], employees, { 'p_2026-12': saved }, '2026-12', {});
   const [original] = buildBatch([['Pessoa Exemplo', '5000']], ['name', 'base'], employees, { 'p_2026-12': { ...saved, removed: false } }, '2026-12', {});
   assert.equal(current.saved, null);
@@ -308,7 +308,14 @@ test('apuração excluída não participa das comparações e não é reativada 
   assert.equal(current.comparison.find(row => row.key === 'base').previous, null);
   assert.equal(hasPendingBatchEntry(current, 'accepted'), true);
   assert.deepEqual(compareBatchVersions([original], current), []);
-  assert.match(planPayrollImport(current, saved).blocked, /Restaure/);
+  const plan = planPayrollImport(current, saved);
+  assert.equal(plan.blocked, '');
+  assert.equal(plan.removed, true);
+  assert.equal(plan.values.base, '1200.00');
+  assert.equal(plan.values.inss, '');
+  assert.equal(plan.values.outsidePay, '');
+  assert.equal(plan.changes.length, 1);
+  assert.match(planPayrollImport(current, saved, {base:''}).blocked, /Nenhuma rubrica válida/);
 });
 
 test('rubricas personalizadas homônimas exigem vínculo manual distinto e são comparadas por ID', async () => {

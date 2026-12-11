@@ -18,20 +18,25 @@ export function setPayrollRemoved({ db, company, uid, person, month, baseRevisio
   });
 }
 
-export function savePayrollRevision({ db, company, uid, person, month, baseRevision, values, references, note, changeReason = '' }) {
+export function savePayrollRevision({ db, company, uid, person, month, baseRevision, values, references, note, changeReason = '', recreate = false }) {
   const ref = cycleRef(db, company, person, month);
   return runTransaction(db, async transaction => {
     const saved = (await transaction.get(ref)).data();
-    if (saved?.removed === true) throw new Error('payroll-removed');
     if ((saved?.revision || 0) !== baseRevision) throw new Error('payroll-revision-conflict');
+    if (Boolean(saved?.removed) !== recreate) throw new Error('payroll-state-conflict');
+    const previous = recreate ? null : saved;
     const revision = baseRevision + 1;
-    const nextValues = payrollValuesForSave(saved?.values, values);
-    const nextReferences = references ?? saved?.references ?? {};
-    const changed = !saved || payrollRevisionChanges(saved.values, nextValues).length > 0 ||
-      payrollReferenceChanges(saved.references, nextReferences).length > 0;
+    const nextValues = payrollValuesForSave(previous?.values, values);
+    const nextReferences = references ?? previous?.references ?? {};
+    const changed = !previous || payrollRevisionChanges(previous.values, nextValues).length > 0 ||
+      payrollReferenceChanges(previous.references, nextReferences).length > 0;
+    if (recreate && !Object.values(nextValues).some(value => value !== '' && value != null) && !Object.keys(nextReferences).length) {
+      throw new Error('payroll-empty-recreation');
+    }
     const data = {
-      person, month, values: nextValues, ...(Object.keys(nextReferences).length ? { references: nextReferences } : {}), note: (note ?? saved?.note ?? '').trim(), revision,
+      person, month, values: nextValues, ...(Object.keys(nextReferences).length ? { references: nextReferences } : {}), note: (note ?? previous?.note ?? '').trim(), revision,
       updatedBy: uid, updatedAt: serverTimestamp(),
+      ...(recreate ? { replacesRemovedRevision: baseRevision } : {}),
       ...(changed && changeReason.trim() ? { changeReason: changeReason.trim() } : {}),
     };
     transaction.set(ref, data);
