@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { findPayrollFields, hasPayrollFieldEntry, isPayrollFieldKey, normalizePayrollFieldLabel, payrollFieldLabel } from '../src/payrollFieldFilters.js';
+import { findPayrollFields, hasPayrollFieldEntry, isPayrollFieldKey, normalizePayrollFieldLabel, payrollFieldGroups, payrollFieldLabel } from '../src/payrollFieldFilters.js';
 import { payrollDisplayLabel, payrollTotals } from '../src/payrollModel.js';
 
 test('busca entre grupos e rubricas opcionais por termo, identificador e natureza', () => {
@@ -10,7 +10,9 @@ test('busca entre grupos e rubricas opcionais por termo, identificador e naturez
   assert.ok(find('contracheque').includes('outsideDeduction'));
   assert.deepEqual(find('Plantão feriado', { holiday: 'Plantão especial' }), ['holiday']);
   assert.deepEqual(find('FGTS D'), []);
-  assert.deepEqual(findPayrollFields({ query: 'fgts', fieldGroup: 'reference' }).map(([key]) => key), ['fgtsBase']);
+  assert.deepEqual(findPayrollFields({ query: 'fgts', fieldGroup: 'employer' }).map(([key]) => key), ['fgts', 'fgtsBase']);
+  assert.ok(!payrollFieldGroups.some(([group]) => group === 'reference'));
+  assert.equal(payrollTotals({ inssBase: '3000', fgtsBase: '3000', irrfBase: '2800' }).employer, 0);
 });
 
 test('filtro de preenchimento inclui valor zero e referência sem lançamento em reais', () => {

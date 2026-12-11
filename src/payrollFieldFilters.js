@@ -2,13 +2,16 @@ import { payrollLabelKey } from './payrollImport.js';
 import { payrollDisplayLabel, payrollFields } from './payrollModel.js';
 
 export const payrollFieldGroups = [
-  ['earning', 'Proventos'], ['deduction', 'Descontos'], ['employer', 'Encargos'],
-  ['reference', 'Bases de cálculo'], ['outside', 'Fora do contracheque'], ['payment', 'Rateio do pagamento'],
+  ['earning', 'Proventos'], ['deduction', 'Descontos'], ['employer', 'Encargos e bases'],
+  ['outside', 'Fora do contracheque'], ['payment', 'Rateio do pagamento'],
 ];
 const groupLabels = new Map(payrollFieldGroups);
 const fieldKeys = new Set(payrollFields.map(([key]) => key));
 
-export const payrollFieldGroupLabel = key => groupLabels.get(key) || '';
+// Bases são exibidas com Encargos, mas permanecem do tipo reference
+// para não serem somadas aos encargos nem perderem a identidade contábil.
+export const payrollFieldUiGroup = group => group === 'reference' ? 'employer' : group;
+export const payrollFieldGroupLabel = key => groupLabels.get(payrollFieldUiGroup(key)) || '';
 export const payrollFieldLabel = (key, original, aliases) => aliases?.[key] || original;
 export const isPayrollFieldKey = key => fieldKeys.has(key);
 export const normalizePayrollFieldLabel = value => value.trim().replace(/\s+/g, ' ');
@@ -22,7 +25,7 @@ export function hasPayrollFieldEntry(key, values, references) {
 export function findPayrollFields({ fields = payrollFields, query, completion = 'all', fieldGroup = 'all', values, references, aliases }) {
   const tokens = payrollLabelKey(query).split(' ').filter(Boolean);
   return fields.filter(([key, canonical, group]) => {
-    if (fieldGroup !== 'all' && group !== fieldGroup) return false;
+    if (fieldGroup !== 'all' && payrollFieldUiGroup(group) !== payrollFieldUiGroup(fieldGroup)) return false;
     const hasValue = hasPayrollFieldEntry(key, values, references);
     if ((completion === 'filled' && !hasValue) || (completion === 'empty' && hasValue)) return false;
     const searchable = payrollLabelKey([

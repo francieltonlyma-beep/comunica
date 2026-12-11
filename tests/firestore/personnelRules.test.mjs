@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { savePayrollRevision, setPayrollRemoved } from '../../src/payrollPersistence.js';
+import { removeSelectedPayroll, savePayrollRevision, setPayrollRemoved } from '../../src/payrollPersistence.js';
 import { emptyPayroll } from '../../src/payrollModel.js';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
@@ -303,6 +303,29 @@ try {
   const customSaved = (await getDoc(ref(client('hr'), november + '/history/4'))).data();
   assert.equal(customSaved.values[custom], '45.00');
   assert.equal(customSaved.references[custom], 'hours:3');
+  const toggleArchive = (uid, key, archived, keys) => {
+    const db = client(uid);
+    const batch = writeBatch(db);
+    const updatedAt = serverTimestamp();
+    batch.update(ref(db, catalogPath(key)), { archived, updatedBy: uid, updatedAt });
+    batch.update(ref(db, indexPath), { archivedKeys: keys, lastArchived: key, updatedBy: uid, updatedAt });
+    return batch.commit();
+  };
+  await assertFails(updateDoc(ref(client('hr'), catalogPath(custom)), { archived: true, updatedBy: 'hr', updatedAt: serverTimestamp() }));
+  await assertFails(toggleArchive('general', custom, true, [custom]));
+  await assertFails(toggleArchive('hr', 'base', true, ['base']));
+  await assertSucceeds(toggleArchive('hr', custom, true, [custom]));
+  await assertFails(toggleArchive('hr', secondCustom, true, [secondCustom]));
+  await assertFails(savePayrollRevision({ ...customPayroll, month: '2026-12', baseRevision: 0 }));
+  await assertFails(savePayrollRevision({ ...customPayroll, month: '2026-12', baseRevision: 0, values: importValues }));
+  await assertFails(savePayrollRevision({ ...customPayroll, baseRevision: 4, values: { ...customPayroll.values, [custom]: '50.00' } }));
+  await assertFails(savePayrollRevision({ ...customPayroll, baseRevision: 4, references: {} }));
+  await assertSucceeds(savePayrollRevision({ ...customPayroll, baseRevision: 4, values: { ...customPayroll.values, base: '2200' } }));
+  const kept = (await getDoc(ref(client('hr'), november + '/history/5'))).data();
+  assert.equal(kept.values[custom], customSaved.values[custom]);
+  assert.equal(kept.references[custom], customSaved.references[custom]);
+  await assertSucceeds(toggleArchive('hr', custom, false, []));
+  await assertSucceeds(savePayrollRevision({ ...customPayroll, baseRevision: 5, values: { ...customPayroll.values, [custom]: '50.00' } }));
   const batchReview = 'payrollBatchReviews/sample';
   const review = uid => ({ key: 'sample', decision: 'reviewed', evidence: '{}', month: '2026-10', person: 'person', note: 'Conferida',
     updatedBy: uid, updatedAt: serverTimestamp() });
@@ -366,6 +389,29 @@ try {
   }));
 
   console.log('Acesso por empresa e permissão, histórico, PDFs, concorrência e delegação validados.');
+  // Test selective removal and partial success against the same audited user entry point.
+  const bulkMonth = '2026-12';
+  const bulkDb = client('hr');
+  const bulkPeople = ['person', 'manager', 'general'];
+  const bulkCycle = (id, month = bulkMonth) => ref(bulkDb, `payrollCycles/${id}_${month}`);
+  for (const id of bulkPeople) await assertSucceeds(savePayrollRevision({
+    db: bulkDb, company, uid: 'hr', person: id, month: bulkMonth, baseRevision: 0,
+    values: { ...emptyPayroll, base: '1200' },
+  }));
+  const bulkArgs = { db: bulkDb, company, uid: 'hr', month: bulkMonth };
+  const priorMonthBeforeBatch = (await getDoc(bulkCycle('person', '2026-11'))).data();
+  const bulkRows = [{ person: 'person', revision: 0 }, { person: 'manager', revision: 1 }];
+  const unauthorized = await removeSelectedPayroll({ ...bulkArgs, db: client('general'), uid: 'general', selection: bulkRows });
+  assert.equal(unauthorized.succeeded.length, 0);
+  const batchResult = await removeSelectedPayroll({ ...bulkArgs, selection: bulkRows });
+  assert.deepEqual(batchResult.succeeded, [{ person: 'manager', revision: 2 }]);
+  assert.deepEqual(batchResult.failed.map(row => row.person), ['person']);
+  assert.match(batchResult.failed[0].error.message, /payroll-revision-conflict/);
+  assert.equal((await getDoc(bulkCycle('manager'))).data().removed, true);
+  assert.equal((await getDoc(doc(bulkCycle('manager'), 'history', '2'))).data().values.base, '1200');
+  assert.equal((await getDoc(bulkCycle('person'))).data().removed, undefined);
+  assert.equal((await getDoc(bulkCycle('general'))).data().removed, undefined);
+  assert.deepEqual((await getDoc(bulkCycle('person', '2026-11'))).data(), priorMonthBeforeBatch);
 } finally {
   await env.cleanup();
 }

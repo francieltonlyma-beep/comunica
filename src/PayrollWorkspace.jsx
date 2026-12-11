@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { collection, onSnapshot } from 'firebase/firestore';
 import PurchaseSelect from './PurchaseSelect.jsx';
-import { customPayrollGroup, emptyPayroll, payrollDisplayLabel, payrollFields, payrollNature, payrollOutsideTotals, payrollPaymentFields, payrollRevisionChanges, payrollTotals, validPayroll } from './payrollModel.js';
+import { customPayrollGroup, emptyPayroll, payrollBalanceLabels, payrollBalances, payrollDisplayLabel, payrollFields, payrollNature, payrollOutsideTotals, payrollPaymentFields, payrollRevisionChanges, payrollTotals, validPayroll } from './payrollModel.js';
 import { buildPayrollReferences, formatPayrollReference, payrollReferenceChanges, payrollReferenceDrafts, payrollReferenceUnits } from './payrollReferences.js';
-import { savePayrollRevision, setPayrollRemoved } from './payrollPersistence.js';
+import { removeSelectedPayroll, savePayrollRevision, setPayrollRemoved } from './payrollPersistence.js';
 import { payrollWorkbook } from './payrollExcel.js';
 import { saveReportWorkbook } from './reportWorkbook.js';
 import PayrollBatchReview from './PayrollBatchReview.jsx';
@@ -12,7 +12,7 @@ import PayrollTaxEstimate from './PayrollTaxEstimate.jsx';
 import PayrollPaymentBreakdown from './PayrollPaymentBreakdown.jsx';
 import PayrollAccountingExport from './PayrollAccountingExport.jsx';
 import PayrollEmployeeParameters from './PayrollEmployeeParameters.jsx';
-import { findPayrollFields, hasPayrollFieldEntry, payrollFieldGroupLabel, payrollFieldGroups as groups, payrollFieldLabel } from './payrollFieldFilters.js';
+import { findPayrollFields, hasPayrollFieldEntry, payrollFieldGroupLabel, payrollFieldGroups as groups, payrollFieldUiGroup, payrollFieldLabel } from './payrollFieldFilters.js';
 import PayrollRubricSearch, { PayrollRubricLabelEditor } from './PayrollRubricSearch.jsx';
 import { usePayrollRubricLabels } from './usePayrollRubricLabels.js';
 import { usePayrollCustomRubrics } from './usePayrollCustomRubrics.js';
@@ -28,7 +28,7 @@ const views = [
   ['batch', 'Conferir folha da equipe'],
 ];
 const secondaryButton = 'rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-800 disabled:opacity-50 dark:border-slate-600 dark:text-slate-100';
-const primary = { earning: ['base', 'functionBonus', 'commission', 'award', 'sunday', 'holiday'], deduction: ['absence', 'transport', 'advance', 'inss', 'irrf'], employer: ['fgts', 'employerInss'], reference: ['inssBase', 'fgtsBase', 'irrfBase'], outside: ['outsideBase', 'outsidePay', 'outsideAdvance', 'outsideDeduction'], payment: payrollPaymentFields.map(([key]) => key) };
+const primary = { earning: ['base', 'functionBonus', 'commission', 'award', 'sunday', 'holiday'], deduction: ['absence', 'transport', 'advance', 'inss', 'irrf'], employer: ['fgts', 'employerInss', 'inssBase', 'fgtsBase', 'irrfBase'], outside: ['outsideBase', 'outsidePay', 'outsideAdvance', 'outsideDeduction'], payment: payrollPaymentFields.map(([key]) => key) };
 const fieldClass = 'block w-full rounded-xl border border-slate-300 bg-white p-2 text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-white';
 const validField = (key, value) => validPayroll({ ...emptyPayroll, [key]: value });
 const normalizeAmount = input => {
@@ -61,6 +61,7 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
   const [renamingRubrics, setRenamingRubrics] = useState(false);
   const [focusedRubric, setFocusedRubric] = useState('');
   const [dirty, setDirty] = useState(false);
+  const [bulkSelection, setBulkSelection] = useState({ scope: '', revisions: {} });
   const selected = recordsCompany === company ? records[`${person}_${month}`] : null;
   const removed = selected?.removed === true;
   const selectionRef = useRef({ person, month, dirty });
@@ -90,6 +91,7 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
     if (busy) return;
     if (dirty && !window.confirm('Há alterações não salvas. Descartar e trocar de colaborador ou competência?')) return;
     const saved = records[`${nextPerson}_${nextMonth}`];
+    if (nextMonth !== month) setBulkSelection({ scope: '', revisions: {} });
     setPerson(nextPerson);
     setMonth(nextMonth);
     setValues({ ...emptyPayroll, ...saved?.values });
@@ -116,14 +118,26 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
   const catalog = usePayrollCustomRubrics({ db, company, uid, enabled: Boolean(company && uid) });
   const customFields = catalog.fields;
   const allFields = [...payrollFields, ...customFields];
+  const activeCustomFields = customFields.filter(([key]) => !catalog.archivedKeys.has(key));
+  const formFields = allFields.filter(([key]) => !catalog.archivedKeys.has(key) ||
+    Boolean(selected?.values?.[key] || selected?.references?.[key]));
   const totals = payrollTotals(values);
   const outside = payrollOutsideTotals(values, totals);
+  const balances = payrollBalances(values, totals, outside);
   const { references, invalid: invalidReferenceKeys } = buildPayrollReferences(referenceDrafts);
   const invalidReferences = invalidReferenceKeys.map(key => allFields.find(([field]) => field === key)?.[1] ?? key);
+  const archivedDraftChanged = key =>
+    (values[key] ?? '') !== (selected?.values?.[key] ?? '') ||
+    (references[key] ?? '') !== (selected?.references?.[key] ?? '');
+  const archivedDraftsNeedReview = [...catalog.archivedKeys].some(archivedDraftChanged);
+  const setRubricArchived = (key, archived) => {
+    if (archived && archivedDraftChanged(key)) throw new Error('custom-rubric-unsaved-payroll');
+    return catalog.setArchived(key, archived);
+  };
   const changedRubrics = selected ? [...payrollRevisionChanges(selected.values, values, customFields), ...payrollReferenceChanges(selected.references, references, customFields)] : [];
   const historyByRevision = new Map(history.map(item => [item.revision, item]));
   const group = groups[step][0];
-  const fields = allFields.filter(([, , kind]) => kind === group);
+  const fields = formFields.filter(([, , kind]) => payrollFieldUiGroup(kind) === group);
   const invalidFields = allFields.filter(([key]) => !validField(key, values[key] ?? '')).map(([, label]) => label);
   const individualChanges = salaryChanges.filter(item => item.person === person)
     .sort((a, b) => b.effective.localeCompare(a.effective));
@@ -150,16 +164,66 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
   const { aliases, save: saveRubricLabel, ready: rubricLabelsReady, error: rubricLabelsError } = usePayrollRubricLabels({ db, company, uid, enabled: view === 'edit' && canEdit });
   const filterActive = Boolean(rubricQuery.trim()) || rubricCompletion !== 'all' || rubricGroup !== 'all';
   const matchingFields = filterActive
-    ? findPayrollFields({ fields: allFields, query: rubricQuery, completion: rubricCompletion, fieldGroup: rubricGroup, values, references: referenceDrafts, aliases })
+    ? findPayrollFields({ fields: formFields, query: rubricQuery, completion: rubricCompletion, fieldGroup: rubricGroup, values, references: referenceDrafts, aliases })
     : [];
   const visibleFields = filterActive
-    ? allFields.filter(([key]) => key === focusedRubric || matchingFields.some(([match]) => match === key))
+    ? formFields.filter(([key]) => key === focusedRubric || matchingFields.some(([match]) => match === key))
     : showAll || renamingRubrics ? fields
       : fields.filter(([key]) => primary[group].includes(key) || key.startsWith('custom_') || hasPayrollFieldEntry(key, values, referenceDrafts) || referenceMode[key]);
   const hiddenCount = fields.length - visibleFields.length;
   const teamView = view === 'team-import' || view === 'batch';
   const importing = view === 'spreadsheet' || view === 'pdf';
-  const savedCount = recordsReady ? employees.filter(employee => { const record = records[`${employee.id}_${month}`]; return record && !record.removed; }).length : 0;
+
+  const selectionScope = `${company}:${month}`;
+  const checkedRevisions = bulkSelection.scope === selectionScope ? bulkSelection.revisions : {};
+  const savedRows = recordsReady ? employees.flatMap(employee => {
+    const record = records[`${employee.id}_${month}`];
+    return record && !record.removed ? [{ person: employee.id, revision: record.revision }] : [];
+  }) : [];
+  const savedCount = savedRows.length;
+  const checkedRows = savedRows.filter(row => checkedRevisions[row.person] === row.revision);
+  const allRowsChecked = savedCount > 0 && checkedRows.length === savedCount;
+
+  function toggleRow(employeeId, revision) {
+    const next = { ...checkedRevisions };
+    if (next[employeeId] === revision) delete next[employeeId];
+    else next[employeeId] = revision;
+    setBulkSelection({ scope: selectionScope, revisions: next });
+  }
+
+  function toggleAllRows() {
+    setBulkSelection({ scope: selectionScope, revisions: allRowsChecked ? {} :
+      Object.fromEntries(savedRows.map(row => [row.person, row.revision])) });
+  }
+
+  async function removeCheckedRows() {
+    if (!recordsReady || !validMonth || busy || exporting || !checkedRows.length) return;
+    const period = month.split('-').reverse().join('/');
+    const discard = dirty && checkedRows.some(row => row.person === person)
+      ? ' As alterações não salvas na apuração selecionada serão descartadas se ela for excluída.' : '';
+    if (!window.confirm(`Excluir ${checkedRows.length} apuração(ões) de ${period}? Elas sairão dos totais e dos novos arquivos Excel. O histórico será mantido. Para restaurar, abra a apuração do colaborador.${discard}`)) return;
+    setBusy(true);
+    setStatus('Excluindo as apurações selecionadas…');
+    try {
+      const { succeeded, failed } = await removeSelectedPayroll({ db, company, uid, month, selection: checkedRows });
+      const removedCurrent = succeeded.find(row => row.person === person);
+      if (removedCurrent) {
+        setValues({ ...emptyPayroll, ...selected?.values });
+        setReferenceDrafts(payrollReferenceDrafts(selected?.references));
+        setNote(selected?.note || '');
+        setBaseRevision(removedCurrent.revision);
+        setChangeReason('');
+        setDirty(false);
+      }
+      setBulkSelection({ scope: selectionScope, revisions: {} });
+      const result = `${succeeded.length} de ${checkedRows.length} apurações excluídas. O histórico foi mantido.`;
+      const names = failed.slice(0, 4).map(row => employees.find(item => item.id === row.person)?.name ?? 'Colaborador');
+      setStatus(failed.length ? `${result} Não excluídas: ${names.join(', ')}${failed.length > names.length ? ` e mais ${failed.length - names.length}` : ''}. Confira as revisões salvas e selecione novamente.` : result);
+    } catch {
+      setStatus('Não foi possível concluir a exclusão. Confira as situações na lista e tente novamente.');
+    } finally { setBusy(false); }
+  }
+
   async function exportExcel(accountingOnly = false, accountingFields) {
     if (!recordsReady || !catalog.ready || !savedCount || exporting || busy) return;
     setExporting(true);
@@ -172,6 +236,10 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
   }
   async function save(event) {
     event.preventDefault();
+    if (archivedDraftsNeedReview) {
+      setStatus('Uma rubrica alterada foi arquivada. Reative a rubrica ou carregue a revisão salva antes de continuar.');
+      return;
+    }
     if (!canEdit || removed || !catalog.ready || !validPayroll(values) || invalidReferences.length > 0 || totals.net < 0 || busy) {
       setStatus(invalidReferences.length ? `Corrija as referências de: ${invalidReferences.join(', ')}.` : invalidFields.length ? `Corrija os valores de: ${invalidFields.join(', ')}.` : 'Confira o período e os valores. O líquido não pode ser negativo.'); return;
     }
@@ -253,8 +321,8 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
       <PayrollBatchReview key={company + month} {...{ db, company, companyName, uid, month, employees, records, customFields }} />
     </div>}
     {view === 'team-import' && recordsReady && validMonth &&
-      <PayrollBatchReview key={company + month} {...{ db, company, companyName, uid, month, employees, records, customFields }}
-        importing onSaving={setBusy} />}
+      <PayrollBatchReview key={company + month} {...{ db, company, companyName, uid, month, employees, records }}
+        customFields={activeCustomFields} importing onSaving={setBusy} />}
     {view === 'parameters' && canEdit && <PayrollEmployeeParameters key={`${company}:${person}:${month}`}
       {...{ db, company, uid, employee, month, today, salary, hasMidMonthRaise }}
       salaryPlan={getSalaryPlan?.(employee)} onApply={removed ? undefined : applyEmployeeParameters}
@@ -279,6 +347,7 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
       <p>Apuração excluída. Restaure para editar ou importar novamente. O histórico continua disponível em Lançar rubricas.</p>
       <button type="button" className={secondaryButton} disabled={busy} onClick={() => changeRemoval(false)}>Restaurar apuração</button>
     </div>}
+    {view === 'edit' && recordsReady && validMonth && <PayrollCustomRubricEditor {...catalog} setArchived={setRubricArchived} />}
     {view === 'edit' && canEdit && !removed && <form onSubmit={save} className="space-y-4">
       <div className="flex flex-wrap items-center gap-2 text-sm"><span className="font-semibold">{selected ? `Apuração salva · revisão ${selected.revision}` : 'Novo lançamento'}</span>
         {dirty && <span className="text-amber-700 dark:text-amber-300">Alterações não salvas</span>}
@@ -287,7 +356,6 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
           Preencher salário vigente · {money.format(salary.amount)}
         </button>}
         {hasMidMonthRaise && <span className="text-amber-700 dark:text-amber-300">Houve reajuste durante a competência. Confira o valor proporcional antes de lançar.</span>}</div>
-      <PayrollCustomRubricEditor {...catalog} />
       <PayrollRubricSearch query={rubricQuery} onQuery={setRubricQuery} completion={rubricCompletion} onCompletion={setRubricCompletion} group={rubricGroup} onGroup={setRubricGroup}
         active={filterActive} count={matchingFields.length} renaming={renamingRubrics} renameError={rubricLabelsError} onRenaming={() => setRenamingRubrics(current => !current)} />
       {!filterActive && <nav aria-label="Grupos de rubricas" className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 sm:grid-cols-3 xl:grid-cols-6 p-1 dark:bg-slate-800">
@@ -299,6 +367,16 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {visibleFields.map(([key, label, type]) => {
             const displayLabel = payrollFieldLabel(key, label, aliases);
+            if (catalog.archivedKeys.has(key)) {
+              const historicalValue = selected?.values?.[key];
+              const historicalReference = selected?.references?.[key];
+              return <div key={key} className="space-y-1 rounded-lg border border-slate-200 p-2 text-sm dark:border-slate-700">
+                <p className="font-semibold">{payrollDisplayLabel(key, displayLabel, type)}</p>
+                <p>Arquivada · somente leitura nesta apuração</p>
+                {historicalValue && <p>Valor salvo: {money.format(historicalValue)}</p>}
+                {historicalReference && <p>Referência salva: {formatPayrollReference(historicalReference)}</p>}
+              </div>;
+            }
             const supportsReference = ['earning', 'deduction', 'employer'].includes(type);
             const editingReference = supportsReference && (referenceMode[key] ?? Boolean(referenceDrafts[key]?.value));
             const reference = referenceDrafts[key] || { unit: 'days', value: '' };
@@ -355,9 +433,7 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
       {((!filterActive && group === 'outside') || outside.complement !== 0 || outside.advance !== 0 || outside.deduction !== 0) && <div className="space-y-2 rounded-lg bg-slate-50 p-3 text-sm dark:bg-slate-800">
         <p>Informe o complemento efetivo e os adiantamentos ou descontos feitos sobre ele. O salário-base fora serve de referência.</p>
         <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">{[
-          ['Saldo a pagar fora do contracheque', outside.balance],
-          ['Total a pagar ao colaborador', outside.totalPayable],
-          ['Custo estimado com complemento', outside.costWithComplement],
+          ['Custo estimado com complemento interno', outside.costWithComplement],
         ].map(([label, amount]) => <div key={label}><dt>{label}</dt><dd className="font-bold tabular-nums">{money.format(amount)}</dd></div>)}</dl>
       </div>}
       {!filterActive && group === 'payment' && <PayrollPaymentBreakdown values={values} />}
@@ -378,16 +454,18 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
             placeholder="Explique o motivo das alterações nas rubricas listadas." className={`${fieldClass} min-h-20`} />
         </label>}
       </details>
-      {selected && selected.revision !== baseRevision && <button type="button" onClick={() => choose(person, month)} className="rounded-lg border px-3 py-2 text-sm font-semibold">Carregar revisão salva</button>}
+      {selected && (selected.revision !== baseRevision || archivedDraftsNeedReview) && <button type="button" onClick={() => choose(person, month)} className="rounded-lg border px-3 py-2 text-sm font-semibold">Carregar revisão salva</button>}
       <dl className="grid grid-cols-2 gap-3 rounded-xl bg-blue-50 p-4 dark:bg-slate-800 sm:grid-cols-3">{[
-        ['Bruto', totals.gross], ['Descontos', totals.deductions], ['Líquido estimado', totals.net],
+        ...Object.entries(payrollBalanceLabels).map(([key, label]) => [label, balances[key]]),
+        ['Bruto da folha', totals.gross], ['Descontos da folha', totals.deductions],
         ['Tributos informados', totals.taxes], ['Encargos e provisões', totals.employer], ['Custo total estimado', totals.totalCost],
       ].map(([label, amount]) => <div key={label}><dt className="text-xs">{label}</dt><dd className="font-bold tabular-nums">{money.format(amount)}</dd></div>)}</dl>
+      {archivedDraftsNeedReview && <p className="text-sm text-red-700 dark:text-red-300">Uma rubrica alterada foi arquivada. Reative-a ou recarregue a revisão salva antes de gravar.</p>}
       {invalidReferences.length > 0 && <p className="text-sm text-red-700 dark:text-red-300">Corrija as referências de: {invalidReferences.join(', ')}.</p>}
       {invalidFields.length > 0 && <p className="text-sm text-red-700 dark:text-red-300">Corrija os valores de: {invalidFields.join(', ')}.</p>}
       {totals.net < 0 && <p className="text-sm text-red-700 dark:text-red-300">Os descontos excedem o bruto.</p>}
       <div className="flex flex-wrap gap-2">
-        <button disabled={busy || !catalog.ready || !validPayroll(values) || invalidReferences.length > 0 || totals.net < 0} className="w-full rounded-xl bg-blue-800 px-4 py-3 font-semibold text-white disabled:opacity-50 sm:w-auto">{busy ? 'Salvando…' : 'Salvar apuração'}</button>
+        <button disabled={busy || !catalog.ready || archivedDraftsNeedReview || !validPayroll(values) || invalidReferences.length > 0 || totals.net < 0} className="w-full rounded-xl bg-blue-800 px-4 py-3 font-semibold text-white disabled:opacity-50 sm:w-auto">{busy ? 'Salvando…' : 'Salvar apuração'}</button>
         {selected && <button type="button" disabled={busy || exporting}
           className="rounded-xl border border-red-300 px-4 py-3 text-sm font-semibold text-red-700 disabled:opacity-50 dark:text-red-300"
           onClick={() => changeRemoval(true)}>Excluir apuração salva</button>}
@@ -413,15 +491,27 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
       </details>}
     {view === 'edit' && recordsReady && validMonth && <details className="rounded-xl border border-slate-200 p-3 dark:border-slate-700">
         <summary className="cursor-pointer font-semibold">Apurações da equipe · {savedCount} de {employees.length} salvas</summary>
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <button type="button" className={secondaryButton} disabled={busy || exporting || !savedCount} onClick={toggleAllRows}>
+            {allRowsChecked ? 'Limpar seleção' : 'Selecionar todas as apurações salvas'}
+          </button>
+          <button type="button" className="rounded-lg border border-red-300 px-3 py-2 text-sm font-semibold text-red-700 disabled:opacity-50 dark:text-red-300"
+            disabled={busy || exporting || !checkedRows.length} onClick={removeCheckedRows}>Excluir selecionadas ({checkedRows.length})</button>
+          <p className="text-xs">A seleção vale apenas para esta competência.</p>
+        </div>
         <div className="mt-3 max-h-72 overflow-auto rounded-xl border border-slate-200 dark:border-slate-700">
           <table className="w-full text-left text-sm"><thead className="sticky top-0 bg-slate-100 dark:bg-slate-800"><tr>
-            <th scope="col" className="p-3">Colaborador</th><th scope="col" className="p-3">Bruto</th><th scope="col" className="p-3">Descontos</th><th scope="col" className="p-3">Líquido</th><th scope="col" className="p-3">Situação</th>
+            <th scope="col" className="p-3">Selecionar</th><th scope="col" className="p-3">Colaborador</th><th scope="col" className="p-3">Bruto</th><th scope="col" className="p-3">Descontos</th>{Object.entries(payrollBalanceLabels).map(([key, label]) => <th key={key} scope="col" className="p-3">{label}</th>)}<th scope="col" className="p-3">Situação</th>
           </tr></thead><tbody>{employees.map(employee => {
             const record = records[`${employee.id}_${month}`];
             const sum = record && !record.removed && payrollTotals(record.values);
+            const rowBalances = sum ? payrollBalances(record.values, sum) : null;
             return <tr key={employee.id} className={`border-t border-slate-200 dark:border-slate-700 ${person === employee.id ? 'bg-blue-50 dark:bg-slate-800' : ''}`}>
+              <td className="p-3">{record && !record.removed && <input type="checkbox" aria-label={`Selecionar apuração de ${employee.name}`}
+                checked={checkedRevisions[employee.id] === record.revision} disabled={busy || exporting}
+                onChange={() => toggleRow(employee.id, record.revision)} />}</td>
               <th scope="row" className="p-3 font-medium"><button type="button" className="text-left text-blue-700 underline dark:text-blue-300" onClick={() => choose(employee.id, month)}>{employee.name}</button></th>
-              <td className="p-3 tabular-nums">{sum ? money.format(sum.gross) : '—'}</td><td className="p-3 tabular-nums">{sum ? money.format(sum.deductions) : '—'}</td><td className="p-3 tabular-nums">{sum ? money.format(sum.net) : '—'}</td>
+              <td className="p-3 tabular-nums">{sum ? money.format(sum.gross) : '—'}</td><td className="p-3 tabular-nums">{sum ? money.format(sum.deductions) : '—'}</td>{Object.keys(payrollBalanceLabels).map(key => <td key={key} className="p-3 tabular-nums">{rowBalances ? money.format(rowBalances[key]) : '—'}</td>)}
               <td className="p-3">{record?.removed ? 'Excluída' : record ? `Salvo · rev. ${record.revision}` : 'Pendente'}</td>
             </tr>;
           })}</tbody></table>

@@ -2,10 +2,11 @@ import { useState } from 'react';
 import { accountingPayrollCatalog } from './payrollExcel.js';
 import { payrollLabelKey } from './payrollImport.js';
 import { payrollDisplayLabel } from './payrollModel.js';
+import { payrollFieldUiGroup } from './payrollFieldFilters.js';
 
 const groups = [
   ['earning', 'Proventos'], ['deduction', 'Descontos'],
-  ['employer', 'Encargos e provisões'], ['reference', 'Bases de cálculo'],
+  ['employer', 'Encargos e bases'],
 ];
 const control = 'rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold disabled:opacity-50 dark:border-slate-600';
 const field = 'w-full rounded-lg border border-slate-300 bg-white p-2 text-sm text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-white';
@@ -54,7 +55,7 @@ export default function PayrollAccountingExport({ disabled, onExport, customFiel
       </div>
       <div className="max-h-60 space-y-3 overflow-auto">
         {groups.map(([kind, heading]) => {
-          const items = visible.filter(([, , group]) => group === kind);
+          const items = visible.filter(([, , group]) => payrollFieldUiGroup(group) === kind);
           return items.length > 0 && <fieldset key={kind} className="space-y-1">
             <legend className="text-sm font-semibold">{heading}</legend>
             {items.map(([key, label, group]) => <label key={key} className="flex min-h-8 items-center gap-2">
