@@ -351,9 +351,10 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
     {canEdit && importing && <div>
       <PayrollSpreadsheetImport key={`${company}_${person}_${month}_${view === 'pdf' ? 'pdf' : 'spreadsheet'}`}
         company={company} month={month} employee={employee} employees={employees} format={view === 'pdf' ? 'pdf' : 'spreadsheet'}
-        savedValues={activeSelected?.values}
-        onApply={imported => {
+        savedValues={activeSelected?.values} customFields={activeCustomFields}
+        onApply={(imported, importedReferences) => {
           setValues(current => ({ ...current, ...imported }));
+          setReferenceDrafts(current => ({ ...current, ...importedReferences }));
           setDirty(true);
           setStep(0);
           setShowAll(false);

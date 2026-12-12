@@ -12,6 +12,33 @@ export function decodePayrollReference(value) {
   return match ? { unit: match[1], value: match[2] } : null;
 }
 
+export function readPayrollReference(raw) {
+  const text = raw.trim().toLocaleLowerCase('pt-BR');
+  const clock = /^(\d{1,4}):([0-5]\d)(?::00)?\s*(?:h(?:s|oras?)?)?$/.exec(text);
+  if (clock) return { unit: 'minutes', value: String(Number(clock[1]) * 60 + Number(clock[2])) };
+  const parts = /^(r\$\s*)?(\d+(?:[.,]\d{1,2})?)\s*(dias?|h(?:s|oras?)?|min(?:utos?)?|%)?$/.exec(text);
+  if (!parts) return null;
+  const [, currency, number, suffix] = parts;
+  const units = { d: 'days', h: 'hours', m: 'minutes', '%': 'percent' };
+  const value = number.replace(/^0+(?=\d)/, '').replace(',', '.');
+  return { unit: currency ? 'money' : units[suffix?.[0]] || '', value };
+}
+
+export function importedPayrollReferenceDrafts(lines) {
+  const drafts = {};
+  const seen = new Set();
+  for (const line of lines) {
+    if (seen.has(line.field)) {
+      delete drafts[line.field];
+      continue;
+    }
+    seen.add(line.field);
+    const draft = line.referenceDraft;
+    if (draft && decodePayrollReference(`${draft.unit}:${draft.value}`)) drafts[line.field] = draft;
+  }
+  return drafts;
+}
+
 export function buildPayrollReferences(drafts) {
   const references = {};
   const invalid = [];

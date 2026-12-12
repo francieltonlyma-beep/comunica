@@ -4,15 +4,13 @@ import { comparePayroll, comparePayrollTotals, payrollLabelKey, payrollTotalFiel
 import { suggestSpreadsheetRubrics } from './payrollBatch.js';
 import { payrollImportTemplate } from './payrollExcel.js';
 import { saveReportWorkbook } from './reportWorkbook.js';
-import { suggestPdfPayrollLines } from './payrollPdfRows.js';
+import { importedPayrollReferenceDrafts, payrollReferenceUnits, readPayrollReference } from './payrollReferences.js';
+import { pdfFieldMatches, suggestPdfPayrollLines } from './payrollPdfRows.js';
 import PurchaseSelect from './PurchaseSelect.jsx';
 
-const importFields = [...payrollFields, ...payrollTotalFields];
-const mappingOptions = [['', 'Ignorar linha'], ...importFields.map(([key, label, group]) => [key, payrollDisplayLabel(key, label, group)])];
-const writableFields = new Set(payrollFields.map(([key]) => key));
 const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 
-export default function PayrollSpreadsheetImport({ company, employee, employees, savedValues, month, format, onApply }) {
+export default function PayrollSpreadsheetImport({ company, employee, employees, savedValues, month, format, customFields = [], onApply }) {
   const [sheets, setSheets] = useState([]);
   const [sheetIndex, setSheetIndex] = useState(0);
   const isPdf = format === 'pdf';
@@ -23,15 +21,23 @@ export default function PayrollSpreadsheetImport({ company, employee, employees,
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const writableFields = new Set([...payrollFields, ...customFields].map(([key]) => key));
+  const importFields = [...payrollFields, ...customFields, ...payrollTotalFields];
+  const mappingOptions = [['', 'Ignorar linha'], ...importFields.map(([key, label, group]) => [key, payrollDisplayLabel(key, label, group)])];
   const mappingKey = `comunica-payroll-rubricas-${company}`;
   function withRememberedMappings(suggestions) {
-    try {
-      const saved = JSON.parse(window.localStorage.getItem(mappingKey) || '{}');
-      return suggestions.map(line => {
-        const remembered = saved[payrollLabelKey(line.label)];
-        return { ...line, field: importFields.some(([key]) => key === remembered) ? remembered : line.field };
-      });
-    } catch { return suggestions; }
+    let saved = {};
+    try { saved = JSON.parse(window.localStorage.getItem(mappingKey) || '{}') || {}; }
+    catch { /* O mapeamento sugerido continua disponível. */ }
+    return suggestions.map(line => {
+      const label = payrollLabelKey(line.label);
+      const remembered = saved[line.group ? `${line.group}:${label}` : label];
+      const matches = customFields.filter(([, name, group]) => group === line.group && payrollLabelKey(name) === label);
+      const proposed = matches.length ? (matches.length === 1 && !line.field ? matches[0][0] : '') : line.field;
+      return { ...line, referenceDraft: line.reference ? readPayrollReference(line.reference) : null,
+        field: importFields.some(([key]) => key === remembered) && pdfFieldMatches(line.group, remembered, customFields)
+          ? remembered : proposed };
+    });
   }
 
   async function downloadTemplate() {
@@ -112,7 +118,7 @@ export default function PayrollSpreadsheetImport({ company, employee, employees,
   }
 
   const mapped = lines.filter(line => line.field);
-  const rubricComparison = comparePayroll(savedValues, mapped, !onlyDifferences, !isPdf);
+  const rubricComparison = comparePayroll(savedValues, mapped, !onlyDifferences, !isPdf, customFields);
   const comparison = [...rubricComparison, ...comparePayrollTotals(savedValues, mapped)];
   const writable = mapped.filter(line => writableFields.has(line.field));
   const imported = Object.fromEntries(rubricComparison.filter(row => row.received !== null)
@@ -128,10 +134,13 @@ export default function PayrollSpreadsheetImport({ company, employee, employees,
     if (!window.confirm(`Aplicar ${writable.length} linhas à apuração de ${employee.name} em ${month.split('-').reverse().join('/')}? Confira o colaborador e a competência. As rubricas mapeadas serão atualizadas no formulário para revisão.`)) return;
     try {
       const saved = JSON.parse(window.localStorage.getItem(mappingKey) || '{}');
-      for (const line of mapped) saved[payrollLabelKey(line.label)] = line.field;
+      for (const line of mapped) {
+        const label = payrollLabelKey(line.label);
+        saved[line.group ? `${line.group}:${label}` : label] = line.field;
+      }
       window.localStorage.setItem(mappingKey, JSON.stringify(saved));
     } catch { /* A importação funciona mesmo se o navegador impedir armazenamento local. */ }
-    onApply(imported);
+    onApply(imported, importedPayrollReferenceDrafts(writable));
   }
 
   return <section className="space-y-3 rounded-xl border border-slate-200 p-4 text-sm dark:border-slate-700">
@@ -163,7 +172,31 @@ export default function PayrollSpreadsheetImport({ company, employee, employees,
       {lines.length > 0 && <>
         <section className="space-y-2">
         <label className="block font-medium">Buscar rubrica no arquivo<input type="search" value={query} onChange={event => setQuery(event.target.value)} className="block w-full rounded-lg border bg-transparent p-2" /></label>
-        <div className="max-h-80 space-y-2 overflow-auto">{lines.filter(line => payrollLabelKey(line.label).includes(payrollLabelKey(query))).map(line => <div key={line.row} className="grid gap-2 rounded-lg border border-slate-200 p-2 dark:border-slate-700 sm:grid-cols-[1fr_1fr_8rem] sm:items-center">
+        {isPdf && lines.some(line => line.group) ? <div className="max-h-80 overflow-auto rounded-lg border">
+          <table className="w-full text-left tabular-nums">
+            <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800"><tr>{['Descrição', 'Referência', 'Proventos (R$)', 'Descontos (R$)', 'Rubrica no Comunica'].map(label => <th scope="col" key={label} className="p-2">{label}</th>)}</tr></thead>
+            <tbody>{lines.filter(line => payrollLabelKey(line.label).includes(payrollLabelKey(query))).map(line => {
+              const value = currency.format(Number(line.amounts[line.amountIndex].value));
+              return <tr key={line.row} className="border-t">
+                <th scope="row" className="p-2 font-medium">{line.label}</th>
+                <td className="p-2">{line.reference || '—'}
+                  {line.referenceDraft && !readPayrollReference(line.reference)?.unit && <select aria-label={`Unidade de referência de ${line.label}`}
+                    value={line.referenceDraft.unit} onChange={event => edit(line.row, { referenceDraft: { ...line.referenceDraft, unit: event.target.value } })}
+                    className="block rounded border bg-transparent p-1 dark:bg-slate-800">
+                    <option value="">Escolher unidade</option>
+                    {Object.entries(payrollReferenceUnits).map(([unit, label]) => <option key={unit} value={unit}>{label}</option>)}
+                  </select>}
+                </td>
+                <td className="whitespace-nowrap p-2">{line.group === 'earning' ? value : '—'}</td>
+                <td className="whitespace-nowrap p-2">{line.group === 'deduction' ? value : '—'}</td>
+                <td className="p-2">{line.group
+                  ? <PurchaseSelect label={`Rubrica de ${line.label}`} options={mappingOptions.filter(([key]) => pdfFieldMatches(line.group, key, customFields))}
+                    value={line.field} sort={false} onChange={field => edit(line.row, { field })} />
+                  : value}</td>
+              </tr>;
+            })}</tbody>
+          </table>
+        </div> : <div className="max-h-80 space-y-2 overflow-auto">{lines.filter(line => payrollLabelKey(line.label).includes(payrollLabelKey(query))).map(line => <div key={line.row} className="grid gap-2 rounded-lg border border-slate-200 p-2 dark:border-slate-700 sm:grid-cols-[1fr_1fr_8rem] sm:items-center">
           <span title={line.label}>{line.label}</span>
           <div><span className="block">Rubrica</span>
             <PurchaseSelect label={`Rubrica de ${line.label}`} options={mappingOptions} value={line.field} sort={false}
@@ -172,7 +205,7 @@ export default function PayrollSpreadsheetImport({ company, employee, employees,
           <label>Valor<select value={line.amountIndex} onChange={event => edit(line.row, { amountIndex: Number(event.target.value) })} className="block w-full rounded-lg border bg-white p-2 text-slate-900 dark:bg-slate-800 dark:text-white">
             {line.amounts.map((amount, index) => <option key={index} value={index}>{Number(amount.value).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}{!isPdf && ` · col. ${amount.col + 1}`}</option>)}
           </select></label>
-        </div>)}</div>
+        </div>)}</div>}
         </section>
         {invalid && <p role="alert">Confira a soma dos valores em cada rubrica antes de aplicar.</p>}
         <p>{writable.length} linhas serão aplicadas. Totais informados no documento entram apenas na conferência. Rubricas repetidas serão somadas.</p>

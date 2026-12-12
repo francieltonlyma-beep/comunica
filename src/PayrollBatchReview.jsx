@@ -3,7 +3,7 @@ import { collection, doc, onSnapshot, query, serverTimestamp, setDoc, where } fr
 import { buildBatch, compareBatchVersions, findBatchHeader, hasPendingBatchEntry, paymentColumnKeys, payrollBatchColumns, payrollBatchFieldLabel, payrollBatchFields, suggestBatchColumns, unmappedBatchColumns } from './payrollBatch.js';
 import { payrollLabelKey, payrollTotalFields } from './payrollImport.js';
 import PayrollBatchImport from './PayrollBatchImport.jsx';
-import { buildPdfBatchSheet } from './payrollPdfRows.js';
+import { buildPdfBatchSheet, pdfFieldMatches } from './payrollPdfRows.js';
 import { reportCurrency, reportTable, saveReportWorkbook } from './reportWorkbook.js';
 import { payrollDisplayLabel } from './payrollModel.js';
 import PurchaseSelect from './PurchaseSelect.jsx';
@@ -65,8 +65,9 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
   const rubrics = new Map(payrollBatchFields(customFields).map(([key, label, group]) => [key, payrollDisplayLabel(key, payrollBatchFieldLabel(key, label), group)]));
   const mappingOptions = [['', 'Ignorar coluna'], ...availableColumns.map(([key, label]) => [key, rubrics.get(key) || label])];
   const allowedKeys = new Set(availableColumns.map(([key]) => key));
-  const activeMapping = mapping.map(key => allowedKeys.has(key) ? key : '');
-  const entries = buildBatch(data.slice(header + 1), activeMapping, employees, records, month, overrides, headings, importing, customFields);
+  const activeMapping = mapping.map((key, index) =>
+    allowedKeys.has(key) && pdfFieldMatches(source?.columns?.[index]?.group, key, customFields) ? key : '');
+  const entries = buildBatch(data.slice(header + 1), activeMapping, employees, records, month, overrides, headings, importing, customFields, source?.lines);
   const markKey = entry => JSON.stringify([fileKey, sheet, header, entry.index, entry.employee?.id, entry.revision, activeMapping]);
   const chronological = [...reviews].sort((a, b) => (a.updatedAt?.toMillis() ?? Infinity) - (b.updatedAt?.toMillis() ?? Infinity));
   const marks = new Map(chronological.map(review => [review.key, review]));
@@ -84,17 +85,26 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
     return { key, label, saved, received, linked: unique.size, reported: official.length };
   });
   const active = filtered.find(entry => entry.index === selected) || filtered[0];
+  const activePdfLines = active ? source?.lines?.[active.index]?.filter(line => line.group) : null;
   const activeRubrics = active && (showMatched ? active.comparison : active.differences);
   const versionDiff = active ? compareVersion(active) : [];
   const missingFromUpload = original && original.key !== fileKey ? original.entries.filter(entry => entry.employee &&
     !entries.some(current => current.employee?.id === entry.employee.id)) : [];
   const signatures = activeMapping.map((key, index) => key ? [index, payrollLabelKey(headings[index]), key] : null).filter(Boolean);
 
-  function configure(rows, nextSheet, nextHeader = findBatchHeader(rows, customFields)) {
+  function configure(rows, nextSheet, nextHeader = findBatchHeader(rows, customFields), pdfColumns) {
     setSheet(nextSheet);
     setHeader(nextHeader);
     const width = rows.slice(nextHeader).reduce((max, row) => Math.max(max, row.length), 0);
-    setMapping(suggestBatchColumns(Array.from({ length: width }, (_, index) => rows[nextHeader]?.[index]), customFields));
+    const suggestions = suggestBatchColumns(Array.from({ length: width }, (_, index) => rows[nextHeader]?.[index]), customFields);
+    setMapping(suggestions.map((field, index) => {
+      const column = pdfColumns?.[index];
+      if (!column?.group) return field;
+      const label = payrollLabelKey(column.label.replace(/\s*\([CD]\)$/, ''));
+      const custom = customFields?.filter(([, name, group]) => group === column.group && payrollLabelKey(name) === label) ?? [];
+      if (custom.length) return custom.length === 1 && !column.field ? custom[0][0] : '';
+      return column.field;
+    }));
     setOverrides({});
     setMappingSearch('');
     setSelected(-1);
@@ -139,7 +149,7 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
       setBook(available);
       setFileKey(hash);
       setFileName(file.name);
-      configure(available[chosen].data, chosen);
+      configure(available[chosen].data, chosen, pdf ? 0 : undefined, available[chosen].columns);
       if (original) setFilter(original.key !== hash ? 'changed' : 'pending');
       setStatus(pdf
         ? 'Confira os vínculos e as rubricas na fila. Quando o nome não é identificado, vincule a página ao colaborador apenas se ela pertencer a uma única pessoa.'
@@ -328,7 +338,7 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
             return <div key={index} className="min-w-0">
               <span className="block break-words text-sm font-semibold">{label}</span>
               <PurchaseSelect label={`Destino da coluna ${label}`} searchPlaceholder="Buscar rubrica, rateio, crédito ou débito"
-                placeholder="Ignorar coluna" options={mappingOptions} sort={false} value={activeMapping[index] ?? ''} disabled={busy}
+                placeholder="Ignorar coluna" options={mappingOptions.filter(([key]) => pdfFieldMatches(source?.columns?.[index]?.group, key, customFields))} sort={false} value={activeMapping[index] ?? ''} disabled={busy}
                 onChange={value => {
                   setMapping(current => current.map((key, i) => index === i ? value : key));
                   setOverrides({});
@@ -381,6 +391,19 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
           <tbody>{totals.map(([key, label]) => <tr key={key} className="border-t"><th scope="row" className="p-2">{label}</th>
             <td>{active.saved ? money.format(active.saved[key]) : '—'}</td><td>{amount(active.official[key])}</td><td>{money.format(active.calculated[key])}</td></tr>)}</tbody>
         </table></div>
+        {Boolean(activePdfLines?.length) && <details open className="rounded-lg border p-3">
+          <summary className="cursor-pointer font-semibold">Rubricas lidas do contracheque</summary>
+          <div className="max-h-80 overflow-auto"><table className="w-full text-left text-sm tabular-nums">
+            <thead><tr>{['Descrição', 'Referência', 'Proventos (R$)', 'Descontos (R$)'].map(label => <th key={label} scope="col" className="p-2">{label}</th>)}</tr></thead>
+            <tbody>{activePdfLines.map(line => {
+              const value = money.format(Number(line.amounts[line.amountIndex].value));
+              return <tr key={line.row} className="border-t"><th scope="row" className="p-2 font-medium">{line.label}</th>
+                <td className="p-2">{line.reference || '—'}</td>
+                <td className="whitespace-nowrap p-2">{line.group === 'earning' ? value : '—'}</td>
+                <td className="whitespace-nowrap p-2">{line.group === 'deduction' ? value : '—'}</td></tr>;
+            })}</tbody>
+          </table></div>
+        </details>}
         {Object.keys(active.values).some(key => paymentColumnKeys.has(key)) && <PayrollPaymentBreakdown values={active.values} />}
         {active.issues.length > 0 && <ul className="list-disc pl-5">{active.issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul>}
         <label className="flex items-center gap-2"><input type="checkbox" checked={showMatched} onChange={event => setShowMatched(event.target.checked)} /> Mostrar todas as rubricas, inclusive as que estão em branco</label>

@@ -109,7 +109,7 @@ export function suggestSpreadsheetRubrics(rows, employee, employees, month) {
   }) };
 }
 
-export function buildBatch(rows, columns, employees, records, month, overrides, headings = [], importing = false, customFields) {
+export function buildBatch(rows, columns, employees, records, month, overrides, headings = [], importing = false, customFields, pdfLines) {
   const custom = definedCustomFields(customFields);
   const rubrics = new Set([...payrollFields, ...custom].map(([key]) => key));
   const totalKeys = new Set(payrollTotalFields.map(([key]) => key));
@@ -157,7 +157,15 @@ export function buildBatch(rows, columns, employees, records, month, overrides, 
       else official[key] = cents(parsed);
     });
     const calculated = payrollTotals(values);
-    if (!Object.keys(values).length) issues.push('Nenhuma rubrica com valor lido');
+    const readLines = pdfLines?.[index]?.filter(line => line.group) ?? [];
+    if (readLines.length) {
+      const sum = group => readLines.filter(line => line.group === group)
+        .reduce((total, line) => total + cents(line.amounts[line.amountIndex].value), 0);
+      const gross = sum('earning');
+      const deductions = sum('deduction');
+      Object.assign(calculated, { gross: gross / 100, deductions: deductions / 100, net: (gross - deductions) / 100 });
+    }
+    if (!Object.keys(values).length) issues.push(readLines.length ? 'Nenhuma rubrica lida está vinculada' : 'Nenhuma rubrica com valor lido');
     const comparison = comparePayroll(record?.values, Object.entries(values).map(([field, value]) => ({
       field, amounts: [{ value }], amountIndex: 0,
     })), true, columns.some(key => paymentColumnKeys.has(key)));
