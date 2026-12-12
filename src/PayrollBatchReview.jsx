@@ -4,6 +4,7 @@ import { buildBatch, compareBatchVersions, findBatchHeader, hasPendingBatchEntry
 import { payrollLabelKey, payrollTotalFields } from './payrollImport.js';
 import PayrollBatchImport from './PayrollBatchImport.jsx';
 import { buildPdfBatchSheet, pdfFieldMatches } from './payrollPdfRows.js';
+import { findPayrollTemplateSheet, mapPayrollTemplate, pdfTemplateHeadings, readPayrollTemplate } from './payrollTemplates.js';
 import { reportCurrency, reportTable, saveReportWorkbook } from './reportWorkbook.js';
 import { payrollDisplayLabel } from './payrollModel.js';
 import PurchaseSelect from './PurchaseSelect.jsx';
@@ -22,6 +23,8 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
   const [original, setOriginal] = useState(null);
   const [fileName, setFileName] = useState('');
   const [book, setBook] = useState([]);
+  const [pdfPages, setPdfPages] = useState([]);
+  const [pdfHeadings, setPdfHeadings] = useState({});
   const [fileKey, setFileKey] = useState('');
   const [sheet, setSheet] = useState(0);
   const [header, setHeader] = useState(0);
@@ -55,6 +58,10 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
     return () => { templatesOff(); reviewsOff(); };
   }, [db, company, month, importing]);
 
+  const usableTemplates = templates.map(readPayrollTemplate).filter(template =>
+    template && (!template.kind || template.kind.startsWith(importing ? 'company-' : 'accounting-')))
+    .sort((left, right) => left.name.localeCompare(right.name, 'pt-BR'));
+  const selectedTemplate = usableTemplates.find(item => item.id === templateId);
   const source = book[sheet];
   const fromPdf = source?.fromPdf;
   const data = source?.data ?? [];
@@ -80,7 +87,7 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
   const closing = totals.map(([key, label]) => {
     const unique = new Map(entries.filter(entry => entry.saved).map(entry => [entry.employee.id, entry.saved]));
     const saved = [...unique.values()].reduce((sum, item) => sum + Math.round(item[key] * 100), 0);
-    const official = entries.filter(entry => entry.official[key] != null);
+    const official = entries.filter(entry => !entry.wrongPeriod && entry.official[key] != null);
     const received = official.reduce((sum, entry) => sum + entry.official[key], 0);
     return { key, label, saved, received, linked: unique.size, reported: official.length };
   });
@@ -88,9 +95,12 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
   const activePdfLines = active ? source?.lines?.[active.index]?.filter(line => line.group) : null;
   const activeRubrics = active && (showMatched ? active.comparison : active.differences);
   const versionDiff = active ? compareVersion(active) : [];
-  const missingFromUpload = original && original.key !== fileKey ? original.entries.filter(entry => entry.employee &&
-    !entries.some(current => current.employee?.id === entry.employee.id)) : [];
+  const missingFromUpload = original && original.key !== fileKey ? original.entries.filter(entry => entry.employee && !entry.wrongPeriod &&
+    !entries.some(current => !current.wrongPeriod && current.employee?.id === entry.employee.id)) : [];
+  const kind = importing ? 'company-xlsx' : fromPdf ? 'accounting-pdf' : 'accounting-xlsx';
   const signatures = activeMapping.map((key, index) => key ? [index, payrollLabelKey(headings[index]), key] : null).filter(Boolean);
+  const canSaveTemplate = book.length > 0 && signatures.some(([, , key]) => key === 'name' || key === 'code') &&
+    signatures.some(([, , key]) => !['name', 'code', 'period'].includes(key));
 
   function configure(rows, nextSheet, nextHeader = findBatchHeader(rows, customFields), pdfColumns) {
     setSheet(nextSheet);
@@ -121,38 +131,47 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
     }
     setBusy(true);
     setBook([]);
+    setPdfPages([]);
+    setPdfHeadings({});
+    setFileName(file.name);
     setStatus(importing ? 'Lendo a planilha…' : 'Lendo a folha da contabilidade…');
     try {
       const hashPromise = file.arrayBuffer().then(digest);
-      const [sheets, hash] = await Promise.all([pdf ? (async () => {
+      const [parsed, hash] = await Promise.all([pdf ? (async () => {
         const { readPayrollPdf } = await import('./payrollPdf.js');
-        const parsed = buildPdfBatchSheet(await readPayrollPdf(file), employees);
-        return parsed.data.length > 1 ? [parsed] : [];
+        return readPayrollPdf(file);
       })() : (async () => {
         const { default: readExcel } = await import('read-excel-file/browser');
         return readExcel(file);
       })(), hashPromise]);
-      const available = sheets.filter(item => item.data.length);
-      if (pdf && !available.length) {
-        setStatus('Nenhuma rubrica com valor foi identificada. Use um PDF com texto selecionável ou um Excel (.xlsx).');
+      const currentKind = importing ? 'company-xlsx' : pdf ? 'accounting-pdf' : 'accounting-xlsx';
+      const applicable = selectedTemplate && (!selectedTemplate.kind || selectedTemplate.kind === currentKind)
+        ? selectedTemplate : null;
+      setFileKey(hash);
+      if (original) setFilter(original.key !== hash ? 'changed' : 'pending');
+      if (pdf) {
+        setPdfPages(parsed);
+        const settings = applicable?.pdfHeadings ?? {};
+        setPdfHeadings(settings);
+        loadPdf(parsed, settings, applicable);
+        if (selectedTemplate && !applicable) setStatus('O modelo selecionado é de Excel. Use um modelo de PDF ou configure os títulos deste arquivo.');
         return;
       }
+      const available = parsed.filter(item => item.data.length);
       if (!available.length) throw new Error('empty');
       const totalKeys = new Set(totals.map(([key]) => key));
       const candidates = available.map((item, index) => {
         const columns = suggestBatchColumns(item.data[findBatchHeader(item.data, customFields)], customFields);
         const linked = columns.includes('name') || columns.includes('code');
-        const rubrics = columns.filter(key => key && (!importing || (!totalKeys.has(key) && key !== 'name' && key !== 'code')));
-        return { index, score: linked ? new Set(rubrics).size : 0 };
+        const mapped = columns.filter(key => key && !['name', 'code', 'period'].includes(key) && (!importing || !totalKeys.has(key)));
+        return { index, score: linked ? new Set(mapped).size : 0 };
       });
       const chosen = candidates.sort((left, right) => right.score - left.score)[0].index;
       setBook(available);
-      setFileKey(hash);
-      setFileName(file.name);
-      configure(available[chosen].data, chosen, pdf ? 0 : undefined, available[chosen].columns);
-      if (original) setFilter(original.key !== hash ? 'changed' : 'pending');
-      setStatus(pdf
-        ? 'Confira os vínculos e as rubricas na fila. Quando o nome não é identificado, vincule a página ao colaborador apenas se ela pertencer a uma única pessoa.'
+      configure(available[chosen].data, chosen);
+      if (applicable?.kind) applyExcelTemplate(applicable, available);
+      else if (applicable) applyMappedTemplate(applicable, available[chosen], findBatchHeader(available[chosen].data, customFields));
+      else setStatus(selectedTemplate ? 'O modelo selecionado é de PDF. Confira a aba e o mapeamento do Excel.'
         : 'Confira a aba, o cabeçalho e o vínculo dos colaboradores.');
     } catch (error) {
       if (pdf && error.message === 'page-limit') setStatus('O PDF tem mais de 150 páginas. Divida o arquivo para conferir as páginas em partes.');
@@ -160,46 +179,108 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
     } finally { setBusy(false); }
   }
 
-  async function saveTemplate() {
-    if (!templateName.trim() || !signatures.length || busy) return;
+  function applyMappedTemplate(template, item, row) {
+    const headings = item.data[row] ?? [];
+    const { mapping: next, missing } = mapPayrollTemplate(template.mappings, headings, (key, index) =>
+      allowedKeys.has(key) && pdfFieldMatches(item.columns?.[index]?.group, key, customFields), { legacy: !template.kind });
+    let migrated = 0;
+    if (!template.kind) {
+      const suggestions = suggestBatchColumns(headings, customFields);
+      next.forEach((key, index) => {
+        if (['advance', 'advanceOutside', 'outsideAdvance'].includes(key) && paymentColumnKeys.has(suggestions[index])) {
+          next[index] = suggestions[index];
+          migrated++;
+        }
+      });
+    }
+    finishTemplate(template, next, missing, migrated);
+  }
+
+  function finishTemplate(template, next, missing, migrated = 0) {
+    setMapping(next);
+    if (missing && mappingRef.current) mappingRef.current.open = true;
+    setOverrides({});
+    setSelected(-1);
+    setNote('');
+    setStatus([
+      `Modelo “${template.name}” aplicado à prévia.`,
+      missing ? `${missing} campos do modelo estão ausentes, ambíguos ou sem destino. Revise o mapeamento.` : '',
+      migrated ? `${migrated} colunas de forma de pagamento foram identificadas como rateio.` : '',
+    ].filter(Boolean).join(' '));
+  }
+
+  function loadPdf(pages, headings, template) {
+    const settings = Object.fromEntries(Object.entries(headings).flatMap(([key, value]) =>
+      value.trim() ? [[key, value.trim()]] : []));
+    const parsed = buildPdfBatchSheet(pages, employees, settings);
+    if (parsed.data.length <= 1) {
+      setBook([]);
+      setStatus('Nenhuma rubrica com valor foi identificada. Confira os títulos em “Configurar leitura do PDF” e use um PDF com texto selecionável.');
+      return;
+    }
+    setBook([{ ...parsed, pdfHeadings: settings }]);
+    configure(parsed.data, 0, 0, parsed.columns);
+    if (template) applyMappedTemplate(template, parsed, 0);
+    else setStatus('Confira as rubricas e os vínculos na fila. Revise o mapeamento para salvar um modelo deste layout.');
+  }
+
+  function applyExcelTemplate(template, available) {
+    const found = findPayrollTemplateSheet(available, template, key => allowedKeys.has(key));
+    if (!found) {
+      setMapping([]);
+      if (mappingRef.current) mappingRef.current.open = true;
+      setOverrides({});
+      setSelected(-1);
+      setNote('');
+      setStatus(`O cabeçalho do modelo “${template.name}” não foi identificado com segurança. Escolha a aba e a linha do cabeçalho e revise o mapeamento.`);
+      return;
+    }
+    configure(available[found.sheet].data, found.sheet, found.header);
+    finishTemplate(template, found.mapping, found.missing);
+  }
+
+  async function saveTemplate(updating) {
+    const name = templateName.trim();
+    if (!name || !canSaveTemplate || busy || (updating && selectedTemplate?.kind !== kind)) return;
+    if (usableTemplates.some(item => item.kind === kind && (!updating || item.id !== templateId) &&
+        payrollLabelKey(item.name) === payrollLabelKey(name))) {
+      setStatus('Já existe um modelo com esse nome neste formato. Selecione-o para atualizar ou escolha outro nome.');
+      return;
+    }
+    const sourceLabels = headings.map(payrollLabelKey);
+    if (signatures.some(([, label]) => !label || sourceLabels.indexOf(label) !== sourceLabels.lastIndexOf(label))) {
+      setStatus('Use cabeçalhos distintos nas colunas vinculadas antes de salvar o modelo.');
+      return;
+    }
+    const columns = JSON.stringify({ version: 2, kind, sheet: source.sheet, header, mappings: signatures,
+      ...(fromPdf && { pdfHeadings: source.pdfHeadings }) });
+    if (columns.length > 20000) {
+      setStatus('O modelo tem campos demais para salvar. Mantenha apenas os vínculos usados no fechamento.');
+      return;
+    }
     setBusy(true);
     try {
-      const name = templateName.trim();
-      await setDoc(doc(db, ...path, 'payrollReviewTemplates', await digest(new TextEncoder().encode(name.toLocaleLowerCase('pt-BR')))),
-        { name, columns: JSON.stringify(signatures), updatedBy: uid, updatedAt: serverTimestamp() });
-      setStatus('Modelo salvo e disponível para o RH autorizado da empresa.');
+      const id = updating ? templateId : crypto.randomUUID();
+      await setDoc(doc(db, ...path, 'payrollReviewTemplates', id),
+        { name, columns, updatedBy: uid, updatedAt: serverTimestamp() });
+      setTemplateId(id);
+      setStatus(`Modelo “${name}” ${updating ? 'atualizado' : 'salvo'} e disponível para o RH autorizado da empresa.`);
     } catch { setStatus('Não foi possível salvar o modelo.'); }
     finally { setBusy(false); }
   }
 
   function applyTemplate() {
-    const template = templates.find(item => item.id === templateId);
-    if (!template) return;
-    try {
-      const next = headings.map(() => '');
-      let missing = 0;
-      let migrated = 0;
-      for (const [oldIndex, label, key] of JSON.parse(template.columns)) {
-        if (!allowedKeys.has(key)) { missing++; continue; }
-        const matches = headings.map(payrollLabelKey).flatMap((value, index) => value === label ? [index] : []);
-        const found = label && matches.length === 1 ? matches[0] : label && !key.startsWith('custom_') && matches.includes(oldIndex) ? oldIndex : -1;
-        if (found < 0) { missing++; continue; }
-        const suggested = suggestBatchColumns([headings[found]], customFields)[0];
-        const oldAdvance = ['advance', 'advanceOutside', 'outsideAdvance'].includes(key);
-        if (oldAdvance && paymentColumnKeys.has(suggested)) {
-          next[found] = suggested;
-          migrated++;
-        } else next[found] = key;
-      }
-      setMapping(next);
-      setOverrides({});
-      setNote('');
-      setStatus([
-        'Modelo aplicado. Confira as colunas na prévia.',
-        missing ? `${missing} colunas mudaram ou estão ausentes.` : '',
-        migrated ? `${migrated} colunas de forma de pagamento foram identificadas como rateio.` : '',
-      ].filter(Boolean).join(' '));
-    } catch { setStatus('Não foi possível aplicar o modelo.'); }
+    if (!selectedTemplate) return;
+    if (selectedTemplate.kind && selectedTemplate.kind !== (pdfPages.length ? 'accounting-pdf' : kind)) {
+      setStatus('Escolha um modelo do mesmo formato do arquivo aberto.');
+      return;
+    }
+    if (pdfPages.length) {
+      const settings = selectedTemplate.kind ? selectedTemplate.pdfHeadings : pdfHeadings;
+      setPdfHeadings(settings);
+      loadPdf(pdfPages, settings, selectedTemplate);
+    } else if (selectedTemplate.kind) applyExcelTemplate(selectedTemplate, book);
+    else applyMappedTemplate(selectedTemplate, source, header);
   }
 
   function jump(delta) {
@@ -208,7 +289,7 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
   }
 
   async function review(decision) {
-    if (!active?.employee || active.removed || (!pending(active) && decision !== 'corrected') || busy || (decision === 'accepted' && (active.duplicateEmployee || !note.trim()))) return;
+    if (!active?.employee || active.removed || active.wrongPeriod || (!pending(active) && decision !== 'corrected') || busy || (decision === 'accepted' && (active.duplicateEmployee || !note.trim()))) return;
     const key = markKey(active);
     setBusy(true);
     try {
@@ -256,10 +337,40 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
   }}>
     <h4 className="text-base font-semibold">{importing ? 'Importar rubricas da equipe' : 'Conferir folha da equipe em lote'}</h4>
     {importing && <p className="text-sm text-slate-600 dark:text-slate-300">Envie um Excel com uma linha por colaborador e uma coluna por rubrica. O vínculo usa matrícula ou nome único. Confira a competência e as rubricas antes de gravar.</p>}
-    <label className="block">{importing ? 'Planilha da equipe (.xlsx)' : 'PDF ou Excel da contabilidade'}
-      <input className="block max-w-full" type="file" accept={importing ? '.xlsx' : '.pdf,.xlsx,application/pdf'} disabled={busy} onChange={read} />
-    </label>
-    {importing && book.length > 0 && <p className="break-all text-sm">{fileName}</p>}
+    <section className="space-y-2 rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+      <h5 className="font-semibold">{importing ? 'Modelos da planilha interna' : 'Modelos da contabilidade'}</h5>
+      <p className="text-sm">Envie um arquivo de exemplo, revise o mapeamento e salve o modelo para reutilizar. O modelo guarda os vínculos, os títulos e a aba, sem gravar o arquivo.</p>
+      <div className="flex flex-wrap items-end gap-2">
+        <label>Modelo para usar<select className={control + ' block max-w-64'} value={templateId} disabled={busy}
+          onChange={event => {
+            const next = usableTemplates.find(item => item.id === event.target.value);
+            setTemplateId(event.target.value);
+            setTemplateName(next?.name ?? '');
+          }}>
+          <option value="">Detectar automaticamente</option>
+          {usableTemplates.map(item => <option key={item.id} value={item.id}>
+            {item.name} · {item.kind ? (item.kind.endsWith('-pdf') ? 'PDF' : 'Excel') : 'Legado'}
+          </option>)}
+        </select></label>
+        <label>{importing ? 'Planilha da equipe (.xlsx)' : 'PDF ou Excel da contabilidade'}
+          <input className="block max-w-full" type="file" accept={importing ? '.xlsx' : '.pdf,.xlsx,application/pdf'} disabled={busy} onChange={read} />
+        </label>
+        {selectedTemplate && (book.length > 0 || pdfPages.length > 0) && <button type="button" className={action}
+          disabled={busy} onClick={applyTemplate}>Aplicar ao arquivo aberto</button>}
+      </div>
+      {fileName && <p className="break-all text-sm">{fileName}</p>}
+    </section>
+    {pdfPages.length > 0 && <details open={book.length === 0} className="rounded-lg border p-3">
+      <summary className="cursor-pointer font-semibold">Configurar leitura do PDF</summary>
+      <p className="my-2 text-sm">Se os títulos forem diferentes, digite-os como aparecem no PDF. Preencha a identificação apenas quando o nome vier depois de um rótulo na mesma linha.</p>
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        {pdfTemplateHeadings.map(([key, label]) => <label key={key}>{label}
+          <input className={control + ' block w-full'} value={pdfHeadings[key] ?? ''} placeholder={key === 'employee' ? 'Ex.: Beneficiário' : label}
+            disabled={busy} maxLength={80} onChange={event => setPdfHeadings(current => ({ ...current, [key]: event.target.value }))} />
+        </label>)}
+      </div>
+      <button type="button" className={action + ' mt-2'} disabled={busy} onClick={() => loadPdf(pdfPages, pdfHeadings)}>Reler PDF com estes títulos</button>
+    </details>}
     <p role="status" aria-live="polite">{status}</p>
     {reviews.length > 0 && <details className="rounded-lg border p-3">
       <summary className="cursor-pointer font-semibold">Histórico da competência · {reviews.length} registros</summary>
@@ -270,7 +381,6 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
           {item.note && <p>{item.note}</p>}
           {item.evidence && <details><summary>Valores registrados</summary><ReviewEvidence evidence={item.evidence} /></details>}</li>)}</ul>
     </details>}
-    {book.length === 0 && <p className="text-sm text-slate-600 dark:text-slate-300">Selecione um arquivo para criar ou aplicar um modelo de colunas da contabilidade.</p>}
     {book.length > 0 && <fieldset disabled={busy} className="min-w-0 space-y-3">
       <div className="flex flex-wrap items-end gap-2">
         {!fromPdf && <><label>Aba<select className={control + ' block max-w-64'} value={sheet} onChange={event => {
@@ -280,27 +390,15 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
         <label>Linha do cabeçalho<input className={control + ' block w-28'} type="number" min={1} max={data.length} value={header + 1} onChange={event => {
           const next = Number(event.target.value) - 1;
           if (data[next]) configure(data, sheet, next);
-        }} /></label></>}
+        }} /></label>
+        <button type="button" className={action} onClick={() => {
+          configure(data, sheet, header);
+          setStatus('Sugestões recalculadas. Confira o mapeamento.');
+        }}>Sugerir vínculos para este cabeçalho</button></>}
       </div>
-      <section className="space-y-2 rounded-lg border border-slate-200 p-3 dark:border-slate-700">
-        <h5 className="font-semibold">Modelo da contabilidade</h5>
-        <p className="text-sm">Salve o mapeamento atual para reutilizar as mesmas colunas nas próximas folhas.</p>
-        <div className="flex flex-wrap items-end gap-2">
-          <label>Nome do novo modelo<input className={control + ' block max-w-full'} maxLength={80} value={templateName}
-            onChange={event => setTemplateName(event.target.value)} /></label>
-          <button type="button" className={action} disabled={busy || !templateName.trim() || !signatures.length} onClick={saveTemplate}>
-            Criar modelo da contabilidade
-          </button>
-          {templates.length > 0 && <>
-            <label>Modelo salvo<select className={control + ' block max-w-64'} value={templateId} onChange={event => setTemplateId(event.target.value)}>
-              <option value="">Selecionar</option>{templates.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-            <button type="button" className={action} disabled={!templateId || busy} onClick={applyTemplate}>Aplicar modelo</button>
-          </>}
-        </div>
-      </section>
       {!importing && <>
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className={action} disabled={busy || !entries.some(entry => entry.employee && !entry.removed) || fileKey === original?.key} onClick={() => {
+        <button type="button" className={action} disabled={busy || !entries.some(entry => entry.employee && !entry.removed && !entry.wrongPeriod) || fileKey === original?.key} onClick={() => {
           setOriginal({ entries, name: fileName, key: fileKey });
           setFilter('all');
           setStatus('Folha original guardada nesta sessão. Agora selecione o arquivo corrigido.');
@@ -340,7 +438,7 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
               <PurchaseSelect label={`Destino da coluna ${label}`} searchPlaceholder="Buscar rubrica, rateio, crédito ou débito"
                 placeholder="Ignorar coluna" options={mappingOptions.filter(([key]) => pdfFieldMatches(source?.columns?.[index]?.group, key, customFields))} sort={false} value={activeMapping[index] ?? ''} disabled={busy}
                 onChange={value => {
-                  setMapping(current => current.map((key, i) => index === i ? value : key));
+                  setMapping(current => headings.map((_, i) => index === i ? value : current[i] ?? ''));
                   setOverrides({});
                   setNote('');
                 }} />
@@ -348,6 +446,18 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
           })}
         </div>
       </details>
+      <section className="space-y-2 rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+        <h5 className="font-semibold">Salvar mapeamento como modelo</h5>
+        {!canSaveTemplate && <p className="text-sm">Vincule nome ou matrícula e pelo menos uma rubrica ou total.</p>}
+        <div className="flex flex-wrap items-end gap-2">
+          <label>Nome do modelo<input className={control + ' block max-w-full'} maxLength={80} value={templateName}
+            onChange={event => setTemplateName(event.target.value)} /></label>
+          <button type="button" className={action} disabled={!templateName.trim() || !canSaveTemplate}
+            onClick={() => saveTemplate(false)}>Salvar novo modelo</button>
+          {selectedTemplate?.kind === kind && <button type="button" className={action}
+            disabled={!templateName.trim() || !canSaveTemplate} onClick={() => saveTemplate(true)}>Atualizar modelo selecionado</button>}
+        </div>
+      </section>
       {importing
         ? <PayrollBatchImport key={JSON.stringify([fileKey, sheet, header, activeMapping])}
           {...{ db, company, uid, month, employees, records, entries, header, busy, customFields }}
@@ -421,8 +531,8 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
         {pending(active) && <>
           <label>Justificativa para aceitar a diferença<textarea className={control + ' block w-full'} maxLength={1000} value={note} onChange={event => setNote(event.target.value)} /></label>
           <div className="flex flex-wrap gap-2">
-            <button type="button" className={action} disabled={busy || !active.employee || active.removed || Boolean(history(active))} onClick={() => review('reviewed')}>Marcar como revisada</button>
-            <button type="button" className={action} disabled={busy || !active.employee || active.removed || active.duplicateEmployee || !note.trim()} onClick={() => review('accepted')}>Aceitar diferença</button>
+            <button type="button" className={action} disabled={busy || !active.employee || active.removed || active.wrongPeriod || Boolean(history(active))} onClick={() => review('reviewed')}>Marcar como revisada</button>
+            <button type="button" className={action} disabled={busy || !active.employee || active.removed || active.wrongPeriod || active.duplicateEmployee || !note.trim()} onClick={() => review('accepted')}>Aceitar diferença</button>
           </div>
         </>}
         {!pending(active) && original && original.key !== fileKey && versionDiff.some(row => row.status === 'Corrigida') && !history(active) &&

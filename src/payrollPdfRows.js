@@ -99,11 +99,13 @@ const tableColumns = [
 
 const rowText = row => typeof row === 'string' ? row : row.text;
 
-function locateTable(row) {
+function locateTable(row, headings) {
   const fragments = row.fragments ?? [];
   const columns = fragments.flatMap(({ text, x, width }) => {
-    const column = tableColumns.find(([, pattern]) => pattern.test(text.trim()));
-    return column ? [{ key: column[0], center: x + width / 2, right: x + width }] : [];
+    const label = payrollLabelKey(text);
+    const configured = tableColumns.find(([key]) => headings?.[key] && payrollLabelKey(headings[key]) === label);
+    const column = configured ?? tableColumns.find(([key, pattern]) => !headings?.[key] && pattern.test(text.trim()));
+    return column ? [{ key: column[0], center: x + width / 2, x, right: x + width }] : [];
   });
   if (new Set(columns.filter(({ key }) => key !== 'code').map(({ key }) => key)).size !== 4 ||
       new Set(columns.map(({ key }) => key)).size !== columns.length) return null;
@@ -113,9 +115,10 @@ function locateTable(row) {
 function readTableLine(row, columns, index) {
   const cells = {};
   for (const fragment of row.fragments ?? []) {
-    const col = columns.findIndex(({ center, key, right }, i) => {
+    const col = columns.findIndex(({ center, key, x, right }, i) => {
       if (i === columns.length - 1) return true;
-      if (key === 'code') return fragment.x < right + 4;
+      if (key === 'code') return fragment.x <= x + 3 ||
+        (fragment.x < right + 4 && /^[a-z]?\d+[a-z]?$/i.test(fragment.text.trim()));
       const boundary = (center + columns[i + 1].center) / 2;
       return (key === 'label' ? fragment.x : fragment.x + fragment.width / 2) < boundary;
     });
@@ -141,11 +144,13 @@ function readTableLine(row, columns, index) {
   });
 }
 
-export function suggestPdfPayrollLines(rows) {
+export function suggestPdfPayrollLines(rows, headings) {
   const texts = rows.map(rowText);
-  const layouts = rows.map(locateTable);
+  const layouts = rows.map(row => locateTable(row, headings));
   let columns = null;
   const structured = layouts.some(Boolean);
+  const configuredTable = tableColumns.some(([key]) => headings?.[key]);
+  if (configuredTable && !structured) return [];
   const candidates = structured ? rows.flatMap((row, index) => {
     if (layouts[index]) {
       columns = layouts[index];
@@ -166,7 +171,7 @@ export function suggestPdfPayrollLines(rows) {
     !footerFields.has(line.field) || lines.findLastIndex(item => item.field === line.field) === index);
 }
 
-export function buildPdfBatchSheet(pages, employees) {
+export function buildPdfBatchSheet(pages, employees, pdfHeadings) {
   const names = new Map();
   for (const employee of employees) {
     const normalized = payrollLabelKey(employee.name);
@@ -177,11 +182,13 @@ export function buildPdfBatchSheet(pages, employees) {
   const identify = row => {
     const normalized = payrollLabelKey(row);
     const explicit = /^(?:nome(?: do (?:colaborador|funcionario|empregado))?|colaborador|funcionario|empregado) (.+)$/.exec(normalized);
-    const candidate = (explicit?.[1] ?? normalized)
+    const prefix = payrollLabelKey(pdfHeadings?.employee);
+    const configured = prefix && normalized.startsWith(prefix + ' ') ? normalized.slice(prefix.length + 1) : '';
+    const candidate = (configured || explicit?.[1] || normalized)
       .replace(/^(?:colaborador |funcionario |empregado )?\d+ /, '');
     const coded = /^\d+ ([a-z ]+?) \d[\d ]*$/.exec(normalized);
     return names.get(normalized) || names.get(candidate) || names.get(coded?.[1]) ||
-      (explicit && /^[a-z]+(?: [a-z]+)+$/.test(candidate) ? candidate : '');
+      ((explicit || configured) && /^[a-z]+(?: [a-z]+)+$/.test(candidate) ? candidate : '');
   };
 
   const entries = pages.flatMap(page => {
@@ -198,7 +205,7 @@ export function buildPdfBatchSheet(pages, employees) {
     }
     sections.push(section);
     return sections.flatMap(({ name, rows }) => {
-      const lines = suggestPdfPayrollLines(rows);
+      const lines = suggestPdfPayrollLines(rows, pdfHeadings);
       return lines.length ? [{ title: page.title, name, lines }] : [];
     });
   });
