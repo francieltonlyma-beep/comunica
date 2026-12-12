@@ -106,13 +106,13 @@ export function suggestPayrollLines(rows) {
   });
 }
 
-export function comparePayroll(saved, mapped, includeEmpty = false, includePayment = false) {
+export function comparePayroll(saved, mapped, includeEmpty = false, includePayment = false, customFields = []) {
   const cents = value => Math.round(Number(value || 0) * 100);
   const sums = new Map();
   for (const line of mapped) {
     sums.set(line.field, (sums.get(line.field) || 0) + cents(line.amounts[line.amountIndex].value));
   }
-  return payrollFields.flatMap(([key, label, group]) => {
+  return [...payrollFields, ...customFields].flatMap(([key, label, group]) => {
     if (!includePayment && group === 'payment') return [];
     const before = saved?.[key];
     const previous = before == null || before === '' ? null : cents(before);

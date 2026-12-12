@@ -385,3 +385,57 @@ test('saldo oficial, por fora e combinado são distintos e a conferência só us
   assert.equal(official.status, 'Valor divergente');
   assert.deepEqual(planPayrollImport(entry, saved).totalsDifferences.map(item => item.projected), [160005]);
 });
+
+test('lê as quatro colunas do contracheque e conserva valores sem vínculo nos totais do PDF', async () => {
+  const { buildPdfBatchSheet, pdfFieldMatches, readPdfTextRows, suggestPdfPayrollLines } = await import('../src/payrollPdfRows.js');
+  const { buildBatch, suggestBatchColumns } = await import('../src/payrollBatch.js');
+  const add = (y, cells) => cells.map(([x, str]) => ({ str, transform: [10, 0, 0, 10, x, y], width: str.length * 5 }));
+  const rows = readPdfTextRows([
+    ...add(800, [[35, 'Ana Silva']]),
+    ...add(780, [[20, 'Código'], [135, 'Descrição'], [260, 'Referência'], [355, 'Proventos'], [448, 'Descontos']]),
+    ...add(765, [[22, '101'], [65, 'Salário normal'], [265, '30,00'], [360, '2.500,00'], [455, '0,00']]),
+    ...add(750, [[22, '102'], [65, 'Horas extras 50%'], [267, '004:27'], [361, '80,00']]),
+    ...add(735, [[22, '103'], [65, 'INSS'], [270, '9,00%'], [361, '0,00'], [455, '225,10']]),
+    ...add(720, [[22, '104'], [65, 'Rubrica da contabilidade'], [455, '40,00']]),
+    ...add(705, [[22, '105'], [65, 'Farmácia'], [361, '5,00']]),
+    ...add(690, [[22, '106'], [65, 'Sem valor em reais'], [265, '12,00']]),
+    ...add(675, [[55, 'Total de proventos'], [195, 'Total de descontos'], [350, 'Líquido a receber']]),
+    ...add(660, [[55, '2.585,00'], [195, '265,10'], [350, '2.319,90']]),
+  ]);
+  const lines = suggestPdfPayrollLines(rows);
+  assert.deepEqual(lines.filter(line => line.group).map(line =>
+    [line.label, line.reference, line.group, line.field, line.amounts[0].value]), [
+    ['Salário normal', '30,00', 'earning', 'base', '2500.00'],
+    ['Horas extras 50%', '004:27', 'earning', 'overtime50', '80.00'],
+    ['INSS', '9,00%', 'deduction', 'inss', '225.10'],
+    ['Rubrica da contabilidade', '', 'deduction', '', '40.00'],
+    ['Farmácia', '', 'earning', '', '5.00'],
+  ]);
+  assert.equal(pdfFieldMatches('earning', 'pharmacy'), false);
+  const employees = [{ id: 'ana', name: 'Ana Silva' }];
+  const parsed = buildPdfBatchSheet([{ title: 'Página 1', rows }], employees);
+  const [headings, ...data] = parsed.data;
+  const mapping = suggestBatchColumns(headings).map((field, index) =>
+    parsed.columns[index]?.group ? parsed.columns[index].field : field);
+  const [entry] = buildBatch(data, mapping, employees, {}, '2026-12', {}, headings, false, [], parsed.lines);
+  assert.deepEqual(entry.official, { gross: 258500, deductions: 26510, net: 231990 });
+  assert.equal(entry.calculated.gross, 2585);
+  assert.equal(entry.calculated.deductions, 265.10);
+  assert.equal(entry.calculated.net, 2319.90);
+  assert.ok(entry.issues.includes('Campo sem vínculo: Farmácia (C)'));
+  assert.ok(!entry.issues.some(issue => issue.includes('difere da soma')));
+});
+
+test('converte referências reconhecidas e pede a unidade quando o PDF traz só um número', async () => {
+  const { importedPayrollReferenceDrafts, readPayrollReference } = await import('../src/payrollReferences.js');
+  assert.deepEqual(readPayrollReference('004:27'), { unit: 'minutes', value: '267' });
+  assert.deepEqual(readPayrollReference('2 dias'), { unit: 'days', value: '2' });
+  assert.deepEqual(readPayrollReference('09,00%'), { unit: 'percent', value: '9.00' });
+  assert.deepEqual(readPayrollReference('30,00'), { unit: '', value: '30.00' });
+  assert.deepEqual(importedPayrollReferenceDrafts([
+    { field: 'base', referenceDraft: readPayrollReference('30,00') },
+    { field: 'inss', referenceDraft: readPayrollReference('9%') },
+    { field: 'weeklyRest', referenceDraft: readPayrollReference('004:27') },
+    { field: 'weeklyRest', referenceDraft: readPayrollReference('008:55') },
+  ]), { inss: { unit: 'percent', value: '9' } });
+});
