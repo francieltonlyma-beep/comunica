@@ -2,7 +2,7 @@ import { comparePayroll, parsePayrollAmount, payrollLabelKey, payrollTotalFields
 import { emptyPayroll, payrollFields, payrollPaymentFields, payrollPaymentTotals, payrollRevisionChanges, payrollTotals, validPayroll } from './payrollModel.js';
 
 export const batchColumns = [
-  ['name', 'Nome do colaborador'], ['code', 'Matrícula'],
+  ['name', 'Nome do colaborador'], ['code', 'Matrícula'], ['period', 'Competência'],
   ...payrollTotalFields.map(([key, label]) => [key, label]),
   ...payrollFields.map(([key, label]) => [key, label]),
 ];
@@ -34,6 +34,7 @@ const customHeaderLabels = customFields => new Set(definedCustomFields(customFie
 const headers = new Map([
   ['nome', 'name'], ['nome do colaborador', 'name'], ['nome do empregado', 'name'], ['nome do funcionario', 'name'],
   ['colaborador', 'name'], ['funcionario', 'name'], ['empregado', 'name'],
+  ['competencia', 'period'],
   ['matricula', 'code'], ['chapa', 'code'], ['id do colaborador', 'code'],
   ['bruto', 'gross'], ['total proventos', 'gross'], ['total de proventos', 'gross'], ['total vencimentos', 'gross'],
   ['descontos', 'deductions'], ['total descontos', 'deductions'], ['total de descontos', 'deductions'],
@@ -52,7 +53,7 @@ export function suggestBatchColumns(row, customFields) {
     const labelKey = payrollLabelKey(label);
     const builtIn = headers.get(labelKey) || suggestPayrollField(label);
     // Never auto-map names shared by customizable and standard rubrics.
-    return builtIn === 'name' || builtIn === 'code' || !customLabels.has(labelKey) ? builtIn : '';
+    return ['name', 'code', 'period'].includes(builtIn) || !customLabels.has(labelKey) ? builtIn : '';
   });
 }
 export function findBatchHeader(rows, customFields) {
@@ -79,7 +80,7 @@ export function suggestSpreadsheetRubrics(rows, employee, employees, month) {
   const codeColumn = columns.indexOf('code');
   if (nameColumn < 0 && codeColumn < 0) return { lines: suggestPayrollLines(rows) };
 
-  const monthColumn = headings.findIndex(heading => nameKey(heading) === 'competencia');
+  const monthColumn = columns.indexOf('period');
   const labelColumn = headings.findIndex(heading => /^(rubrica|descricao|evento)$/.test(nameKey(heading)));
   const valueColumn = headings.findIndex(heading => /^(valor|valor r)$/.test(nameKey(heading)));
   const matchingRows = rows.slice(header + 1).filter(row => {
@@ -114,7 +115,9 @@ export function buildBatch(rows, columns, employees, records, month, overrides, 
   const rubrics = new Set([...payrollFields, ...custom].map(([key]) => key));
   const totalKeys = new Set(payrollTotalFields.map(([key]) => key));
   if (importing && !columns.includes('name') && !columns.includes('code')) return [];
-  const periodColumn = importing ? headings.findIndex(heading => nameKey(heading) === 'competencia') : -1;
+  const mappedPeriod = columns.indexOf('period');
+  const periodColumn = mappedPeriod >= 0 ? mappedPeriod
+    : importing ? headings.findIndex(heading => nameKey(heading) === 'competencia') : -1;
   const entries = rows.flatMap((row, index) => {
     const identity = key => row[columns.indexOf(key)];
     const name = String(identity('name') ?? '').trim();
@@ -129,18 +132,18 @@ export function buildBatch(rows, columns, employees, records, month, overrides, 
     const conflicting = byCode && name && nameKey(byCode.name) !== nameKey(name);
     const employee = Object.hasOwn(overrides, index) ? employees.find(person => person.id === overrides[index])
       : conflicting || (importing && code && !byCode) ? undefined : byCode || byName;
-    const linkedRecord = employee && records[`${employee.id}_${month}`];
+    const period = row[periodColumn];
+    const periodText = period instanceof Date && Number.isFinite(period.valueOf()) ? period.toISOString().slice(0, 7) : String(period ?? '').trim();
+    const wrongPeriod = periodColumn >= 0 && ![month, month.split('-').reverse().join('/')].includes(periodText);
+    const linkedRecord = !wrongPeriod && employee && records[`${employee.id}_${month}`];
     const removed = linkedRecord?.removed === true;
     const record = removed ? null : linkedRecord;
     const values = {};
     const official = {};
     const issues = [];
     const invalidFields = new Set();
-    const period = row[periodColumn];
-    const periodText = period instanceof Date && Number.isFinite(period.valueOf()) ? period.toISOString().slice(0, 7) : String(period ?? '').trim();
-    const wrongPeriod = periodColumn >= 0 && ![month, month.split('-').reverse().join('/')].includes(periodText);
     columns.forEach((key, col) => {
-      if (key === 'name' || key === 'code' || col === periodColumn || row[col] == null || row[col] === '') return;
+      if (['name', 'code', 'period'].includes(key) || col === periodColumn || row[col] == null || row[col] === '') return;
       const parsed = parsePayrollAmount(row[col]);
       if (!rubrics.has(key) && !totalKeys.has(key)) {
         if (parsed !== '') issues.push(`Campo sem vínculo: ${headings[col] || `coluna ${col + 1}`}`);
@@ -180,7 +183,8 @@ export function buildBatch(rows, columns, employees, records, month, overrides, 
           : received == null ? 'Só na apuração' : previous === received ? 'Igual' : 'Valor divergente' });
     }
     const differences = comparison.filter(item => item.status !== 'Igual' && item.status !== 'Em branco nos dois');
-    if (!employee) issues.push('Confirme o vínculo com o colaborador');
+    if (wrongPeriod) issues.push('Competência da linha diferente ou ausente');
+    else if (!employee) issues.push('Confirme o vínculo com o colaborador');
     else if (removed && !importing) issues.push('Apuração excluída; sem apuração ativa para comparar');
     else if (!record) issues.push('Sem apuração salva nesta competência');
     for (const [key, label] of batchColumns) {
@@ -200,11 +204,11 @@ export function buildBatch(rows, columns, employees, records, month, overrides, 
   });
   const counts = new Map();
   for (const entry of entries) {
-    const id = entry.employee?.id;
+    const id = entry.wrongPeriod ? null : entry.employee?.id;
     if (id) counts.set(id, (counts.get(id) || 0) + 1);
   }
   for (const entry of entries) {
-    entry.duplicateEmployee = counts.get(entry.employee?.id) > 1;
+    entry.duplicateEmployee = !entry.wrongPeriod && counts.get(entry.employee?.id) > 1;
     if (entry.duplicateEmployee) entry.issues.push('Colaborador vinculado a mais de uma linha');
   }
   return entries;
@@ -265,9 +269,9 @@ export function hasPendingBatchEntry(entry, decision) {
 
 export function compareBatchVersions(original, current, customFields) {
   const id = current.employee?.id;
-  if (!id || current.removed || current.duplicateEmployee) return [];
+  if (!id || current.removed || current.wrongPeriod || current.duplicateEmployee) return [];
   const before = unique((original ?? []).filter(entry => entry.employee?.id === id));
-  if (!before || before.removed || before.duplicateEmployee) return [];
+  if (!before || before.removed || before.wrongPeriod || before.duplicateEmployee) return [];
 
   // Both accounting files are judged against the apuração saved when the original was selected.
   const originalRubrics = new Map(before.comparison.map(row => [row.key, row.previous]));
