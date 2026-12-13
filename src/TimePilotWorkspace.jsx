@@ -1,3 +1,4 @@
+import PointJourney from './PointJourney.jsx';
 import PurchaseSelect from './PurchaseSelect.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { CalendarDays, Clock, Download } from 'lucide-react';
@@ -80,12 +81,14 @@ function receipt(row) {
     'text/plain;charset=utf-8');
 }
 
-export default function TimePilotWorkspace({ functionsClient, db, appId, company, companyName, uid, admin, canReviewCompany, canClose, managerDepartments, employees, settings, absences, absencesReady, medicalKinds, departments, getDepartments, onCalendar, onEmployee, initialEmployee, initialMonth, dailyPresence = [], onReviewAttendance }) {
+export default function TimePilotWorkspace({ onPlanning, journeyReady, journeyBusy, holidays, canPlanJourney, publishJourney, functionsClient, db, appId, company, companyName, uid, admin, canReviewCompany, canClose, managerDepartments, employees, settings, absences, absencesReady, medicalKinds, departments, getDepartments, onCalendar, onEmployee, initialEmployee, initialMonth, dailyPresence = [], onReviewAttendance }) {
   const canReview = canReviewCompany || managerDepartments.length > 0;
   const managedDepartments = canReviewCompany ? departments : departments.filter(item => managerDepartments.includes(item.id));
   const [nowMs, setNowMs] = useState(() => Date.now());
   const now = new Date(nowMs);
   const [view, setView] = useState(canReview && initialEmployee && initialEmployee !== uid ? 'team' : 'self');
+  const [settingTab,setSettingTab] = useState('journey');
+  const configuring = view === 'settings' && canReviewCompany;
   const [policy, setPolicy] = useState(null);
   const [selfTab, setSelfTab] = useState('today');
   const punchDialog = useRef(null);
@@ -112,8 +115,8 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
   const [adjustmentDate, setAdjustmentDate] = useState('');
   const [adjustmentHour, setAdjustmentHour] = useState('');
   const [reason, setReason] = useState('');
-  const target = view === 'team' && canReview ? employee : uid;
-  const isTeam = view === 'team' && canReview;
+  const isTeam = (view === 'team' && canReview) || configuring;
+  const target = isTeam ? employee : uid;
   const scope = JSON.stringify([target, month]);
   const rows = read?.scope === scope ? read.rows : null;
   const base = ['artifacts', appId, 'public', 'data', 'companies', company];
@@ -167,6 +170,10 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
   const readyToClose = complete && Boolean(closureRead?.ready && activeBalanceRead?.ready && fingerprint) && month < currentMonth
     && days.length > 0 && days.every(date => date.past) && !pending && !blockers;
   const activeDecision = decision?.scope === scope;
+  useEffect(()=>{
+    onPlanning?.(configuring && settingTab==='journey');
+    return ()=>onPlanning?.(false);
+  },[configuring,settingTab,onPlanning]);
   const selectView = next => { setView(next); setFilter('all'); setDecision(null); };
 
   useEffect(() => {
@@ -455,16 +462,24 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
       {message && <p className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950" role="status">{message}</p>}
       {settings?.error && <p role="alert">Não foi possível consultar a configuração do piloto.</p>}
       {enabled && canReview && (
-          <div className="grid grid-cols-2 gap-1 rounded-2xl border border-slate-200 bg-white p-1 shadow-sm" role="group" aria-label="Visão do ponto">
+          <div className={'grid gap-1 rounded-2xl border border-slate-200 bg-white p-1 shadow-sm '+(canReviewCompany?'grid-cols-3':'grid-cols-2')} role="group" aria-label="Visão do ponto">
             <button type="button" className={isTeam ? button : primary} aria-pressed={!isTeam} onClick={() => selectView('self')}>Meu ponto</button>
-            <button type="button" className={isTeam ? primary : button} aria-pressed={isTeam} onClick={() => selectView('team')}>Painel da equipe</button>
+            <button type="button" className={(isTeam && !configuring ? primary : button)+' !px-1 text-sm'} aria-pressed={isTeam && !configuring} onClick={() => selectView('team')}>Painel da equipe</button>
+            {canReviewCompany && <button type="button" className={(configuring ? primary : button)+' !px-1 text-sm'} aria-pressed={configuring} onClick={()=>selectView('settings')}>Parâmetros</button>}
           </div>
         )}
-      {admin && (isTeam || !canReview || !enabled) && <details className={panel}><summary className="cursor-pointer font-bold">Parâmetros do ponto</summary>
+      {admin && (!canReviewCompany || !enabled) && <details className={panel}><summary className="cursor-pointer font-bold">Parâmetros do ponto</summary>
         {policy ? <TimeRecordParameters key={JSON.stringify([policy.adjustmentDays, policy.reasonLength, policy.deviceVerification])} policy={policy} busy={saving} onSave={savePolicy} /> : <p>Parâmetros indisponíveis.</p>}
       </details>}
+      {configuring && <section className={panel}>
+        <h2 className="mb-3 font-bold">Parâmetros do ponto</h2>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {[['journey','Jornada'],['bank','Banco de horas'],['areas','Locais de batida'],...(admin?[['rules','Regras gerais']]:[])].map(([key,label])=>
+            <button type="button" key={key} aria-pressed={settingTab===key} className={button+' aria-pressed:bg-blue-50 aria-pressed:border-blue-600 aria-pressed:text-blue-900'} onClick={()=>setSettingTab(key)}>{label}</button>)}
+        </div>
+      </section>}
       {enabled && <>
-        {(isTeam || selfTab === 'history') && <section aria-label="Filtros da jornada" className={panel}>
+        {(!configuring || ['journey','bank'].includes(settingTab)) && (isTeam || selfTab === 'history') && <section aria-label="Filtros da jornada" className={panel}>
           <div className="grid min-w-0 gap-3 sm:grid-cols-3">
             {isTeam && <>
               <label className="grid min-w-0 gap-1 text-sm font-medium">Loja ou setor
@@ -477,15 +492,49 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
                 <PurchaseSelect searchPlaceholder="Buscar por nome" label="Colaborador" value={employee} onChange={next => { setEmployee(next); setDecision(null); }} placeholder="Selecione uma pessoa" options={roster.map(person => [person.id, person.name])} />
               </label>
             </>}
-            <label className="grid min-w-0 gap-1 text-sm font-medium">Mês de referência
+            {(!configuring || settingTab==='bank') && <label className="grid min-w-0 gap-1 text-sm font-medium">Mês de referência
               <input className={field} type="month" value={month} max={currentMonth} onChange={event => { setMonth(event.target.value || currentMonth); setDecision(null); }} />
-            </label>
+            </label>}
           </div>
-          {isTeam && !target && <p className="mt-2 text-sm text-slate-600">Selecione um colaborador para ver a jornada ou consulte a fila de batidas manuais do setor.</p>}
+          {isTeam && !target && <p className="mt-2 text-sm text-slate-600">Selecione um colaborador para continuar.</p>}
         </section>}
-        {isTeam && <TimePunchAreas
+        {configuring && settingTab==='areas' && <>{isTeam && <TimePunchAreas
           db={db} appId={appId} company={company} uid={uid} departments={managedDepartments}
-          allDepartments={canReviewCompany} employees={configurableEmployees} busy={saving} save={save} />}
+          allDepartments={canReviewCompany} employees={configurableEmployees} busy={saving} save={save} />}</>}
+        {configuring && settingTab==='rules' && admin && (policy ? <TimeRecordParameters key={JSON.stringify([policy.adjustmentDays, policy.reasonLength, policy.deviceVerification])} policy={policy} busy={saving} onSave={savePolicy} /> : <p>Parâmetros indisponíveis.</p>)}
+        {configuring && ['journey','bank'].includes(settingTab) && target && person && roster.some(row=>row.id===target) && (
+          settingTab==='journey' ? (
+            canPlanJourney?.(target) ? <PointJourney key={target} person={person} today={today} schedules={schedules || []} closures={closures || []}
+              holidays={holidays} busy={journeyBusy} publish={publishJourney} ready={journeyReady && scheduleReady && closureRead?.target===target && closureRead.ready} />
+              : <p className={panel}>O cadastro requer colaborador ativo e permissão para publicar a escala deste setor.</p>
+          ) : <section className={panel}>
+            <h2 className="text-lg font-bold">Banco de horas e horas extras · {person.name}</h2>
+            {activeBalanceRead?.error || closureRead?.error ? <p role="alert">Não foi possível consultar os saldos.</p>
+              : !activeBalanceRead?.ready || closureRead?.target!==target || !closureRead.ready ? <p role="status">Consultando saldos…</p>
+              : <>
+                <div className="my-3 grid gap-2 rounded-xl bg-slate-50 p-4 text-sm sm:grid-cols-3">
+                  <p>Regra vigente<strong className="block">{timeBalanceModes[treatment.mode] || 'Sem classificação'}</strong></p>
+                  <p>Saldo do mês<strong className="block">{closed ? hours(closure.totals.balance) : complete ? hours(totals.balance) : 'Em apuração'}</strong></p>
+                  <p>Banco até este mês · fechados<strong className="block">{hours(accumulated)}</strong></p>
+                </div>
+                {closed && <p>Mês fechado. Selecione uma competência aberta para mudar a regra.</p>}
+                {isTeam && canReviewCompany && activeBalanceRead?.ready && closureRead?.target === target && closureRead.ready && !closed
+                && <TimeBalanceParameters key={JSON.stringify([target, month, balanceConfig?.revision])} month={month} treatment={effectiveBalance} busy={saving} onSave={saveBalanceTreatment} />}
+                <h3 className="mt-4 font-bold">Extrato dos meses fechados</h3>
+                {!closures.some(item=>item.status==='closed' && item.id<=month) && <p className="text-sm">Nenhum fechamento até este mês.</p>}
+                {closures.filter(item=>item.status==='closed' && item.id<=month).sort((a,b)=>b.id.localeCompare(a.id)).map(item=>
+                  <div className="flex flex-wrap justify-between gap-2 border-b py-3 text-sm" key={item.id}>
+                    <span>{item.id.split('-').reverse().join('/')} · {timeBalanceModes[item.treatment] || 'Sem classificação'}</span>
+                    <strong>Saldo {hours(item.totals.balance)}</strong>
+                  </div>)}
+                <button type="button" className={button+' mt-3'} onClick={()=>selectView('team')}>Conferir espelho e fechamento</button>
+              </>}
+          </section>
+        )}
+        {!configuring && <>
+        {isTeam && !canReviewCompany && <>{isTeam && <TimePunchAreas
+          db={db} appId={appId} company={company} uid={uid} departments={managedDepartments}
+          allDepartments={canReviewCompany} employees={configurableEmployees} busy={saving} save={save} />}</>}
         {!isTeam && <nav aria-label="Meu ponto" className="grid grid-cols-3 gap-1 rounded-2xl border border-slate-200 bg-white p-1.5">{[['today', 'Hoje'], ['history', 'Espelho'], ['adjustment', 'Manual']].map(([id, label]) => <button key={id} type="button" aria-pressed={selfTab === id} onClick={() => { setSelfTab(id); if (id === 'today') setMonth(currentMonth); }} className={`min-h-11 rounded-xl px-2 text-sm font-bold ${selfTab === id ? 'bg-blue-700 text-white' : 'text-slate-700 hover:bg-slate-100'}`}>{label}</button>)}</nav>}
         {person && (isTeam || selfTab === 'today') && <details className="rounded-2xl border border-slate-200 bg-white p-4" open={isTeam || undefined}><summary className="cursor-pointer text-sm font-bold">{isTeam ? 'Jornada e escala' : 'Minha jornada e escala'} · {person.name}</summary><section className="mt-3 space-y-1">
           <h2 className="font-bold">{person.name}</h2>
@@ -597,8 +646,6 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
                 : !complete && <p role="status" className="mb-3 text-sm text-slate-600">Aguardando a sincronização da escala, das ausências e das batidas.</p>}
               {closureRead?.target === target && closureRead.error && <p role="alert">O fechamento e o saldo acumulado estão indisponíveis.</p>}
               {activeBalanceRead?.error && <p role="alert">Não foi possível consultar o tratamento do saldo de horas.</p>}
-              {isTeam && canReviewCompany && activeBalanceRead?.ready && closureRead?.target === target && closureRead.ready && !closed
-                && <TimeBalanceParameters key={JSON.stringify([target, month, balanceConfig?.revision])} month={month} treatment={effectiveBalance} busy={saving} onSave={saveBalanceTreatment} />}
               {complete && <div className="mb-4 rounded-xl bg-slate-50 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-bold">Fechamento e saldo de horas</h3>
@@ -745,6 +792,7 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
               </section>)}
             </>}
         </div>}
+        </>}
       </>}
     </section>
   );

@@ -71,7 +71,7 @@ import { normalizeCoverageRequirements, validateCoverageRequirements } from './s
 import { newDayRule, normalizeRuleGroups, buildRuleSchedule, rebalanceConsecutiveRest, scheduleRuleIssues, validateHolidayAssignments, holidayWorkTemplate, previousScheduleForDate } from './scheduleDayRules';
 const WhistleblowingAdmin = lazy(() => import('./WhistleblowingAdmin.jsx'));
 const PlatformUpdates = lazy(() => import('./PlatformUpdates.jsx'));
-import { CAREER_STAGES, careerDateMs, careerFitScore, careerInterviewNeedsReview, careerIsStalled, careerStageAge, careerStageNote, countCareerCandidates, countCareerVacancyApplications, groupCareerApplications, matchesCareerOpportunity } from './careerTriage.js';
+import { CAREER_STAGES, careerDateMs, careerFitScore, careerInterviewNeedsReview, careerIsStalled, careerStageAge, careerStageNote, activeCareerApplication, countCareerCandidates, countCareerVacancyApplications, groupCareerApplications, matchesCareerOpportunity } from './careerTriage.js';
 import { CareerVacancyDetailEditor, CareerVacancyLibrary, CareerVacancyPublishedDetails } from './CareerVacancyDetails.jsx';
 import CareerStageTiming from './CareerStageTiming.jsx';
 import { employeeTransferImpact, hiredEmployeeId, roleChangeImpact } from './hrWorkflow.js';
@@ -921,7 +921,7 @@ const handleDownload = async (fileOrUrl, fallbackName = "anexo") => {
   const [careerVacancyFilter, setCareerVacancyFilter] = useState('all');
   const [careerSourceFilter, setCareerSourceFilter] = useState('all');
   const [careerCandidateSearch, setCareerCandidateSearch] = useState('');
-  const [careerStageFilter, setCareerStageFilter] = useState('all');
+  const [careerStageFilter, setCareerStageFilter] = useState('active');
   const [careerFitFilter, setCareerFitFilter] = useState('all');
   const [careerCityFilter, setCareerCityFilter] = useState('all');
   const [careerSort, setCareerSort] = useState('recent');
@@ -2397,7 +2397,9 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
   const startupInboxResult = startupInbox?.session === liveSessionKey ? startupInbox : null;
   const needsDetailedOverview = currentUser?.isDeveloper || appId !== 'comunica-salvador' ||
     !functionsClient || startupInboxResult?.error === true;
-  const requestedSources = startupSources(activeTab, {
+  const [pointPlanning,setPointPlanning] = useState(false);
+  const planningJourney = activeTab === 'time-pilot' && pointPlanning;
+  const requestedSources = startupSources(planningJourney ? 'scale' : activeTab, {
     notifications: showNotificationsDropdown,
     messageDetails: showMessagesModal || Boolean(pendingMessageNavigation) || (activeTab === 'dashboard' && needsDetailedOverview),
     activityDetails: activeTab === 'dashboard' && needsDetailedOverview,
@@ -2605,7 +2607,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
   const showScheduleData = paintedSession === liveSessionKey && ['dashboard', 'management', 'scale', 'time-pilot'].includes(activeTab);
   const needsScheduleHistory = scheduleAllDepartments || schedulePublicationDepartments(scheduleUser).length > 0 ||
     /gerente|coordenador|encarregado|supervis|diretor|rh|gest/i.test(scheduleUser?.role || '');
-  const [scheduleStart, scheduleEnd] = scheduleStartupRange(activeTab, todayStr, selectedCalendarDay, needsScheduleHistory);
+  const [scheduleStart, scheduleEnd] = planningJourney ? ['', ''] : scheduleStartupRange(activeTab, todayStr, selectedCalendarDay, needsScheduleHistory);
   const scheduleRangeKey = `${scheduleStart}|${scheduleEnd}`;
   useEffect(() => {
     setWorkSchedules([]);
@@ -5369,8 +5371,13 @@ const submitPresence = async (e) => {
     } finally { setIsSavingScheduleProposal(false); }
   };
 
-  const saveBulkSchedule = async (event, markings = null) => {
+  const saveBulkSchedule = async (event, markings = null, journey = null) => {
     event.preventDefault();
+    const form = journey?.form || bulkSchedule;
+    if (journey && (!planningJourney || !canOpenModule('scale') || !canReviewCompanyPoint ||
+      (!currentUser.isAdmin && (scheduleAccessProfile.canEdit === false || scheduleAccessProfile.canManageCalendar === false)) ||
+      scheduleCoverageSources.range !== scheduleRangeKey || !schedulePlanningDataReady() || liveTenantStatus.events !== 'ready'))
+      return triggerNotification('Confira as permissões e a sincronização da escala.', 'error');
     if (bulkScheduleSaveInFlight.current) return;
     bulkScheduleSaveInFlight.current = true;
     setIsSavingBulkSchedule(true);
@@ -5379,24 +5386,25 @@ const submitPresence = async (e) => {
         triggerNotification('Apenas gestores podem alterar escalas em lote.', 'error');
         return;
       }
-      if (!markings && bulkSchedule.endDate < bulkSchedule.startDate) {
+      if (!markings && form.endDate < form.startDate) {
         triggerNotification('A data final da escala não pode ser anterior à inicial.', 'error');
         return;
       }
-      const targets = scheduleScope.employees.filter(user => bulkSchedule.userIds.includes(user.id));
+      const targets = scheduleScope.employees.filter(user => form.userIds.includes(user.id));
       if (!targets.length) {
         triggerNotification('Selecione pelo menos um colaborador para a escala.', 'error');
         return;
       }
       const now = Date.now();
-      const occurrences = markings ? [] : bulkScheduleOccurrences();
+      const occurrences = journey ? journey.periods : markings ? [] : bulkScheduleOccurrences();
       let plan;
       try {
-        plan = planManualScheduleEdit({ targets, periods: occurrences, ...(markings ? { markings, absences } : {}), form: bulkSchedule, rules: automaticScheduleRules,
+        plan = planManualScheduleEdit({ targets, periods: occurrences, ...(markings ? { markings, absences } : journey ? { absences } : {}), form, rules: journey ? savedScheduleRules : automaticScheduleRules,
           history: workSchedules, publicationId: globalThis.crypto.randomUUID(), now, actor: currentUser,
           getDepartment: user => scheduleDepartmentForEmployee(user, scheduleScope, getUserDepts) });
       } catch (error) { return triggerNotification(error.message, 'error'); }
-      if (markings && !scheduleScope.allDepartments
+      if (journey && plan.replaced.length) return triggerNotification('A escala mudou. Confira os dias já publicados.', 'error');
+      if ((markings || journey) && !scheduleScope.allDepartments
         && [...plan.edited, ...plan.replaced].some(row => !scheduleScope.departmentIds.includes(String(row.dept || '')))) {
         return triggerNotification('Há marcações fora dos setores autorizados. Revise os vínculos antes de salvar.', 'error');
       }
@@ -5419,6 +5427,10 @@ const submitPresence = async (e) => {
       if (!await saveRelatedRecords(plan.records, 'Não foi possível salvar a escala em lote. Nenhuma alteração foi confirmada.',
         { companyId: activeCompany.id, history: workSchedules, replaced: plan.replaced, absences, rulesVersion: automaticScheduleRules.version })) return;
       // The tenant listener owns the list, including snapshots arriving before this save resolves.
+      if (journey) {
+        triggerNotification('Jornada publicada. Confira os dias no espelho do ponto.');
+        return true;
+      }
       setShowBulkScheduleModal(false);
       triggerNotification(`Escala atualizada para ${(markings ? new Set(markings.map(mark => String(mark.userId))).size : targets.length)} colaborador(es).`);
     } finally {
@@ -8580,7 +8592,7 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
     setCareerSourceFilter(source);
     setCareerVacancyFilter(vacancyId);
     setCareerCandidateSearch('');
-    setCareerStageFilter(stage);
+    setCareerStageFilter(stage === 'all' && queue !== 'retention' ? 'active' : stage);
     setCareerFitFilter('all');
     setCareerCityFilter('all');
     setCareerScrollTarget({applicationId});
@@ -9201,7 +9213,7 @@ const notificationsToShow = [...notificationItems]
   const careerIndicatorApplications = careerApplications.filter(application =>
     matchesCareerOpportunity(application, careerVacanciesById.get(application.vacancyId), 'all', 'all'));
   const receivedCareerCount = careerIndicatorApplications.filter(application => !application.status || application.status === 'received').length;
-  const careerPendingCandidateUpdates = careerIndicatorApplications.filter(application => application.candidateUpdatePending === true).length;
+  const careerPendingCandidateUpdates = careerIndicatorApplications.filter(application => activeCareerApplication(application) && application.candidateUpdatePending === true).length;
   const careerNow = Date.now();
   const careerRetentionLimit = careerNow + 15 * 24 * 60 * 60 * 1000;
   const careerExpiring = careerApplications.filter(item => applicationRetentionMs(item) > careerNow && applicationRetentionMs(item) <= careerRetentionLimit).length;
@@ -9390,7 +9402,11 @@ const notificationsToShow = [...notificationItems]
       ? String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR')
       : (careerDateMs(b.candidateUpdatedAt) || careerDateMs(b.createdAt)) - (careerDateMs(a.candidateUpdatedAt) || careerDateMs(a.createdAt)));
   const careerStageGroups = groupCareerApplications(careerFilteredScope);
-  const careerFilteredApplications = careerStageFilter === 'all' ? careerFilteredScope : careerStageGroups[careerStageFilter];
+  const careerActiveScope = careerFilteredScope.filter(activeCareerApplication);
+  const careerFilteredApplications = careerStageFilter === 'active' ? careerActiveScope
+    : careerStageFilter === 'finished' ? careerFilteredScope.filter(item=>!activeCareerApplication(item))
+    : careerStageFilter === 'all' ? careerFilteredScope : careerStageGroups[careerStageFilter];
+  const careerVisibleGroups = groupCareerApplications(careerFilteredApplications);
   const careerFilteredPeople = countCareerCandidates(careerFilteredApplications);
   const careerFilteredScores = careerFilteredApplications.map(application => careerFitScore(application.fit?.percentage)).filter(score => score !== null);
   const careerAverageFit = careerFilteredScores.length
@@ -11923,10 +11939,9 @@ const handleDownload = async (fileUrl, fileName) => {
                           </form>}
                           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs">
                             <button type="button" onClick={() => {
-                              if (careerVacancyDetail?.id === careerVacancyFilter) setCareerWorkspace('triage');
-                              else openCareerApplications(vacancy.id, '', {source: 'vacancy'});
+                              openCareerApplications(vacancy.id, '', {source: 'vacancy'});
                             }} className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-3 py-2 font-bold text-blue-800">
-                              Candidaturas ({careerVacancyCounts.get(vacancy.id) || 0}) <ChevronRight aria-hidden="true" className="h-4 w-4" />
+                              Candidaturas ativas ({careerVacancyCounts.get(vacancy.id) || 0}) <ChevronRight aria-hidden="true" className="h-4 w-4" />
                             </button>
                             <div className="flex flex-wrap gap-3">
                               {canEdit && published && !editing && <button type="button" onClick={() => editPublishedVacancy(vacancy)} className="py-2 font-bold text-blue-800">Editar vaga</button>}
@@ -11992,25 +12007,25 @@ const handleDownload = async (fileUrl, fileName) => {
                     <select aria-label="Filtrar cidade" value={careerCityFilter} onChange={event => setCareerCityFilter(event.target.value)} className="max-w-full rounded-lg border border-slate-200 bg-white px-2 py-2">
                       <option value="all">Todas as cidades</option>{careerCities.map(city => <option key={city} value={city}>{city}</option>)}
                     </select>
-                    <select aria-label="Filtrar pendências" value={careerQueueFilter} onChange={event => { setCareerQueueFilter(event.target.value); setCareerCityFilter('all'); }} className="max-w-full rounded-lg border border-slate-200 bg-white px-2 py-2">
+                    <select aria-label="Filtrar pendências" value={careerQueueFilter} onChange={event => { setCareerQueueFilter(event.target.value); if(event.target.value==='retention') setCareerStageFilter('all'); setCareerCityFilter('all'); }} className="max-w-full rounded-lg border border-slate-200 bg-white px-2 py-2">
                       <option value="all">Qualquer pendência</option><option value="updated">Currículos atualizados</option><option value="interview-review">Entrevistas sem avaliação</option><option value="stalled">Candidaturas paradas</option><option value="retention">Vencidos ou a vencer em 15 dias</option>
                     </select>
                     <select aria-label="Ordenar candidaturas" value={careerSort} onChange={event => setCareerSort(event.target.value)} className="max-w-full rounded-lg border border-slate-200 bg-white px-2 py-2">
                       <option value="recent">Mais recentes</option><option value="fit">Maior aderência</option><option value="name">Nome A–Z</option>
                     </select>
                     {careerSelectedVacancy && <button type="button" onClick={() => openCareerVacancy(careerSelectedVacancy)} className="px-2 py-2 font-bold text-blue-800">Ver vaga</button>}
-                    {(careerCandidateSearch || careerSourceFilter !== 'all' || careerVacancyFilter !== 'all' || careerStageFilter !== 'all' || careerFitFilter !== 'all' || careerCityFilter !== 'all' || careerQueueFilter !== 'all') &&
+                    {(careerCandidateSearch || careerSourceFilter !== 'all' || careerVacancyFilter !== 'all' || careerStageFilter !== 'active' || careerFitFilter !== 'all' || careerCityFilter !== 'all' || careerQueueFilter !== 'all') &&
                       <button type="button" onClick={() => {
-                        setCareerSourceFilter('all'); setCareerVacancyFilter('all'); setCareerStageFilter('all'); setCareerFitFilter('all');
+                        setCareerSourceFilter('all'); setCareerVacancyFilter('all'); setCareerStageFilter('active'); setCareerFitFilter('all');
                         setCareerCityFilter('all'); setCareerQueueFilter('all'); setCareerCandidateSearch('');
                       }} className="px-2 py-2 font-bold text-blue-800">Limpar filtros</button>}
                   </div>
                   <div className="flex flex-wrap gap-1.5 border-t border-slate-100 pt-3" role="group" aria-label="Etapas da seleção">
-                    {[{id: 'all', label: 'Todas as etapas'}, ...CAREER_STAGES].map(stage => (
+                    {[{id:'active',label:'Ativas'}, {id:'finished',label:'Finalizadas'}, {id: 'all', label: 'Todas as etapas'}, ...CAREER_STAGES].map(stage => (
                       <button key={stage.id} type="button" aria-pressed={careerStageFilter === stage.id} onClick={() => setCareerStageFilter(stage.id)}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 aria-pressed:border-blue-300 aria-pressed:bg-blue-50 aria-pressed:text-blue-800">
                         {stage.color && <span aria-hidden="true" className={`h-2 w-2 rounded-full ${stage.color}`} />}
-                        {stage.label} <span className="font-extrabold tabular-nums">{stage.id === 'all' ? careerFilteredScope.length : careerStageGroups[stage.id].length}</span>
+                        {stage.label} <span className="font-extrabold tabular-nums">{stage.id === 'active' ? careerActiveScope.length : stage.id === 'finished' ? careerFilteredScope.length-careerActiveScope.length : stage.id === 'all' ? careerFilteredScope.length : careerStageGroups[stage.id].length}</span>
                       </button>
                     ))}
                   </div>
@@ -12056,12 +12071,12 @@ const handleDownload = async (fileUrl, fileName) => {
                 {careerFilteredApplications.length === 0 && <p className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-600">Nenhuma candidatura corresponde aos filtros.</p>}
                 {careerViewMode === 'pipeline' && careerFilteredApplications.length > 0 && (
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                    {CAREER_STAGES.filter(stage => (careerStageFilter === 'all' || stage.id === careerStageFilter) && careerStageGroups[stage.id].length > 0).map(stage => (
+                    {CAREER_STAGES.filter(stage => careerVisibleGroups[stage.id].length > 0).map(stage => (
                       <section key={stage.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
                         <h5 className="mb-3 flex items-center gap-2 text-xs font-extrabold text-slate-800">
-                          <span aria-hidden="true" className={`h-2.5 w-2.5 rounded-full ${stage.color}`} />{stage.label} ({careerStageGroups[stage.id].length})
+                          <span aria-hidden="true" className={`h-2.5 w-2.5 rounded-full ${stage.color}`} />{stage.label} ({careerVisibleGroups[stage.id].length})
                         </h5>
-                        <div className="space-y-2">{careerStageGroups[stage.id].map(application => (
+                        <div className="space-y-2">{careerVisibleGroups[stage.id].map(application => (
                           <button type="button" key={application.id} id={`career-application-${application.id}`}
                             onClick={() => openCareerApplicationDetail(application.id)} className="scroll-mt-24 block w-full rounded-lg border border-slate-200 bg-white p-3 text-left hover:border-blue-300">
                             <span className="flex items-start justify-between gap-2 text-sm font-bold text-slate-900">{application.name}<ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-blue-700" /></span>
@@ -12203,7 +12218,19 @@ const handleDownload = async (fileUrl, fileName) => {
 
           {activeTab === 'time-pilot' && canOpenModule('time-pilot') && (
             <Suspense fallback={<ModuleLoading label="o ponto e jornada" />}>
-              <TimePilotWorkspace functionsClient={functionsClient} key={JSON.stringify([timePilotCompany, dbUser.uid, pointContext?.employee, pointContext?.month, pointReminderLaunch])} db={db}
+              <TimePilotWorkspace onPlanning={setPointPlanning}
+                journeyReady={planningJourney && savedScheduleRules && scheduleCoverageSources.range === scheduleRangeKey && schedulePlanningDataReady() && liveTenantStatus.events === 'ready'}
+                journeyBusy={isSavingBulkSchedule}
+                holidays={calendarEvents.filter(event=>normalizedText([event.type,event.title].join(' ')).includes('feriado')).map(event=>event.date)}
+                canPlanJourney={id=>canOpenModule('scale') && isScheduleManager && canReviewCompanyPoint &&
+                  (currentUser.isAdmin || (scheduleAccessProfile.canEdit !== false && scheduleAccessProfile.canManageCalendar !== false)) &&
+                  scheduleScope.employees.some(user=>user.id===id) && activeEmployeeIds.has(id)}
+                publishJourney={(event,id,draft,periods)=>saveBulkSchedule(event,null,{periods,form:{
+                  userIds:[id],status:draft.status,shift:'Personalizado',customShiftStart:draft.entry,customShiftEnd:draft.exit,
+                  customBreakStart:draft.pause,customBreakEnd:draft.resume,startDate:draft.start,endDate:draft.end,
+                  repeatInterval:'semanal',notes:'Jornada cadastrada pelo ponto',pointJourney:true
+                }})}
+                functionsClient={functionsClient} key={JSON.stringify([timePilotCompany, dbUser.uid, pointContext?.employee, pointContext?.month, pointReminderLaunch])} db={db}
                 initialEmployee={pointContext?.employee} initialMonth={pointContext?.month} appId={appId}
                 company={timePilotCompany} companyName={activeCompany?.id === timePilotCompany ? activeCompany.name : ''} uid={dbUser.uid} employees={employeesList}
                 absences={absences} absencesReady={scheduleCoverageSources.companyId === timePilotCompany && scheduleCoverageSources.absences === 'ready'}
