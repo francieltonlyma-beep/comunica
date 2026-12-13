@@ -50,10 +50,15 @@ export function groupCareerApplications(applications) {
   return groups;
 }
 
+const finalStages = new Set(['hired','rejected','withdrawn','no_show','closed']);
+export function activeCareerApplication({status}) {
+  return !finalStages.has(status);
+}
+
 export function countCareerVacancyApplications(applications) {
   const counts = new Map();
   for (const { vacancyId, source, status } of applications) {
-    if (!vacancyId || source === 'talent_pool' || ['rejected', 'withdrawn', 'no_show'].includes(status)) continue;
+    if (!vacancyId || source === 'talent_pool' || !activeCareerApplication({status})) continue;
     counts.set(vacancyId, (counts.get(vacancyId) || 0) + 1);
   }
   return counts;

@@ -47,6 +47,8 @@ test('vacancies exclude unsuccessful outcomes from their counter and keep their 
     {id: 'withdrawn', vacancyId: 'cashier', status: 'withdrawn'},
     {id: 'no-show', vacancyId: 'cashier', status: 'no_show'},
     {id: 'pool', vacancyId: 'cashier', source: 'talent_pool'},
+    {id:'hired',vacancyId:'cashier',status:'hired'},
+    {id:'closed',vacancyId:'cashier',status:'closed'},
     {id: 'other', vacancyId: 'stock', status: 'received'},
   ];
   assert.deepEqual([...countCareerVacancyApplications(applications)], [['cashier', 2], ['stock', 1]]);
@@ -55,6 +57,8 @@ test('vacancies exclude unsuccessful outcomes from their counter and keep their 
   const groups = groupCareerApplications(applications.filter(item =>
     matchesCareerOpportunity(item, {status: 'published'}, 'vacancy', 'cashier')));
   assert.equal(groups.rejected.length, 2);
+  assert.equal(groups.hired.length, 1);
+  assert.equal(groups.closed.length, 1);
   assert.equal(groups.withdrawn.length, 1);
   assert.equal(groups.no_show.length, 1);
   applications[1].status = 'reviewing';

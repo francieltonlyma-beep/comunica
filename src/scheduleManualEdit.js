@@ -49,7 +49,7 @@ export function planManualScheduleEdit({ targets, periods, form, rules, history,
       const issue = scheduleRowFieldIssues(row)[0];
       if (issue) throw new Error(`${date.split('-').reverse().join('/')} · ${issue.message} Escolha Personalizado para informar os horários.`);
       const totals = publishedDayHours(row);
-      if (markings && isWorking(row) && findScheduleAbsence(absences, user.id, date, row.shiftStart, totals.actualEnd)) {
+      if ((markings || form.pointJourney) && isWorking(row) && findScheduleAbsence(absences, user.id, date, row.shiftStart, totals.actualEnd)) {
         throw new Error(`${user.name} · ${date.split('-').reverse().join('/')}: a jornada coincide com uma indisponibilidade registrada.`);
       }
       edited.push({ id: `schedule-manual-${publicationId}-${edited.length}`, userId: user.id, userName: user.name,
