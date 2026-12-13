@@ -15,9 +15,9 @@ export default function TeamOverview({
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {Object.entries(employeeViews).map(([key, [label]]) => (
           <button key={key} type="button" onClick={() => openEmployeeList({attention: key})}
-            className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition-shadow hover:border-blue-500 hover:shadow-md focus-visible:ring-2 focus-visible:ring-blue-500">
+            className="min-w-0 rounded-2xl border-l-4 border-l-blue-500 border border-slate-200 bg-white p-4 text-left shadow-sm transition-shadow hover:border-blue-500 hover:shadow-md focus-visible:ring-2 focus-visible:ring-blue-500">
             <span className="block text-xs font-semibold text-slate-600">{label}</span>
-            <strong className="mt-2 block text-3xl font-extrabold tabular-nums tracking-tight text-slate-900">{peopleOverview[key]}</strong><span className="mt-3 block text-xs font-semibold text-blue-700">Ver colaboradores</span>
+            <strong className="mt-2 block text-3xl font-extrabold tabular-nums tracking-tight text-slate-900">{peopleOverview[key]}</strong><span className="mt-2 hidden text-xs font-semibold text-blue-700 sm:block">Ver colaboradores</span>
           </button>
         ))}
       </div>

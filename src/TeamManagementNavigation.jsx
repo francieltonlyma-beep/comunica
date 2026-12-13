@@ -33,13 +33,13 @@ export default function TeamManagementNavigation({ view, salaryView, admin, conf
       ] : [];
   const selectedView = view === 'salary' ? salaryView : ['hr-action', 'hr-file'].includes(view) ? 'hr-pending' : view;
   return (
-    <header data-tour="management" className="space-y-4 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
-      <div className="flex items-center gap-3"><span className="rounded-2xl bg-blue-700 p-3 text-white"><Users aria-hidden="true" className="h-6 w-6" /></span><div><h2 className="text-xl font-extrabold tracking-tight text-slate-900">Gestão de Equipes</h2><p className="text-sm text-slate-600">Pessoas, desenvolvimento e rotinas em um só lugar.</p></div></div>
-      <nav aria-label="Gestão de Equipes" className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
+    <header data-tour="management" className="space-y-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
+      <div className="flex items-center gap-3"><span className="rounded-2xl bg-blue-700 p-3 text-white"><Users aria-hidden="true" className="h-6 w-6" /></span><div><h2 className="text-xl font-extrabold tracking-tight text-slate-900">Gestão de Equipes</h2></div></div>
+      <nav aria-label="Gestão de Equipes" className="flex flex-wrap gap-1.5">
         {items.map(item => {
           const selected = item.views?.includes(view) || item.id === view;
           return <button key={item.id} type="button" aria-current={selected ? 'page' : undefined}
-            className={`flex min-h-12 items-center justify-between gap-2 rounded-xl border border-slate-200 px-3 py-2 text-left text-sm font-bold ${selected ? 'bg-blue-700 text-white' : 'text-slate-700 hover:bg-slate-100'}`}
+            className={`flex min-h-11 grow basis-[44%] items-center justify-between gap-1 rounded-xl border border-slate-200 px-2 py-2 text-left text-xs sm:basis-auto sm:grow-0 sm:px-3 sm:text-sm font-bold ${selected ? 'bg-blue-700 text-white' : 'text-slate-700 hover:bg-slate-100'}`}
             onClick={() => onNavigate(item.id)}><span>{item.label}</span><ChevronRight size={14} className="shrink-0" aria-hidden="true" /></button>;
         })}
       </nav>

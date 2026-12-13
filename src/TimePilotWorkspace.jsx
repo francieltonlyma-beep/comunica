@@ -454,16 +454,35 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
       </header>
       {message && <p className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950" role="status">{message}</p>}
       {settings?.error && <p role="alert">Não foi possível consultar a configuração do piloto.</p>}
-      {admin && (isTeam || !canReview || !enabled) && <details className={panel}><summary className="cursor-pointer font-bold">Parâmetros do ponto</summary>
-        {policy ? <TimeRecordParameters key={JSON.stringify([policy.adjustmentDays, policy.reasonLength, policy.deviceVerification])} policy={policy} busy={saving} onSave={savePolicy} /> : <p>Parâmetros indisponíveis.</p>}
-      </details>}
-      {enabled && <>
-        {canReview && (
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Visão do ponto">
+      {enabled && canReview && (
+          <div className="grid grid-cols-2 gap-1 rounded-2xl border border-slate-200 bg-white p-1 shadow-sm" role="group" aria-label="Visão do ponto">
             <button type="button" className={isTeam ? button : primary} aria-pressed={!isTeam} onClick={() => selectView('self')}>Meu ponto</button>
             <button type="button" className={isTeam ? primary : button} aria-pressed={isTeam} onClick={() => selectView('team')}>Painel da equipe</button>
           </div>
         )}
+      {admin && (isTeam || !canReview || !enabled) && <details className={panel}><summary className="cursor-pointer font-bold">Parâmetros do ponto</summary>
+        {policy ? <TimeRecordParameters key={JSON.stringify([policy.adjustmentDays, policy.reasonLength, policy.deviceVerification])} policy={policy} busy={saving} onSave={savePolicy} /> : <p>Parâmetros indisponíveis.</p>}
+      </details>}
+      {enabled && <>
+        {(isTeam || selfTab === 'history') && <section aria-label="Filtros da jornada" className={panel}>
+          <div className="grid min-w-0 gap-3 sm:grid-cols-3">
+            {isTeam && <>
+              <label className="grid min-w-0 gap-1 text-sm font-medium">Loja ou setor
+                <select className={field} value={department} onChange={event => { setDepartment(event.target.value); setEmployee(''); setDecision(null); }}>
+                  <option value="">Todos</option>
+                  {managedDepartments.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                </select>
+              </label>
+              <label className="grid min-w-0 flex-1 gap-1 text-sm font-medium">Colaborador
+                <PurchaseSelect searchPlaceholder="Buscar por nome" label="Colaborador" value={employee} onChange={next => { setEmployee(next); setDecision(null); }} placeholder="Selecione uma pessoa" options={roster.map(person => [person.id, person.name])} />
+              </label>
+            </>}
+            <label className="grid min-w-0 gap-1 text-sm font-medium">Mês de referência
+              <input className={field} type="month" value={month} max={currentMonth} onChange={event => { setMonth(event.target.value || currentMonth); setDecision(null); }} />
+            </label>
+          </div>
+          {isTeam && !target && <p className="mt-2 text-sm text-slate-600">Selecione um colaborador para ver a jornada ou consulte a fila de batidas manuais do setor.</p>}
+        </section>}
         {isTeam && <TimePunchAreas
           db={db} appId={appId} company={company} uid={uid} departments={managedDepartments}
           allDepartments={canReviewCompany} employees={configurableEmployees} busy={saving} save={save} />}
@@ -477,9 +496,9 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
           {daily.absences.map(row => <p key={row.id}>{attendanceLabel(row, medicalKinds)}</p>)}
           {!daily.schedules.length && !daily.absences.length && <p>{scheduleReady ? 'Sem jornada publicada disponível para hoje.' : 'Sincronizando a jornada de hoje…'}</p>}
           <div className="mt-3 flex flex-wrap gap-2">
-            {onCalendar && <button className={button} onClick={() => onCalendar(today)}>Abrir escalas e calendário</button>}
-            {onReviewAttendance && <button type="button" className={button} onClick={() => onReviewAttendance(today, target)}>Conferir presença e faltas no RH</button>}
-            {onEmployee && <button className={button} onClick={() => onEmployee(person)}>Abrir ficha na Gestão de Equipes</button>}
+            {onCalendar && <button className={button} onClick={() => onCalendar(today)}>Escala de hoje</button>}
+            {onReviewAttendance && <button type="button" className={button} onClick={() => onReviewAttendance(today, target)}>Presença e faltas de hoje</button>}
+            {onEmployee && <button className={button} onClick={() => onEmployee(person)}>Ficha do colaborador</button>}
           </div>
         </section></details>}
         {!isTeam && (
@@ -556,22 +575,7 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
               <button className={button} disabled={!complete || !days.length || (closed && !fingerprint)} onClick={printMonth} type="button">Espelho em PDF</button>
             </div>
           </div>
-          <div className="mb-4 flex flex-wrap gap-3">
-            {isTeam && <>
-              <label className="grid min-w-40 gap-1 text-sm font-medium">Loja ou setor
-                <select className={field} value={department} onChange={event => { setDepartment(event.target.value); setEmployee(''); setDecision(null); }}>
-                  <option value="">Todos</option>
-                  {managedDepartments.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-                </select>
-              </label>
-              <label className="grid min-w-40 flex-1 gap-1 text-sm font-medium">Colaborador
-                <PurchaseSelect searchPlaceholder="Buscar por nome" label="Colaborador" value={employee} onChange={next => { setEmployee(next); setDecision(null); }} placeholder="Selecione uma pessoa" options={roster.map(person => [person.id, person.name])} />
-              </label>
-            </>}
-            <label className="grid gap-1 text-sm font-medium">Mês de referência
-              <input className={field} type="month" value={month} max={currentMonth} onChange={event => { setMonth(event.target.value || currentMonth); setDecision(null); }} />
-            </label>
-          </div>
+          
           {isTeam && <details className="mb-4 rounded-xl border border-slate-200 p-3">
             <summary className="cursor-pointer font-semibold">Fila de batidas manuais{queue?.rows ? ` (${queue.rows.length})` : ''}</summary>
             <button className={`${button} mt-3`} type="button" onClick={loadTeamQueue} disabled={queue?.loading || !roster.length}>
@@ -700,7 +704,10 @@ export default function TimePilotWorkspace({ functionsClient, db, appId, company
                       </li>)}
                     </ul>}
                   </div>
-                  {onCalendar && <button type="button" className={button} onClick={() => onCalendar(date.date)}>Ver dia na escala</button>}
+                  <div className="flex flex-wrap gap-2">
+                    {onCalendar && <button type="button" className={button} onClick={() => onCalendar(date.date)}>Ver dia na escala</button>}
+                    {isTeam && person && onReviewAttendance && <button type="button" className={button} onClick={()=>onReviewAttendance(date.date,target)}>Presença e faltas do dia</button>}
+                  </div>
                 </div>
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
                   <div className="rounded-xl bg-slate-50 p-3">
