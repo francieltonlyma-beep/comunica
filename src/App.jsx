@@ -1,3 +1,4 @@
+import { PeopleFlow, PeopleSearch, HiredList } from './PeopleFlow.jsx';
 import './TeamManagement.css';
 import TeamHeadcount from './TeamHeadcount.jsx';
 import TeamOverview from './TeamOverview.jsx';
@@ -11806,6 +11807,13 @@ const handleDownload = async (fileUrl, fileName) => {
             /></div></Suspense>
           )}
 
+          {['careers','management','time-pilot'].includes(activeTab) && canOpenModule(activeTab) && (
+            <PeopleFlow current={activeTab} canOpen={canOpenModule} navigate={id=>{
+              if (id === 'time-pilot') setPointNavigation(null);
+              setActiveTab(id);
+            }} />
+          )}
+
           {activeTab === 'careers' && canOpenCareers && (
             <div data-tour="careers" className="flex flex-col gap-4">
               <header data-tour="careers-overview" className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
@@ -11819,6 +11827,12 @@ const handleDownload = async (fileUrl, fileName) => {
                     <button type="button" onClick={() => openVacancyForm()} className="rounded-lg bg-blue-700 px-3 py-2 text-white">Nova vaga</button>
                   </div>
                 </div>
+                {canPrepareAdmission && careerAgendaState === 'ready' && (
+                  <HiredList key={JSON.stringify([activeCompany.id,dbUser.uid])}
+                    applications={careerApplications.filter(item=>item.status==='hired').sort((a,b)=>careerDateMs(b.stageStart?.at || b.createdAt)-careerDateMs(a.stageStart?.at || a.createdAt))}
+                    title={careerOpportunityTitle} onAdmission={prepareHiredAdmission}
+                    onProfile={id=>{setCareerWorkspace('triage');openCareerApplicationDetail(id);}} />
+                )}
                 {careerRegistrationUrl && (
                   <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50 p-3">
                     <label htmlFor="career-registration-link" className="text-sm font-bold text-blue-950">Link de inscrição nas vagas da empresa</label>
@@ -11830,7 +11844,7 @@ const handleDownload = async (fileUrl, fileName) => {
                     </div>
                   </div>
                 )}
-                <nav aria-label="Banco de Talentos" className="mt-4 flex gap-2 border-t border-slate-100 pt-3">
+                <nav aria-label="Banco de Talentos" className="mt-3 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
                   {[['vacancies', 'Vagas'], ['triage', 'Triagem']].map(([value, label]) => (
                     <button key={value} type="button" aria-pressed={careerWorkspace === value} onClick={() => {
                       if (value === 'vacancies') setCareerVacancyDetailId('');
@@ -12356,7 +12370,14 @@ const handleDownload = async (fileUrl, fileName) => {
           {activeTab === 'management' && currentUser.isAdmin && ['overview', 'headcount', 'employees', 'roles', 'sectors'].includes(managementView) && (
             <div className="flex flex-col gap-6 animate-in fade-in duration-300">
 
-              {mgmtSubTab === 'overview' && <TeamOverview {...{employeeViews, peopleOverview, peopleAttentionList, activeSectorCounts,
+               {mgmtSubTab === 'overview' && <PeopleSearch key={JSON.stringify([activeCompany.id,currentUser.id])}
+                  people={activeEmployees.filter(person=>!person.isDeveloper)}
+                  describe={person=>[person.role,...getUserDepts(person).map(id=>departmentsList.find(d=>d.id===id)?.name)].filter(Boolean).join(' · ')}
+                  onEdit={handleEditUser}
+                  onFile={canUsePersonnel ? id=>openTeamEmployeeView('hr-file',id) : undefined}
+                  onAttendance={canUsePersonnel ? id=>reviewAttendanceFrom(todayStr,id) : undefined}
+                  onPoint={canUsePersonnel && canOpenModule('time-pilot') ? id=>openPoint(id,todayStr.slice(0,7)) : undefined} />}
+                {mgmtSubTab === 'overview' && <TeamOverview {...{employeeViews, peopleOverview, peopleAttentionList, activeSectorCounts,
                 openEmployeeList, employeeAccessLabel, getUserDepts, handleEditUser}}
                 openPersonnel={canUsePersonnel ? () => setMgmtSubTab('hr-action') : undefined}
                 openPerformance={confidentialPersonnel ? () => setMgmtSubTab('dpi') : undefined} />}
