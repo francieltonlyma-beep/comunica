@@ -7,7 +7,7 @@ import { coverageChangeError, coverageChangesForDates } from '../src/scheduleCov
 import { shiftDate } from '../src/scheduleDayRules.js';
 
 const source = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
-const body = source.split('  const saveBulkSchedule = async (event, markings = null) => {')[1].split('\n  };')[0];
+const body = source.split('  const saveBulkSchedule = async (event, markings = null, journey = null) => {')[1].split('\n  };')[0];
 const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor;
 const date = '2026-11-17';
 function fixture({ syncBefore = true, success = true, pause, ready = true, requirements = [], events = [] } = {}) {
@@ -17,6 +17,8 @@ function fixture({ syncBefore = true, success = true, pause, ready = true, requi
   const ref = { current: false };
   const notifications = [];
   const context = {
+    planningJourney: true, canOpenModule: () => true, canReviewCompanyPoint: true, scheduleAccessProfile: {},
+    scheduleCoverageSources: { range: '|' }, scheduleRangeKey: '|', liveTenantStatus: { events: 'ready' }, savedScheduleRules: {},
     isScheduleManager: true, bulkScheduleSaveInFlight: ref, setIsSavingBulkSchedule: value => { pending = value; },
     bulkSchedule: { startDate: date, endDate: date, status: 'Presencial', shift: 'Integral', userIds: ['a'] },
     scheduleScope: { employees: [{ id: 'a', name: 'Ana' }] },
@@ -39,8 +41,8 @@ function fixture({ syncBefore = true, success = true, pause, ready = true, requi
     setWorkSchedules: updater => { state = updater(state); },
     setShowBulkScheduleModal: value => { closed = !value; }, triggerNotification: (...args) => notifications.push(args),
   };
-  const execute = new AsyncFunction('event', 'markings', ...Object.keys(context), body);
-  return { run: () => execute({ preventDefault() {} }, null, ...Object.values(context)), deliverSnapshot: () => { state = snapshot; },
+  const execute = new AsyncFunction('event', 'markings', 'journey', ...Object.keys(context), body);
+  return { run: (journey = null) => execute({ preventDefault() {} }, null, journey, ...Object.values(context)), deliverSnapshot: () => { state = snapshot; },
     get issue() { return issue; }, get state() { return state; }, get writes() { return writes; }, get closed() { return closed; }, get pending() { return pending; }, ref, notifications };
 }
 
@@ -98,4 +100,11 @@ test('a holiday block opens the exact configuration, preserves the form and perm
   requirements.push({ ...requirements[0], id: 'date', date, weekdays: [] });
   await f.run();
   assert.equal(f.writes, 1); assert.equal(f.closed, true); assert.equal(f.state[0].status, 'Presencial');
+});
+
+test('point journey cannot replace a schedule already published', async () => {
+  const f = fixture();
+  await f.run({periods:[{startDate:date,endDate:date}],form:{userIds:['a'],status:'Presencial',shift:'Personalizado',customShiftStart:'08:00',customShiftEnd:'17:00',pointJourney:true}});
+  assert.equal(f.writes,0);
+  assert.match(f.notifications[0][0], /escala mudou/);
 });
