@@ -28,7 +28,7 @@ import { CoverageRequirementEditor } from './ScheduleCoveragePanel.jsx';
 import { scheduleDepartmentScope, schedulePublicationDepartments, scopedScheduleSources } from './scheduleScope.js';
 import { pointDepartments } from './timePunchLocation.js';
 import ConversationInvites from './ConversationInvites.jsx';
-import React, { Suspense, lazy, useState, useEffect, useEffectEvent, useRef, useCallback } from 'react';
+import React, { Suspense, lazy, useState, useMemo, useEffect, useEffectEvent, useRef, useCallback } from 'react';
 const ScheduleConfigurationAudit = lazy(() => import('./ScheduleConfigurationAudit.jsx'));
 import { employeeRoleOptions, getRoleDepts, getRoleDeletionUsers, getRoleUsers, matchingRoles, mergeRoleFields, resolveEmployeeRole, roleNameKey, roleSalaryRemovalBlocked } from './roleCatalog.js';
 import { useCompanyEmployees } from './useCompanyEmployees.js';
@@ -1330,7 +1330,11 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
   const [isSavingPublishedSchedule, setIsSavingPublishedSchedule] = useState(false);
   const [isSavingScheduleSwapRequest, setIsSavingScheduleSwapRequest] = useState(false);
   const [automaticScheduleEditorFocus, setAutomaticScheduleEditorFocus] = useState(null);
-  const automaticScheduleInput = JSON.stringify({ company: activeCompany?.id, history: workSchedules, absences, employees: employeesList.map(user => ({ id: user.id, name: user.name, departments: getUserDepts(user) })), rules: automaticScheduleRules, holidayAssignments: automaticScheduleHolidayAssignments, hours: automaticScheduleWeeklyHoursText, start: bulkSchedule.startDate, end: bulkSchedule.endDate, users: bulkSchedule.userIds, holidays: calendarEvents.filter(event => normalizedText(`${event.type || ''} ${event.title || ''}`).includes('feriado')).map(event => event.date).sort() });
+  const automaticScheduleInput = useMemo(() => JSON.stringify({ company: activeCompany?.id, history: workSchedules, absences, employees: employeesList.map(user => ({ id: user.id, name: user.name, departments: getUserDepts(user) })), rules: automaticScheduleRules, holidayAssignments: automaticScheduleHolidayAssignments, hours: automaticScheduleWeeklyHoursText, start: bulkSchedule.startDate, end: bulkSchedule.endDate, users: bulkSchedule.userIds, holidays: calendarEvents.filter(event => normalizedText(`${event.type || ''} ${event.title || ''}`).includes('feriado')).map(event => event.date).sort() }), [
+    activeCompany?.id, workSchedules, absences, employeesList, automaticScheduleRules,
+    automaticScheduleHolidayAssignments, automaticScheduleWeeklyHoursText,
+    bulkSchedule.startDate, bulkSchedule.endDate, bulkSchedule.userIds, calendarEvents,
+  ]);
   useEffect(() => {
     if (!automaticScheduleDraftRestore || automaticScheduleDraftRestore.companyId !== activeCompany?.id) return;
     let cancelled = false;
@@ -2845,6 +2849,19 @@ const presenceForDate = (user, date) => presenceList.find(record => record.id ==
 const legacyPresenceFor = user => presenceList.find(record => !record.date &&
   (record.userId ? String(record.userId) === String(user.id) : normalizedText(record.name) === normalizedText(user.name)));
 
+  const schedulesToday = useMemo(() => {
+    const byUser = new Map();
+    for (const row of workSchedules) {
+      if (!(todayStr >= row.startDate && todayStr <= row.endDate)) continue;
+      const id = String(row.userId);
+      if (!byUser.has(id)) byUser.set(id, []);
+      byUser.get(id).push(row);
+    }
+    for (const rows of byUser.values()) {
+      rows.sort((a, b) => Number(b.updatedAt || b.createdAt || 0) - Number(a.updatedAt || a.createdAt || 0));
+    }
+    return byUser;
+  }, [workSchedules, todayStr]);
 const getStatusEmTempoReal = (colaborador) => {
   const unavailable = activeRecordedUnavailability(absences, colaborador.id, todayStr, attendanceTime);
   if (unavailable) return MEDICAL_ATTENDANCE_LABELS[medicalKinds.get(unavailable.id)] || unavailable.reason;
@@ -2881,10 +2898,7 @@ const getStatusEmTempoReal = (colaborador) => {
 
   // 2. Escala planejada pelo gestor: vale somente dentro do período
   // indicado no calendário e não substitui férias vigentes.
-  const plannedSchedule = workSchedules
-    .filter(schedule => String(schedule.userId) === String(colaborador.id) &&
-      todayStr >= schedule.startDate && todayStr <= schedule.endDate)
-    .sort((a, b) => Number(b.updatedAt || b.createdAt || 0) - Number(a.updatedAt || a.createdAt || 0))[0];
+  const plannedSchedule = schedulesToday.get(String(colaborador.id))?.[0];
   if (plannedSchedule?.status) return plannedSchedule.status;
 
   // 3. BUSCA O STATUS DO DIA A DIA (Presencial, Home Office, Folga)
@@ -6749,7 +6763,10 @@ try {
   const bulkSchedulePreview = bulkScheduleOccurrences();
   const bulkScheduleVisibleEmployees = bulkScheduleEligibleEmployees();
   const bulkScheduleConsecutiveDays = civilDateDaysInclusive(bulkSchedule.startDate, bulkSchedule.endDate);
-  const automaticScheduleReusablePatterns = new Set(workSchedules.filter(item => bulkSchedule.userIds.some(userId => String(userId) === String(item.userId)) && ['Presencial', 'Home Office'].includes(item.status) && item.shiftStart && (item.baseShiftEnd || item.shiftEnd)).map(item => String(item.userId))).size;
+  const automaticScheduleReusablePatterns = useMemo(() => {
+    const selected = new Set(bulkSchedule.userIds.map(String));
+    return new Set(workSchedules.filter(item => selected.has(String(item.userId)) && ['Presencial', 'Home Office'].includes(item.status) && item.shiftStart && (item.baseShiftEnd || item.shiftEnd)).map(item => String(item.userId))).size;
+  }, [workSchedules, bulkSchedule.userIds]);
   const automaticScheduleDates = [...new Set(automaticScheduleProposal.map(item => item.date))].sort();
   const automaticScheduleVisibleDate = automaticScheduleDates.includes(automaticSchedulePreviewDate) ? automaticSchedulePreviewDate : (automaticScheduleDates[0] || '');
   const automaticScheduleVisibleRows = automaticScheduleProposal.filter(item => item.date === automaticScheduleVisibleDate).sort((a, b) => a.userName.localeCompare(b.userName, 'pt-BR'));
