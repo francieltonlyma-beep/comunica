@@ -666,7 +666,7 @@ service cloud.firestore {
       let absence = getAfter(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/absences/$(id.replace('^post-abs-', ''))).data;
       return id.matches('post-abs-.+') && (absence.get('userId', '') == request.auth.uid
         || (absence.get('createdBy', '') == request.auth.uid
-          && (scheduleManager(app, company) || canPublishAbsenceForOthers(app, company))));
+          && (canPublishAbsenceForOthers(app, company) || scheduleManager(app, company))));
     }
     function productionWorker(app, company) {
       return productionManager(app, company) || (member(company)
@@ -1079,14 +1079,16 @@ service cloud.firestore {
         allow update: if kind == 'polls' && access(company) && (
           (manages(app, company) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['votes']))
           || addsOwnVote());
-        allow create: if kind == 'posts' && access(company) && request.resource.data.get('openedBy', []) == [] && request.resource.data.get('readBy', []) == [] && ((canEdit(app, company) && (manages(app, company) || request.resource.data.get('authorId', '') == request.auth.uid)) || (request.resource.data.get('authorId', '') == 'system' && absencePostOwnerAfter(app, company, id)));
+        allow create: if kind == 'posts' && access(company) && request.resource.data.get('openedBy', []) == [] && request.resource.data.get('readBy', []) == []
+          && ((request.resource.data.get('authorId', '') == 'system' && id.matches('post-abs-.+') && absencePostOwnerAfter(app, company, id))
+            || (canEdit(app, company) && (manages(app, company) || request.resource.data.get('authorId', '') == request.auth.uid)));
         allow update: if kind == 'posts' && access(company) && (
           (manages(app, company) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['likes','likedBy','comments','openedBy','readBy']))
           || (scheduleDepartmentInScope(app, company, resource.data) && (validPostReceipt() || validPostLike() || validPostComment())));
         allow delete: if kind == 'posts' && access(company) && canEdit(app, company) && (manages(app, company) || resource.data.get('authorId', '') == request.auth.uid || absencePostOwner(app, company, id));
         allow create: if kind == 'absences' && !recordedUnavailability(id) && request.resource.data.get('type', '') != 'unavailable' && access(company) && (isMissedWork(request.resource.data)
           ? app == 'comunica-salvador' && validMissedWork(id, request.resource.data) && canRegisterMissedWork(app, company, request.resource.data)
-          : !id.matches('abs-falta-.+') && (manages(app, company) || (request.resource.data.get('userId', '') == request.auth.uid && canManageCalendar(app, company)) || (request.resource.data.get('createdBy', '') == request.auth.uid && ((scheduleManager(app, company) && canManageCalendar(app, company)) || canPublishAbsenceForOthers(app, company)))));
+          : !id.matches('abs-falta-.+') && (manages(app, company) || (request.resource.data.get('userId', '') == request.auth.uid && canManageCalendar(app, company)) || (request.resource.data.get('createdBy', '') == request.auth.uid && (canPublishAbsenceForOthers(app, company) || (scheduleManager(app, company) && canManageCalendar(app, company))))));
         allow update: if kind == 'absences' && access(company) && canManageCalendar(app, company)
           && !recordedUnavailability(id) && request.resource.data.get('type', '') != 'unavailable'
           && !isMissedWork(resource.data) && !isMissedWork(request.resource.data)

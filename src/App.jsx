@@ -2866,6 +2866,8 @@ const getStatusEmTempoReal = (colaborador) => {
   const unavailable = activeRecordedUnavailability(absences, colaborador.id, todayStr, attendanceTime);
   if (unavailable) return MEDICAL_ATTENDANCE_LABELS[medicalKinds.get(unavailable.id)] || unavailable.reason;
   if (absences.some(record => isMissedWork(record) && record.userId === String(colaborador.id) && record.startDate === todayStr)) return 'Falta';
+  const timedStatus = scheduledAttendance.get(String(colaborador.id));
+  if (timedStatus) return timedStatus.status;
   const hoje = new Date();
   hoje.setHours(0, 0, 0, 0);
 
@@ -3157,7 +3159,9 @@ const getStatusEmTempoReal = (colaborador) => {
       return true;
     } catch (error) {
       console.error('Falha na gravação conjunta', error);
-      triggerNotification(schedulePublicationError(error, failureMessage), 'error');
+      triggerNotification(records.some(row => row.collection === 'absences') && error?.code === 'permission-denied'
+      ? 'Sem autorização para salvar a ausência ou o aviso vinculado. Confira a permissão de publicar ausências e o vínculo com a empresa.'
+      : schedulePublicationError(error, failureMessage), 'error');
       return false;
     } finally {
       finishActivity();
@@ -4866,7 +4870,11 @@ const submitPresence = async (e) => {
   const submitAbsence = async (e) => {
     e.preventDefault();
     if (!currentUser) return;
-    if (!newAbsence.reason) return;
+    if (!newAbsence.reason.trim()) return;
+    if (newAbsence.startDate === newAbsence.endDate && newAbsence.endTime <= newAbsence.startTime) {
+      triggerNotification('O horário de término deve ser posterior ao início.', 'error');
+      return;
+    }
     if (isVacationAbsence(newAbsence)) {
       triggerNotification('Para registrar férias, use a Escala de Trabalho. Assim o calendário e o canal recebem apenas um comunicado.', 'error');
       return;
@@ -4877,7 +4885,8 @@ const submitPresence = async (e) => {
       return;
     }
 
-    const absenceTarget = employeesList.find(user => String(user.id) === String(newAbsence.targetUserId || currentUser.id)) || currentUser;
+    const absenceTarget = employeesList.find(user => String(user.id) === String(newAbsence.targetUserId || currentUser.id)) || (!newAbsence.targetUserId || newAbsence.targetUserId === currentUser.id ? currentUser : null);
+    if (!absenceTarget) return triggerNotification('Selecione um colaborador ativo.', 'error');
     const publishingForAnother = String(absenceTarget.id) !== String(currentUser.id);
     if (publishingForAnother && !currentUser.isAdmin && !currentUser.isDeveloper && !isManager && effectiveAccessProfile.canPublishAbsenceForOthers !== true) {
       triggerNotification('Você não tem permissão para agendar ausência de outra pessoa.', 'error');
@@ -4895,6 +4904,7 @@ const submitPresence = async (e) => {
       endDate: newAbsence.endDate,
       startTime: newAbsence.startTime,
       endTime: newAbsence.endTime,
+      status: newAbsence.status === 'Folga' || normalizedText(newAbsence.reason) === 'folga' ? 'Folga' : 'Ausente',
       reason: newAbsence.reason
     };
 
@@ -4936,7 +4946,7 @@ const submitPresence = async (e) => {
 
     setNewAbsence({ targetUserId: currentUser.id, startDate: todayStr, endDate: todayStr, startTime: '09:00', endTime: '12:00', reason: '' });
     setShowAbsenceModal(false);
-    triggerNotification('Ausência registrada e publicada no canal do seu setor!');
+    triggerNotification('Ausência registrada e publicada no setor do colaborador!');
   };
 
   const bulkScheduleOccurrences = (schedule = bulkSchedule) => {
@@ -6655,7 +6665,18 @@ try {
     `attendance-${liveDataAttempt}`, dbUser?.uid);
   const medicalKinds = new Map(privateAttendance.rows.map(({ id, kind }) => [id, kind]));
   const attendanceTime = `${String(todayObj.getHours()).padStart(2, '0')}:${String(todayObj.getMinutes()).padStart(2, '0')}`;
-  const hasTimedAttendance = absences.some(record => isRecordedUnavailability(record) && record.startTime && record.endDate >= todayStr);
+  const scheduledAttendance = useMemo(() => {
+    const active = new Map();
+    for (const row of absences) {
+      if (!['Folga', 'Ausente'].includes(row.status) || !row.startTime || !row.endTime ||
+          !(row.startDate <= todayStr && todayStr <= row.endDate) ||
+          (row.startDate === todayStr && attendanceTime < row.startTime) ||
+          (row.endDate === todayStr && attendanceTime >= row.endTime)) continue;
+      active.set(String(row.userId), row);
+    }
+    return active;
+  }, [absences, todayStr, attendanceTime]);
+  const hasTimedAttendance = absences.some(record => (isRecordedUnavailability(record) || ['Folga', 'Ausente'].includes(record.status)) && record.startTime && record.endDate >= todayStr);
   const [, refreshAttendanceTime] = useState(0);
   useEffect(() => {
     if (!hasTimedAttendance) return;
@@ -12296,7 +12317,7 @@ const handleDownload = async (fileUrl, fileName) => {
               onPlan={openBulkSchedule} formatDuration={scheduleDurationToText} presence={teamStatus}
               modalOpen={showBulkScheduleModal || showAbsenceModal || showEventModal || showPresenceModal || Boolean(publishedScheduleEdit) || Boolean(publishedScheduleSwap) || Boolean(publishedScheduleSwapRequest) || Boolean(careerInterviewDraft)}
               onAbsence={() => {
-                setNewAbsence(previous => ({ ...previous, targetUserId: currentUser.id, startDate: selectedCalendarDay, endDate: selectedCalendarDay }));
+                setNewAbsence({ targetUserId: currentUser.id, startDate: selectedCalendarDay, endDate: selectedCalendarDay, startTime: '09:00', endTime: '12:00', reason: '', status: 'Ausente' });
                 setShowAbsenceModal(true);
               }}
               onEvent={holiday => {
@@ -13663,7 +13684,12 @@ const handleDownload = async (fileUrl, fileName) => {
                   <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Status de Trabalho</label>
                   <select
                     value={newPresence.status}
-                    onChange={(e) => setNewPresence({ ...newPresence, status: e.target.value })}
+                    onChange={e => {
+                      if (e.target.value !== 'Ausente') return setNewPresence({ ...newPresence, status: e.target.value });
+                      setNewAbsence({ targetUserId: newPresence.userId, startDate: newPresence.startDate, endDate: newPresence.endDate || newPresence.startDate, startTime: '09:00', endTime: '12:00', status: 'Ausente', reason: '' });
+                      setShowPresenceModal(false);
+                      setShowAbsenceModal(true);
+                    }}
                     className="px-3.5 py-2.5 w-full rounded-xl border border-slate-200 text-xs focus:outline-none bg-white font-semibold text-slate-700"
                   >
                     {selectedCalendarDay === todayStr && canUpdateDailyPresence ? <>
@@ -13671,7 +13697,8 @@ const handleDownload = async (fileUrl, fileName) => {
                       <option value="Home Office">Home Office (Remoto)</option>
                       <option value="Folga">Folga Escalonada</option>
                     </> : null}
-                    <option value="Férias">Licença / Férias</option>
+                    {(newPresence.userId === currentUser.id || mayRegisterCompanyMissedWork) && tabReleased('scale') && <option value="Ausente">Ausência ou folga por horário</option>}
+                      <option value="Férias">Licença / Férias</option>
                     {canRegisterMissedWork && <option value="Falta">Falta</option>}
                     {canRegisterMedicalAttendance && Object.entries(MEDICAL_ATTENDANCE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                   </select>
@@ -13972,10 +13999,28 @@ const handleDownload = async (fileUrl, fileName) => {
             </div>
 
             <form onSubmit={submitAbsence} className="p-6 flex flex-col gap-4">
+              <label className="text-xs font-bold text-slate-600">Status de presença
+                <select className="mt-1 w-full rounded-xl border border-slate-200 bg-white p-3" value={newAbsence.status || 'Ausente'} onChange={event => {
+                  const status = event.target.value;
+                  if (status === 'daily') {
+                    const employee = employeesList.find(user => user.id === newAbsence.targetUserId) || currentUser;
+                    setSelectedCalendarDay(newAbsence.startDate);
+                    setNewPresence({ userId: employee.id, name: employee.name, dept: attendanceDepartmentFor(employee) || 'rh', startDate: newAbsence.startDate, endDate: newAbsence.endDate, notes: '', status: newAbsence.startDate === todayStr && canUpdateDailyPresence ? 'Presencial' : 'Férias' });
+                    setShowAbsenceModal(false);
+                    setShowPresenceModal(true);
+                    return;
+                  }
+                  setNewAbsence(previous => ({ ...previous, status, reason: status === 'Folga' ? 'Folga' : previous.reason === 'Folga' ? '' : previous.reason }));
+                }}>
+                  <option value="Ausente">Ausente no expediente</option>
+                  <option value="Folga">Folga por horário</option>
+                  {(mayRegisterCompanyMissedWork || newAbsence.targetUserId === currentUser.id) && <option value="daily">Registrar outro status…</option>}
+                </select>
+              </label>
               <div>
                 <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Colaborador</label>
                 {currentUser.isAdmin || currentUser.isDeveloper || isManager || effectiveAccessProfile.canPublishAbsenceForOthers === true ? (
-                  <PurchaseSelect searchPlaceholder="Buscar por nome" label="Colaborador" value={newAbsence.targetUserId || currentUser.id} onChange={selectedId => setNewAbsence(previous => ({
+                  <PurchaseSelect searchPlaceholder="Buscar por nome" label="Colaborador" clearable={false} value={newAbsence.targetUserId || currentUser.id} onChange={selectedId => setNewAbsence(previous => ({
   ...previous,
   targetUserId: selectedId
 }))} required options={employeesList.slice().sort((a, b) => String(a.name).localeCompare(String(b.name), 'pt-BR')).map(user => [user.id, user.name])} />

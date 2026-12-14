@@ -16,6 +16,7 @@ try {
     const db = context.firestore();
     await Promise.all([
       setDoc(doc(db, base), { name: 'Vila' }),
+      setDoc(profile(db, 'delegate'), { role: 'Atendente', permissions: { canEdit: false, canManageCalendar: false, canPublishAbsenceForOthers: true } }),
       setDoc(profile(db, 'admin'), { isAdmin: true }),
       setDoc(profile(db, 'manager'), { role: 'Gerente de loja', depts: ['vila'] }),
       setDoc(profile(db, 'local-employee'), { role: 'Atendente', department: 'vila' }),
@@ -63,6 +64,16 @@ try {
   await assertFails(publish(auth('employee'), 'ungranted-employee', 'sales'));
 
   const absence = (db, id) => doc(db, base, 'absences', id);
+  function publishBreak(uid, tenant, id) {
+    const db = auth(uid, tenant);
+    const batch = writeBatch(db);
+    batch.set(absence(db, id), { id, createdBy: uid, userId: 'local-employee', reason: 'Folga', status: 'Folga', startDate: '2026-12-19', endDate: '2026-12-19', startTime: '03:00', endTime: '12:00' }, { merge: true });
+    batch.set(doc(db, base, 'posts', 'post-abs-' + id), { authorId: 'system', dept: 'vila' }, { merge: true });
+    return batch.commit();
+  }
+  await assertSucceeds(publishBreak('delegate', 'tenant-vila', 'abs-101'));
+  await assertFails(publishBreak('employee', 'tenant-vila', 'abs-102'));
+  await assertFails(publishBreak('delegate', 'another-tenant', 'abs-103'));
   const missed = { id: 'abs-falta-employee-2026-12-02', userId: 'employee', userName: 'Colaborador', dept: 'sales',
     type: 'missed-work', reason: 'Falta', startDate: '2026-12-02', endDate: '2026-12-02', createdBy: 'manager', createdByName: 'Gerente' };
   await assertFails(setDoc(absence(auth('employee'), missed.id), { ...missed, createdBy: 'employee' }));
