@@ -68,3 +68,19 @@ export function formattedMessageParts(text, ranges) {
   if (start < text.length) parts.push({ start, text: text.slice(start), style: 0 });
   return parts;
 }
+
+export function publicationHighlights(text, highlights) {
+  let ranges = [];
+  if (!Array.isArray(highlights)) return ranges;
+  for (const item of highlights.slice(0, 16)) {
+    const bit = MESSAGE_STYLES.find(style => style.label === item?.estilo)?.bit;
+    if (!bit || typeof item.trecho !== 'string' || !item.trecho.trim()) continue;
+    const start = text.indexOf(item.trecho);
+    if (start < 0) continue;
+    const end = start + item.trecho.length;
+    const flags = styleFlags(text, ranges);
+    for (let i = start; i < end; i++) flags[i] |= bit;
+    ranges = styleRanges(flags);
+  }
+  return ranges;
+}

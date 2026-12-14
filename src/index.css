@@ -572,3 +572,15 @@ html.comunica-dark [data-tour="inbox-overview"] [data-message-id][class~="rounde
 }
 html.comunica-dark [data-tour="inbox-overview"] [data-message-id] .text-slate-400,
 html.comunica-dark .comunica-thread-timeline .text-slate-500 { color: #b8c6d8 !important; }
+
+html:root .comunica-app > header button:is([aria-current="page"], [aria-expanded="true"], [aria-pressed="true"], :active) {
+  background: var(--action-color, #1d4ed8) !important;
+  color: white !important;
+  border-color: transparent !important;
+  box-shadow: inset 0 -3px 0 #0003;
+}
+.comunica-app > header button[title="Comunica Integra"] { --action-color: #047857; }
+.comunica-app > header button[title="ComunicaAI"] { --action-color: #6d28d9; }
+.comunica-app > header button[title="Notificações"] { --action-color: #b45309; }
+.comunica-app > header button[title="Abrir Caixa de entrada"] { --action-color: #0e7490; }
+html:root .comunica-app > header button[aria-expanded="true"] span[class*="text-slate-"] { color: white !important; }

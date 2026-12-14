@@ -13,7 +13,7 @@ import EmployeeChecklist from './EmployeeChecklist.jsx';
 import PurchaseSelect from './PurchaseSelect.jsx';
 import SectorPostDetail from './SectorPostDetail.jsx';
 import { InboxFormattedText, InboxFormattingPreview, InboxFormattingToolbar } from './InboxMessageFormatting.jsx';
-import { MESSAGE_STYLES, toggleMessageStyle, updateMessageFormatting } from './messageFormatting.js';
+import { publicationHighlights, MESSAGE_STYLES, toggleMessageStyle, updateMessageFormatting } from './messageFormatting.js';
 import { scheduleOperationIssue, scheduleOperationDraft } from './scheduleOperationIssue.js';
 import { planManualScheduleEdit } from './scheduleManualEdit.js';
 import { coverageChangeError, coverageChangesForDates } from './scheduleCoverageChange.js';
@@ -446,6 +446,35 @@ const normalizeVacancyQuiz = questions => {
     return { question, type, options };
   });
 };
+function PublicationEditor({ draft, setDraft, placeholder }) {
+  const input = useRef(null);
+  const { content, contentRanges = [] } = draft;
+  const format = bit => {
+    const field = input.current;
+    const { selectionStart: start, selectionEnd: end } = field;
+    field.focus();
+    if (start === end) return;
+    const ranges = toggleMessageStyle(content, contentRanges, start, end, bit);
+    setDraft(previous => ({ ...previous, contentRanges: ranges }));
+    field.setSelectionRange(start, end);
+  };
+  return <>
+    <InboxFormattingToolbar onFormat={format} />
+    <textarea ref={input} required rows="4" placeholder={placeholder} value={content}
+      onKeyDown={event => {
+        if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+        const style = MESSAGE_STYLES.find(item => item.shortcut === event.key.toLowerCase());
+        if (style) { event.preventDefault(); format(style.bit); }
+      }}
+      onChange={event => {
+        const { value, selectionStart } = event.target;
+        const next = updateMessageFormatting({ text: content, ranges: contentRanges }, value, selectionStart);
+        setDraft(previous => ({ ...previous, content: value, contentRanges: next.ranges }));
+      }}
+      className="px-3.5 py-2.5 w-full rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500" />
+    <InboxFormattingPreview text={content} ranges={contentRanges} />
+  </>;
+}
 
 const TextoComEmojis = ({ texto }) => {
   if (typeof texto !== 'string') return texto;
@@ -4418,6 +4447,7 @@ const getStatusEmTempoReal = (colaborador) => {
       id: annId,
       title: newAnn.title,
       content: newAnn.content,
+      contentRanges: newAnn.contentRanges || [],
       category: newAnn.category,
       image: newAnn.image || '',
       author: `${currentUser.name} (${currentDeptName})`,
@@ -4460,6 +4490,7 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
         dept: deptId,
         title: newPost.title,
         content: newPost.content,
+        contentRanges: newPost.contentRanges || [],
         image: newPost.image || '',
         author: currentUser.name,
         authorId: currentUser.id,
@@ -4721,7 +4752,7 @@ const submitPresence = async (e) => {
 
     let statusFinalDeHoje = newPresence?.status || 'Presencial';
     let isFeriasFuturas = false;
-
+    let retroactiveVacation = false;
     // 1. AVALIA A TRAVA DE FÉRIAS (Agora aceita "Licença / Férias")
     if (String(statusFinalDeHoje).includes('Férias') && newPresence.startDate && newPresence.endDate) {
       if (newPresence.endDate < newPresence.startDate) {
@@ -4738,7 +4769,7 @@ const submitPresence = async (e) => {
         dtInicioFormatada = dtInicioFormatada.split('/').reverse().join('-');
       }
       const dataInicio = new Date(dtInicioFormatada + 'T00:00:00');
-
+      retroactiveVacation = dataInicio < hoje;
       if (hoje < dataInicio) {
         isFeriasFuturas = true;
         // Se já havia status presencial/home office, mantém. Se não, volta pra presencial.
@@ -4756,7 +4787,7 @@ const submitPresence = async (e) => {
 
     const presenceId = existing?.id || `pres-${Date.now()}`;
     const updatedPresence = { ...existing, id: presenceId, ...data };
-    const shouldSavePresence = !(isPublishingAnotherPersonsVacation && isFeriasFuturas);
+    const shouldSavePresence = !(retroactiveVacation && newPresence.endDate < todayStr) && !(isPublishingAnotherPersonsVacation && isFeriasFuturas);
     const records = shouldSavePresence ? [{
       collection: 'presence',
       id: presenceId,
@@ -4801,7 +4832,7 @@ const submitPresence = async (e) => {
       let fEnd = newPresence.endDate;
       if (fEnd.includes('-')) { const p = fEnd.split('-'); fEnd = `${p[2]}/${p[1]}/${p[0]}`; }
 
-      autoPost = {
+      autoPost = retroactiveVacation ? null : {
         id: postAbsId,
         dept: primaryDeptId,
         title: `🌴 Férias Programadas: ${targetUser.name}`,
@@ -4820,7 +4851,7 @@ const submitPresence = async (e) => {
       const existingPost = sectorPosts.some(post => post.id === postAbsId);
       records.push(
         { collection: 'absences', id: absId, data: createdAbsence, ...(existingVacation ? { operation: 'update' } : {}) },
-        { collection: 'posts', id: postAbsId, data: autoPost, ...(existingPost ? { operation: 'update' } : {}) }
+        ...(autoPost ? [{ collection: 'posts', id: postAbsId, data: autoPost, ...(existingPost ? { operation: 'update' } : {}) }] : [])
       );
 
       // Limpa duplicações antigas que tenham exatamente o mesmo período, sem
@@ -4831,7 +4862,7 @@ const submitPresence = async (e) => {
       ).forEach(duplicate => {
         records.push({ collection: 'absences', id: duplicate.id, data: {}, operation: 'delete' });
         const duplicatePostId = `post-abs-${duplicate.id}`;
-        if (sectorPosts.some(post => post.id === duplicatePostId)) records.push({ collection: 'posts', id: duplicatePostId, data: {}, operation: 'delete' });
+        if (autoPost && sectorPosts.some(post => post.id === duplicatePostId)) records.push({ collection: 'posts', id: duplicatePostId, data: {}, operation: 'delete' });
       });
     }
 
@@ -4839,7 +4870,7 @@ const submitPresence = async (e) => {
     if (shouldSavePresence) setPresenceList(prev => existing
       ? prev.map(presence => presence.id === presenceId ? updatedPresence : presence)
       : [...prev, updatedPresence]);
-    if (createdAbsence && autoPost) {
+    if (createdAbsence) {
       setAbsences(prev => [createdAbsence, ...prev.filter(absence => absence.id !== createdAbsence.id && !(
         (String(absence.userId) === String(createdAbsence.userId) || normalizedText(absence.userName) === normalizedText(createdAbsence.userName)) &&
         isVacationAbsence(absence) && absence.startDate === createdAbsence.startDate && absence.endDate === createdAbsence.endDate
@@ -4851,8 +4882,8 @@ const submitPresence = async (e) => {
           isVacationAbsence(absence) && absence.startDate === createdAbsence.startDate && absence.endDate === createdAbsence.endDate
         ).map(absence => `post-abs-${absence.id}`),
       ]);
-      setSectorPosts(prev => [autoPost, ...prev.filter(post => !vacationPostIds.has(post.id))]);
-      triggerNotification(isFeriasFuturas
+      if (autoPost) setSectorPosts(prev => [autoPost, ...prev.filter(post => !vacationPostIds.has(post.id))]);
+      triggerNotification(retroactiveVacation ? 'Férias registradas no calendário sem aviso no setor.' : isFeriasFuturas
         ? 'Férias agendadas! O status mudará quando a data chegar.'
         : 'Férias ativadas e adicionadas ao calendário!');
     } else {
@@ -4938,15 +4969,15 @@ const submitPresence = async (e) => {
       comments: [],
       tags: ['Ausência', 'Escala', 'Organização']
     };
-
+    const publishInSector = created.startDate >= todayStr;
     if (!await saveRelatedRecords([
       { collection: 'absences', id: absId, data: created },
-      { collection: 'posts', id: postAbsId, data: autoPost },
+      ...(publishInSector ? [{ collection: 'posts', id: postAbsId, data: autoPost }] : []),
     ])) return;
 
     setNewAbsence({ targetUserId: currentUser.id, startDate: todayStr, endDate: todayStr, startTime: '09:00', endTime: '12:00', reason: '' });
     setShowAbsenceModal(false);
-    triggerNotification('Ausência registrada e publicada no setor do colaborador!');
+    triggerNotification(publishInSector ? 'Ausência registrada e publicada no setor do colaborador!' : 'Ausência registrada sem aviso no setor.');
   };
 
   const bulkScheduleOccurrences = (schedule = bulkSchedule) => {
@@ -6422,8 +6453,8 @@ const handleAICopilot = async (type) => {
 
     const sysInstruction = `Você é o redator chefe de Comunicação Interna e RH da Comunica.
     Reescreva o rascunho fornecido no tom solicitado e engajamento profissional. Nunca use Markdown, asteriscos, hashtags, crases ou marcadores técnicos. Emojis simples são permitidos quando combinarem com o texto.
-    Retorne estritamente um objeto no formato JSON sem blocos markdown ou caracteres extras.
-    Formato JSON desejado: {"titulo": "Título Polido", "conteudo": "Conteúdo Polido"}`;
+    Retorne estritamente um objeto no formato JSON sem blocos markdown ou caracteres extras. Use destaques breves nos prazos, orientações ou informações importantes. Para cada destaque copie um trecho literal e único do conteúdo e escolha o estilo Negrito, Itálico ou Sublinhado. Use uma lista vazia se não houver destaques.
+    Formato JSON desejado: {"titulo": "Título Polido", "conteudo": "Conteúdo Polido", "destaques": [{"trecho":"Polido","estilo":"Negrito"}]}`;
 
     const prompt = `Melhore meu texto para a plataforma Comunica, usando o tom "${selectedTone}".\n\nTítulo Original: "${title}"\nConteúdo Original: "${content}"`;
 
@@ -6435,12 +6466,12 @@ const handleAICopilot = async (type) => {
       const parsedData = JSON.parse(cleanedResponse);
       const cleanTitle = formatAIText(parsedData.titulo || title).replace(/\n/g, ' ').trim();
       const cleanContent = formatAIText(parsedData.conteudo || content);
-
+      const contentRanges = publicationHighlights(cleanContent, parsedData.destaques);
       // Atualiza o formulário correspondente com os textos melhorados
       if (isAnn) {
-        setNewAnn({ ...newAnn, title: cleanTitle, content: cleanContent });
+        setNewAnn({ ...newAnn, title: cleanTitle, content: cleanContent, contentRanges });
       } else {
-        setNewPost({ ...newPost, title: cleanTitle, content: cleanContent });
+        setNewPost({ ...newPost, title: cleanTitle, content: cleanContent, contentRanges });
       }
 
     } catch (error) {
@@ -8245,11 +8276,6 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
     ...pollTimelineEntries,
   ].sort((a, b) => getNotifTs(b) - getNotifTs(a)) : [];
   const thirtyDaysAgo = Date.now() - 30 * 24 * 60 * 60 * 1000;
-  const recentAnnouncementsForReport = announcements.filter(announcement => getNotifTs(announcement) >= thirtyDaysAgo);
-  const recentReadConfirmations = recentAnnouncementsForReport.reduce((total, announcement) => total + (announcement.readBy?.length || 0), 0);
-  const recentReadRate = recentAnnouncementsForReport.length && usersList.length
-    ? Math.round((recentReadConfirmations / (recentAnnouncementsForReport.length * usersList.length)) * 100)
-    : 0;
 
   const dashboardFeedItems = allNotifications.filter(item => !(
     item.notifType === 'post' && (
@@ -9276,7 +9302,6 @@ const notificationsToShow = [...notificationItems]
     documents: dashboardDocuments?.session === liveSessionKey ? dashboardDocuments.status : 'loading',
   }, ['inbox', 'activities', 'polls', 'documents']);
   const dashboardFeedState = startupStatus(liveTenantStatus, ['announcements', 'posts', 'polls']);
-  const dashboardReadState = startupStatus(liveTenantStatus, ['announcements', 'users']);
   const firstScreenSources = ['users', ...startupSources(activeTab)];
   const firstScreenReady = startupStatus(liveTenantStatus, firstScreenSources) === 'ready' &&
     (activeTab !== 'dashboard' || (dashboardAlertsState === 'ready' && dashboardAttendanceState === 'ready')) &&
@@ -10594,7 +10619,7 @@ const notificationsToShow = [...notificationItems]
                 setShowProfileModal(true);
               }}
               className="flex min-w-0 items-center gap-2 rounded-xl p-1 text-left transition-all hover:bg-blue-50"
-              title="Meu Perfil de Colaborador"
+              aria-expanded={showProfileModal} title="Meu Perfil de Colaborador"
             >
               <span className="relative shrink-0"><img src={currentUser.avatar || DEFAULT_AVATAR} className="h-7 w-7 rounded-xl sm:h-9 sm:w-9 border border-slate-200 object-cover" alt="" /><span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-emerald-400" /></span>
               <div className="hidden min-w-0 max-w-32 xl:block">
@@ -10606,7 +10631,7 @@ const notificationsToShow = [...notificationItems]
             </button>
 
             <div className="flex min-w-0 items-center justify-end gap-0.5 sm:flex-wrap sm:gap-1 sm:border-l sm:border-slate-200 sm:pl-2">
-              <button type="button" onClick={() => setIsDarkMode(value => !value)} className="hidden rounded-lg p-2 text-slate-500 transition hover:bg-blue-50 hover:text-blue-700 sm:inline-flex" title={isDarkMode ? 'Ativar modo claro' : 'Ativar modo escuro'} aria-label={isDarkMode ? 'Ativar modo claro' : 'Ativar modo escuro'}>
+              <button aria-pressed={isDarkMode} type="button" onClick={() => setIsDarkMode(value => !value)} className="hidden rounded-lg p-2 text-slate-500 transition hover:bg-blue-50 hover:text-blue-700 sm:inline-flex" title={isDarkMode ? 'Ativar modo claro' : 'Ativar modo escuro'} aria-label={isDarkMode ? 'Ativar modo claro' : 'Ativar modo escuro'}>
                 {isDarkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
               </button>
               {!isStandaloneApp && !installCompleted && <button type="button" disabled={isInstallingApp} onClick={canInstallDirectly ? handleInstallApp : () => setShowInstallHelp(true)} className="hidden rounded-lg p-2 text-slate-500 transition-all hover:bg-cyan-50 hover:text-cyan-700 sm:inline-flex" title="Instalar o Comunica neste dispositivo" aria-label="Instalar aplicativo"><Download className="h-4 w-4" /></button>}
@@ -10615,7 +10640,7 @@ const notificationsToShow = [...notificationItems]
                   type="button"
                   onClick={() => setActiveTab('inbox')}
                   className="relative grid h-10 w-10 place-items-center rounded-lg text-slate-600 transition hover:bg-slate-200 hover:text-slate-800"
-                  title="Abrir Caixa de entrada" aria-label="Abrir Caixa de entrada"
+                  aria-current={activeTab === 'inbox' ? 'page' : undefined} title="Abrir Caixa de entrada" aria-label="Abrir Caixa de entrada"
                 >
                   <MessageSquare className="h-4.5 w-4.5" />
                   {notificationEnabled(notificationPreferences, 'inbox') && unreadThreadCount > 0 && (
@@ -10750,7 +10775,7 @@ const notificationsToShow = [...notificationItems]
                 <Lock className="h-4 w-4" />
               </button>}
 
-              {canSwitchUser && <button type="button" onClick={() => setShowSwitchUser(true)} title="Trocar usuário" aria-label="Trocar usuário" className="hidden items-center gap-1 rounded-lg p-2 text-xs font-semibold text-slate-600 hover:bg-blue-50 sm:flex">
+              {canSwitchUser && <button aria-expanded={showSwitchUser} type="button" onClick={() => setShowSwitchUser(true)} title="Trocar usuário" aria-label="Trocar usuário" className="hidden items-center gap-1 rounded-lg p-2 text-xs font-semibold text-slate-600 hover:bg-blue-50 sm:flex">
                 <Users className="h-4 w-4 shrink-0" /> <span className="hidden 2xl:inline">Trocar usuário</span>
               </button>}
               <button
@@ -11080,13 +11105,6 @@ const notificationsToShow = [...notificationItems]
                 </div>
               )}
 
-              {currentUser.isAdmin && (
-                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                  <div className="flex items-center justify-between"><div><h3 className="text-sm font-extrabold text-slate-800">Visão gerencial</h3><p className="mt-1 text-xs text-slate-500">Indicadores dos últimos 30 dias.</p></div><TrendingUp className="h-6 w-6 text-slate-700" /></div>
-                  <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4"><div className="rounded-xl bg-slate-50 p-3"><span className="block text-[10px] font-bold uppercase text-slate-400">Equipe</span><strong className="text-lg text-slate-800">{startupCounter(liveTenantStatus.users, employeesList.length)}</strong></div><div className="rounded-xl bg-slate-50 p-3"><span className="block text-[10px] font-bold uppercase text-slate-400">Presenciais</span><strong className="text-lg text-slate-800">{startupCounter(dashboardAttendanceState, activePresences)}</strong></div><div className="rounded-xl bg-slate-50 p-3"><span className="block text-[10px] font-bold uppercase text-slate-400">Leitura (30 dias)</span><strong className="text-lg text-slate-800">{startupCounter(dashboardReadState, `${recentReadRate}%`)}</strong><small className="block text-[9px] text-slate-400">{dashboardReadState === 'ready' && `${recentReadConfirmations} confirmações`}</small></div><div className="rounded-xl bg-slate-50 p-3"><span className="block text-[10px] font-bold uppercase text-slate-400">Enquetes</span><strong className="text-lg text-slate-800">{startupCounter(liveTenantStatus.polls, pollsList.length)}</strong></div></div>
-                  {recentAnnouncementsForReport.length > 0 && <div className="mt-4 border-t border-slate-100 pt-3"><p className="mb-2 text-[10px] font-bold uppercase text-slate-400">Leitura por comunicado</p><div className="flex flex-col gap-2">{recentAnnouncementsForReport.slice(0, 4).map(announcement => { const count = announcement.readBy?.length || 0; const rate = usersList.length ? Math.round((count / usersList.length) * 100) : 0; return <div key={announcement.id} className="flex items-center gap-3 text-xs"><span className="w-44 truncate font-semibold text-slate-700">{announcement.title}</span><div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-blue-600" style={{ width: `${rate}%` }} /></div><span className="w-16 text-right text-[10px] font-bold text-slate-600">{count}/{usersList.length}</span></div> })}</div></div>}
-                </div>
-              )}
 
               {dashboardDetail && (
                 <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
@@ -11137,7 +11155,7 @@ const notificationsToShow = [...notificationItems]
                       </div>
                       <div>
                         <h4 className="font-extrabold text-slate-800 text-base break-words [overflow-wrap:anywhere]">{item.title}</h4>
-                        <p className="text-slate-600 text-xs mt-1 leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]"><TextoComEmojis texto={item.content} /></p>
+                        <p className="text-slate-600 text-xs mt-1 leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]"><InboxFormattedText text={item.content || ''} ranges={item.contentRanges} /></p>
                         {item.notifType === 'poll' && <button type="button" onClick={() => { setPollSearch(item.formTitle || item.question || ''); setPollViewFilter('Todas'); setActiveTab('polls'); }} className="mt-3 inline-flex items-center gap-2 rounded-xl bg-cyan-700 px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-cyan-800"><Activity className="h-4 w-4" /> Participar agora</button>}
 
                         {item.image && (
@@ -11768,7 +11786,7 @@ const handleDownload = async (fileUrl, fileName) => {
 </span>                    </div>
                     <div>
                       <h4 className="font-extrabold text-slate-800 text-base break-words [overflow-wrap:anywhere]">{ann.title}</h4>
-                      <p className={`text-slate-600 text-xs mt-1 leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${expandedAnnouncements[ann.id] ? '' : 'line-clamp-4'}`}><TextoComEmojis texto={ann.content} /></p>
+                      <p className={`text-slate-600 text-xs mt-1 leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${expandedAnnouncements[ann.id] ? '' : 'line-clamp-4'}`}><InboxFormattedText text={ann.content || ''} ranges={ann.contentRanges} /></p>
                       {String(ann.content || '').length > 240 && <button type="button" onClick={() => setExpandedAnnouncements(previous => ({ ...previous, [ann.id]: !previous[ann.id] }))} className="mt-2 text-[10px] font-extrabold text-blue-700 hover:underline" aria-expanded={Boolean(expandedAnnouncements[ann.id])}>{expandedAnnouncements[ann.id] ? 'Mostrar menos' : 'Ler comunicado completo'}</button>}
                       {ann.image && (
                         <div className="mt-3 rounded-xl bg-slate-50 border border-slate-200">
@@ -12224,7 +12242,7 @@ const handleDownload = async (fileUrl, fileName) => {
                     </div>
                     <div>
                       <h4 className="font-extrabold text-slate-800 text-base break-words [overflow-wrap:anywhere]">{post.title}</h4>
-                      <p className="text-slate-600 text-xs mt-1 leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] line-clamp-3"><TextoComEmojis texto={post.content} /></p>
+                      <p className="text-slate-600 text-xs mt-1 leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] line-clamp-3"><InboxFormattedText text={post.content || ''} ranges={post.contentRanges} /></p>
                       {post.tags && post.tags.length > 0 && (
                         <div className="flex flex-wrap gap-1 mt-2">
                           {post.tags.map(t => <span key={t} className="text-[9px] font-bold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded">#{t}</span>)}
@@ -14084,7 +14102,7 @@ const handleDownload = async (fileUrl, fileName) => {
                   className="px-3.5 py-2.5 w-full rounded-xl border border-slate-200 text-xs focus:outline-none font-medium text-slate-700"
                 />
               </div>
-
+                {newAbsence.startDate && newAbsence.startDate < todayStr && <p className="text-xs text-slate-600">Registro retroativo. Nenhum aviso será enviado ao canal do setor.</p>}
               <div className="flex justify-end gap-2 mt-2">
                 <button type="button" onClick={() => setShowAbsenceModal(false)} className="px-4 py-2 text-slate-500 text-xs font-bold">
                   Cancelar
@@ -14611,14 +14629,7 @@ const handleDownload = async (fileUrl, fileName) => {
 
               <div>
                 <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Conteúdo Completo</label>
-                <textarea
-                  required
-                  rows="4"
-                  placeholder="Escreva as diretrizes e instruções de forma detalhada..."
-                  value={newAnn.content}
-                  onChange={(e) => setNewAnn({ ...newAnn, content: e.target.value })}
-                  className="px-3.5 py-2.5 w-full rounded-xl border border-slate-200 text-xs focus:outline-none"
-                ></textarea>
+                <PublicationEditor draft={newAnn} setDraft={setNewAnn} placeholder="Escreva as diretrizes e instruções de forma detalhada..." />
                 <BotaoEmoji aoSelecionar={(emoji) => setNewAnn(prev => ({ ...prev, content: prev.content + emoji }))} />
                 <PreviaEmojis texto={newAnn.content} />
               </div>
@@ -14673,7 +14684,7 @@ const handleDownload = async (fileUrl, fileName) => {
         onPrivate={openedPost.allowPrivate && openedPost.authorId !== currentUser.id && tabReleased('inbox') && !currentUser.isDeveloper
           ? () => { setOpenPostId(null); openPrivateDraft(openedPost.authorId, `Re: ${openedPost.title}`); } : null}
         canSeePeople={canViewEngagement || currentUser.id === openedPost.authorId} personName={engagementUserName}
-        renderText={text => <TextoComEmojis texto={text} />} />}
+        renderText={text => <InboxFormattedText text={text || ''} ranges={openedPost.contentRanges} />} />}
       {/* PUBLICADOR DE COMPARTILHAMENTO SETORIAL */}
       {showPostModal && tabReleased('sectors') && (
         <div className="fixed inset-0 bg-slate-950/60 flex items-center justify-center p-4 z-[999]">
@@ -14787,14 +14798,7 @@ const handleDownload = async (fileUrl, fileName) => {
 
               <div>
                 <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Corpo da Mensagem</label>
-                <textarea
-                  required
-                  rows="4"
-                  placeholder="Escreva detalhes técnicos, novidades, boas notícias ou manuais..."
-                  value={newPost.content}
-                  onChange={(e) => setNewPost({ ...newPost, content: e.target.value })}
-                  className="px-3.5 py-2.5 w-full rounded-xl border border-slate-200 text-xs focus:outline-none"
-                ></textarea>
+                <PublicationEditor draft={newPost} setDraft={setNewPost} placeholder="Escreva detalhes técnicos, novidades, boas notícias ou manuais..." />
                 <BotaoEmoji aoSelecionar={(emoji) => setNewPost(prev => ({ ...prev, content: prev.content + emoji }))} />
                 <PreviaEmojis texto={newPost.content} />
               </div>
