@@ -476,9 +476,9 @@ function PublicationEditor({ draft, setDraft, placeholder }) {
   </>;
 }
 
-const TextoComEmojis = ({ texto }) => {
+const TextoComEmojis = ({ texto, ranges }) => {
   if (typeof texto !== 'string') return texto;
-  return <span className="whitespace-pre-wrap">{texto}</span>;
+  return <span className="whitespace-pre-wrap">{ranges?.length ? <InboxFormattedText text={texto} ranges={ranges} /> : texto}</span>;
 };
 
 const PreviaEmojis = ({ texto }) => {
@@ -11155,7 +11155,7 @@ const notificationsToShow = [...notificationItems]
                       </div>
                       <div>
                         <h4 className="font-extrabold text-slate-800 text-base break-words [overflow-wrap:anywhere]">{item.title}</h4>
-                        <p className="text-slate-600 text-xs mt-1 leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]"><InboxFormattedText text={item.content || ''} ranges={item.contentRanges} /></p>
+                        <p className="text-slate-600 text-xs mt-1 leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]"><TextoComEmojis texto={item.content} ranges={item.contentRanges} /></p>
                         {item.notifType === 'poll' && <button type="button" onClick={() => { setPollSearch(item.formTitle || item.question || ''); setPollViewFilter('Todas'); setActiveTab('polls'); }} className="mt-3 inline-flex items-center gap-2 rounded-xl bg-cyan-700 px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-cyan-800"><Activity className="h-4 w-4" /> Participar agora</button>}
 
                         {item.image && (
@@ -11786,7 +11786,7 @@ const handleDownload = async (fileUrl, fileName) => {
 </span>                    </div>
                     <div>
                       <h4 className="font-extrabold text-slate-800 text-base break-words [overflow-wrap:anywhere]">{ann.title}</h4>
-                      <p className={`text-slate-600 text-xs mt-1 leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${expandedAnnouncements[ann.id] ? '' : 'line-clamp-4'}`}><InboxFormattedText text={ann.content || ''} ranges={ann.contentRanges} /></p>
+                      <p className={`text-slate-600 text-xs mt-1 leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${expandedAnnouncements[ann.id] ? '' : 'line-clamp-4'}`}><TextoComEmojis texto={ann.content} ranges={ann.contentRanges} /></p>
                       {String(ann.content || '').length > 240 && <button type="button" onClick={() => setExpandedAnnouncements(previous => ({ ...previous, [ann.id]: !previous[ann.id] }))} className="mt-2 text-[10px] font-extrabold text-blue-700 hover:underline" aria-expanded={Boolean(expandedAnnouncements[ann.id])}>{expandedAnnouncements[ann.id] ? 'Mostrar menos' : 'Ler comunicado completo'}</button>}
                       {ann.image && (
                         <div className="mt-3 rounded-xl bg-slate-50 border border-slate-200">
@@ -12242,7 +12242,7 @@ const handleDownload = async (fileUrl, fileName) => {
                     </div>
                     <div>
                       <h4 className="font-extrabold text-slate-800 text-base break-words [overflow-wrap:anywhere]">{post.title}</h4>
-                      <p className="text-slate-600 text-xs mt-1 leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] line-clamp-3"><InboxFormattedText text={post.content || ''} ranges={post.contentRanges} /></p>
+                      <p className="text-slate-600 text-xs mt-1 leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] line-clamp-3"><TextoComEmojis texto={post.content} ranges={post.contentRanges} /></p>
                       {post.tags && post.tags.length > 0 && (
                         <div className="flex flex-wrap gap-1 mt-2">
                           {post.tags.map(t => <span key={t} className="text-[9px] font-bold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded">#{t}</span>)}
