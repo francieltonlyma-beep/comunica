@@ -1,3 +1,4 @@
+import { BankRules, BankSummary } from './BankRules.jsx';
 import PointJourney from './PointJourney.jsx';
 import PurchaseSelect from './PurchaseSelect.jsx';
 import { useEffect, useRef, useState } from 'react';
@@ -81,7 +82,7 @@ function receipt(row) {
     'text/plain;charset=utf-8');
 }
 
-export default function TimePilotWorkspace({ onPlanning, journeyReady, journeyBusy, holidays, canPlanJourney, publishJourney, functionsClient, db, appId, company, companyName, uid, admin, canReviewCompany, canClose, managerDepartments, employees, settings, absences, absencesReady, medicalKinds, departments, getDepartments, onCalendar, onEmployee, initialEmployee, initialMonth, dailyPresence = [], onReviewAttendance }) {
+export default function TimePilotWorkspace({ bankSchedule, manageBankGroups, onPlanning, journeyReady, journeyBusy, holidays, canPlanJourney, publishJourney, functionsClient, db, appId, company, companyName, uid, admin, canReviewCompany, canClose, managerDepartments, employees, settings, absences, absencesReady, medicalKinds, departments, getDepartments, onCalendar, onEmployee, initialEmployee, initialMonth, dailyPresence = [], onReviewAttendance }) {
   const canReview = canReviewCompany || managerDepartments.length > 0;
   const managedDepartments = canReviewCompany ? departments : departments.filter(item => managerDepartments.includes(item.id));
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -236,6 +237,41 @@ export default function TimePilotWorkspace({ onPlanning, journeyReady, journeyBu
     }), 'Parâmetros salvos.');
   }
 
+  async function saveBankRule(selected, policy, group) {
+    if (!configuring || !canReviewCompany || !enabled || month < currentMonth) return 'Selecione o mês atual ou futuro para iniciar uma regra.';
+    const failed = [];
+    let count = 0;
+    const ok = await save(async () => {
+      for (const person of selected) {
+        if (person.id === uid) continue;
+        const ref = doc(db,...base,'timePilotUsers',person.id,'balanceSettings','treatment');
+        const close = doc(db,...base,'timePilotUsers',person.id,'closures',month);
+        try {
+          await runTransaction(db,async tx => {
+            const [setting,period] = await Promise.all([tx.get(ref),tx.get(close)]);
+            if (period.data()?.status === 'closed') throw new Error('closed');
+            const config = setting.data();
+            if (group) {
+              const latest = (await tx.get(doc(db,...base,'settings','schedule-rules'))).data();
+              const source = latest?.ruleGroups?.find(item=>item.id===group.id);
+              if (!source?.userIds?.includes(person.id) || (latest.version || 1) !== bankSchedule.version) throw new Error('changed');
+            } else if ((config?.revision || 0) !== (balanceConfig?.revision || 0)) throw new Error('changed');
+            tx.set(ref,{
+              changes:{...config?.changes,[month]:'bank'},effectiveMonth:month,
+              policies:{...config?.policies,[month]:policy},
+              revision:(config?.revision || 0)+1,updatedBy:uid,updatedAt:serverTimestamp()
+            });
+          });
+          count++;
+        } catch (error) {
+          failed.push(person.name + (error.message==='closed'?' (mês fechado)':error.message==='changed'?' (dados alterados)':' (falha ao salvar)'));
+        }
+      }
+      return 'Regra aplicada a '+count+' de '+selected.length+' colaboradores.';
+    },'Regra salva.');
+    return ok ? 'Aplicada a '+count+' de '+selected.length+'. '+(failed.length?'Pendentes — '+failed.join(', '):'') : 'Não foi possível salvar a regra.';
+  }
+
   async function saveBalanceTreatment(mode) {
     if (!isTeam || !canReviewCompany || !target || target === uid || !activeBalanceRead?.ready || !closureRead?.ready || closed || !timeBalanceMode(mode)) return;
     const reference = doc(db, ...base, 'timePilotUsers', target, 'balanceSettings', 'treatment');
@@ -245,7 +281,7 @@ export default function TimePilotWorkspace({ onPlanning, journeyReady, journeyBu
       if (closureSnapshot.data()?.status === 'closed') throw new Error('closureChanged');
       const config = setting.data() || null;
       if ((config?.revision || 0) !== (balanceConfig?.revision || 0)) throw new Error('stale');
-      transaction.set(reference, { changes: { ...config?.changes, [month]: mode }, effectiveMonth: month,
+      transaction.set(reference, { ...(config?.policies ? {policies:config.policies} : {}), changes: { ...config?.changes, [month]: mode }, effectiveMonth: month,
         revision: (config?.revision || 0) + 1, updatedAt: serverTimestamp(), updatedBy: uid });
     }), 'Tratamento do saldo salvo.');
   }
@@ -493,11 +529,16 @@ export default function TimePilotWorkspace({ onPlanning, journeyReady, journeyBu
               </label>
             </>}
             {(!configuring || settingTab==='bank') && <label className="grid min-w-0 gap-1 text-sm font-medium">Mês de referência
-              <input className={field} type="month" value={month} max={currentMonth} onChange={event => { setMonth(event.target.value || currentMonth); setDecision(null); }} />
+              <input className={field} type="month" value={month} max={configuring && settingTab==='bank' ? undefined : currentMonth} onChange={event => { setMonth(event.target.value || currentMonth); setDecision(null); }} />
             </label>}
           </div>
-          {isTeam && !target && <p className="mt-2 text-sm text-slate-600">Selecione um colaborador para continuar.</p>}
+          {isTeam && !target && !(configuring && settingTab==='bank') && <p className="mt-2 text-sm text-slate-600">Selecione um colaborador para continuar.</p>}
         </section>}
+        {configuring && settingTab==='bank' && canReviewCompany && (month < currentMonth
+          ? <p className={panel}>Para criar uma regra, selecione o mês atual ou futuro. O histórico permanece disponível abaixo.</p>
+          : <BankRules key={JSON.stringify([target,month,bankSchedule?.version,Boolean(activeBalanceRead?.ready),configurableEmployees.map(item=>item.id)])}
+            rules={bankSchedule} people={configurableEmployees} target={target} uid={uid} month={month}
+            config={balanceConfig} busy={saving || Boolean(target && !activeBalanceRead?.ready)} save={saveBankRule} manage={manageBankGroups} />)}
         {configuring && settingTab==='areas' && <>{isTeam && <TimePunchAreas
           db={db} appId={appId} company={company} uid={uid} departments={managedDepartments}
           allDepartments={canReviewCompany} employees={configurableEmployees} busy={saving} save={save} />}</>}
@@ -515,9 +556,10 @@ export default function TimePilotWorkspace({ onPlanning, journeyReady, journeyBu
                 <div className="my-3 grid gap-2 rounded-xl bg-slate-50 p-4 text-sm sm:grid-cols-3">
                   <p>Regra vigente<strong className="block">{timeBalanceModes[treatment.mode] || 'Sem classificação'}</strong></p>
                   <p>Saldo do mês<strong className="block">{closed ? hours(closure.totals.balance) : complete ? hours(totals.balance) : 'Em apuração'}</strong></p>
-                  <p>Banco até este mês · fechados<strong className="block">{hours(accumulated)}</strong></p>
+                  <p>Saldo bruto · meses fechados<strong className="block">{hours(accumulated)}</strong></p>
                 </div>
-                {closed && <p>Mês fechado. Selecione uma competência aberta para mudar a regra.</p>}
+                <BankSummary closures={closures} config={balanceConfig} month={month} />
+            {closed && <p>Mês fechado. Selecione uma competência aberta para mudar a regra.</p>}
                 {isTeam && canReviewCompany && activeBalanceRead?.ready && closureRead?.target === target && closureRead.ready && !closed
                 && <TimeBalanceParameters key={JSON.stringify([target, month, balanceConfig?.revision])} month={month} treatment={effectiveBalance} busy={saving} onSave={saveBalanceTreatment} />}
                 <h3 className="mt-4 font-bold">Extrato dos meses fechados</h3>
@@ -662,6 +704,7 @@ export default function TimePilotWorkspace({ onPlanning, journeyReady, journeyBu
                   {treatment.overtime !== null && <p>Horas extras para conferência: <strong>{hours(treatment.overtime)}</strong>{treatment.deficit > 0 && <> · Déficit: <strong>{hours(treatment.deficit)}</strong></>}</p>}
                   {accumulated !== null && (treatment.mode === 'bank' || accumulated !== 0) && <>
                     <p>Banco acumulado dos meses fechados e classificados: <strong>{hours(accumulated)}</strong></p>
+                    <BankSummary closures={closures} config={balanceConfig} month={month} />
                     <details className="rounded-lg border border-slate-200 px-3 py-2">
                       <summary className="cursor-pointer font-semibold">Extrato do banco por competência</summary>
                       <p className="mt-2 text-xs text-slate-600">Histórico das competências classificadas e fechadas até este mês. Não aplica vencimento ou baixa automática.</p>

@@ -1690,10 +1690,26 @@ service cloud.firestore {
               && request.resource.data.reviewReason.size() <= 500);
       }
       match /timePilotUsers/{uid}/balanceSettings/treatment {
+        function validBankPolicy(p) {
+          return p is map && p.keys().hasOnly(['name','group','months','limit','order','negative'])
+            && p.name is string && p.name.size() > 0 && p.name.size() <= 80
+            && p.group is string && p.group.size() <= 80
+            && p.months is int && p.months >= 0 && p.months <= 120
+            && p.limit is int && p.limit >= 0 && p.limit <= 9999
+            && p.order in ['oldest','newest','manual'] && p.negative in ['carry','review'];
+        }
+        function validPolicyChange(d, month) {
+          let previous = resource == null ? {} : resource.data.get('policies', {});
+          let policies = d.get('policies', {});
+          return policies is map && policies.size() <= 600
+            && (policies == previous || (policies.diff(previous).affectedKeys().hasOnly([month])
+              && d.changes[month] == 'bank' && validBankPolicy(policies[month])));
+        }
         function validBalanceSetting(d) {
           let month = d.effectiveMonth;
           let closed = /databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/timePilotUsers/$(uid)/closures/$(month);
-          return d.keys().hasOnly(['changes','effectiveMonth','revision','updatedAt','updatedBy'])
+          return d.keys().hasOnly(['changes','effectiveMonth','revision','updatedAt','updatedBy','policies'])
+              && validPolicyChange(d, month)
             && month is string && month.matches('[0-9]{4}-(0[1-9]|1[0-2])')
             && d.changes is map && d.changes.size() <= 600
             && d.changes[month] in ['bank','overtime','unclassified']

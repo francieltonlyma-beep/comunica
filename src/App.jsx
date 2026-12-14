@@ -12274,7 +12274,11 @@ const handleDownload = async (fileUrl, fileName) => {
 
           {activeTab === 'time-pilot' && canOpenModule('time-pilot') && (
             <Suspense fallback={<ModuleLoading label="o ponto e jornada" />}>
-              <TimePilotWorkspace onPlanning={setPointPlanning}
+              <TimePilotWorkspace bankSchedule={scheduleCoverageReady ? savedScheduleRules : null}
+                manageBankGroups={canConfigureScheduleRules && canOpenModule('scale') && isScheduleManager ? () => {
+                  setActiveTab('scale'); openBulkSchedule('month'); setAutomaticScheduleRuleTab('rules');
+                } : undefined}
+                onPlanning={setPointPlanning}
                 journeyReady={planningJourney && savedScheduleRules && scheduleCoverageSources.range === scheduleRangeKey && schedulePlanningDataReady() && liveTenantStatus.events === 'ready'}
                 journeyBusy={isSavingBulkSchedule}
                 holidays={calendarEvents.filter(event=>normalizedText([event.type,event.title].join(' ')).includes('feriado')).map(event=>event.date)}
