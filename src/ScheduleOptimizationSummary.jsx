@@ -1,3 +1,4 @@
+import CoverageMap from './CoverageMap.jsx';
 import { coverageShortfalls } from './scheduleOptimizer.js';
 import { DayCoverage } from './ScheduleCoveragePanel.jsx';
 
@@ -7,6 +8,7 @@ export default function ScheduleOptimizationSummary({ before, analysis, swaps = 
   const reviewItem = item => <article key={`${item.date}|${item.ruleId}`} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-white p-3"><div><strong className="block text-xs text-slate-900">{item.date.split('-').reverse().join('/')} · {departments.find(department => department.id === item.department)?.name || item.department}</strong><p className="mt-1 text-xs text-amber-950">Pior faixa: {item.start}–{item.end} · {item.available} de {item.minimum} pessoa(s) · faltam {item.missing}</p><p className="mt-1 text-[11px] text-slate-600">{item.adjustableRest} folga(s) ajustável(is) · {item.fixedRest} folga(s) fixa(s) ou fora dos dias disponíveis. Trocas dependem do turno e do descanso.</p></div>{onSelectDate && <button type="button" disabled={disabled} onClick={() => onSelectDate(item.date)} className="rounded-lg border border-cyan-200 px-3 py-2 text-xs font-bold text-cyan-900 disabled:opacity-40">Revisar este dia</button>}</article>;
   const day = analysis.days.find(item => item.date === selectedDate) || { rules: [] };
   return <section className="border-b border-cyan-100 bg-cyan-50/70 p-4" aria-label="Resultado da geração inteligente">
+    <CoverageMap days={analysis.days} departments={departments} onChoose={date=>onSelectDate?.(date)} />
     <div className="flex flex-wrap items-center justify-between gap-3"><div><h4 className="text-sm font-extrabold text-cyan-950">Folgas e cobertura da equipe</h4><p className="mt-1 text-[11px] text-cyan-800">A geração já tenta atender o mínimo por setor e horário. A correção prioriza as maiores faltas e preserva dias fixos, ausências, jornadas e descansos.</p></div><button type="button" disabled={disabled || !requirements.length} onClick={onOptimize} className="rounded-xl bg-cyan-800 px-4 py-2.5 text-xs font-bold text-white disabled:opacity-40">Corrigir cobertura automaticamente</button></div>
     <div className="mt-3 grid gap-2 sm:grid-cols-4">
       <div className="rounded-xl border border-cyan-100 bg-white p-3"><span className="block text-[10px] text-slate-500">Antes da otimização</span><strong className="text-lg text-slate-900">{before?.coveredPercent == null ? '—' : before.coveredPercent + '%'}</strong></div>

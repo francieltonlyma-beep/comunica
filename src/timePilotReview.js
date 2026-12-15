@@ -193,7 +193,7 @@ export function buildPointDays({ month, today, now = at(today), rows, schedules,
     days.push({
       reviewReady, differenceReady, review,
       date, records: records.reverse(), shifts: dayShifts, attendance, planned, pending, confirmed: marks.length,
-      hasAbsence: attendance.length > 0, missing: issues.includes('missing'), missingMarks: past ? missingMarks : [], issues,
+      missedMinutes: missed, hasAbsence: attendance.length > 0, missing: issues.includes('missing'), missingMarks: past ? missingMarks : [], issues,
       plannedMinutes, worked, justified, balance: worked + justified - plannedMinutes, past, end: end || 0,
     });
   }

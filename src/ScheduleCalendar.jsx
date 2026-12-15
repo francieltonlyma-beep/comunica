@@ -1,3 +1,4 @@
+import CoverageMap from './CoverageMap.jsx';
 import PurchaseSelect from './PurchaseSelect.jsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -179,6 +180,7 @@ export default function ScheduleCalendar({
       {showAgenda ? <CareerInterviewAgenda agenda={careerAgenda} date={agendaDate} today={today} onSelectDate={setAgendaDate} /> : <>
       {needsOpen && <CoverageRequirementEditor requirements={coverageRequirements} departments={departments} canConfigure={canConfigureCoverage && canWrite} onSave={onSaveCoverage} defaultDepartment={department} ready={coverageReady} error={coverageError} />}
       {coverageHistory}
+      {canManage && showCoverage && coverageReady && !schedulesLoading && <CoverageMap days={days.filter(day=>view!=='month'||day.date.startsWith(month))} departments={departments} onChoose={chooseDate} />}
       {swapRequestsOpen && <ScheduleSwapRequestsPanel requests={swapRequests} currentUser={currentUser} canManage={canManageSwapRequests} busy={swapRequestBusy} onClose={() => setSwapRequestsOpen(false)} onAction={onSwapRequestAction} onReview={onReviewSwapRequest}/>}
 
       <div className="sc-toolbar">

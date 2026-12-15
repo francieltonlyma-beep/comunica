@@ -156,6 +156,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
   const accumulated = closureRead?.target === target && closureRead.ready ? accumulatedTimeBank(closures, month) : null;
   const visibleDays = days.filter(date => filter === 'all'
     || (filter === 'pending' && date.pending)
+    || (filter === 'registeredMissed' && date.past && date.missedMinutes > 0)
     || (filter === 'blockers' && date.issues.some(issue => blockingIssues.has(issue)))
     || (filter === 'differences' && date.issues.length)
     || (filter === 'review' && date.review.flags.some(flag => flag !== 'night'))
@@ -765,6 +766,20 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
                   </div>
                 </form>
               </dialog>}
+              {complete && <details className="mb-4 rounded-xl border border-slate-200 p-3 text-sm">
+                <summary className="cursor-pointer font-bold">Histórico de faltas e atrasos por dia da semana</summary>
+                <p className="my-2">Dias encerrados do colaborador no mês. Uma falta registrada pode coincidir com um dia sem batida. O percentual considera somente minutos de falta registrada sobre a jornada planejada.</p>
+                <div className="overflow-auto"><table className="w-full whitespace-nowrap text-left">
+                  <thead><tr>{['Dia','Faltas','Tempo','% previsto','Atrasos','Sem batida'].map(label=><th className="p-2" key={label}>{label}</th>)}</tr></thead>
+                  <tbody>{['Dom','Seg','Ter','Qua','Qui','Sex','Sáb','Mês'].map((label,index)=>{
+                    const group=days.filter(day=>day.past && (index===7 || new Date(day.date+'T12:00:00').getDay()===index));
+                    const missed=group.reduce((sum,day)=>sum+day.missedMinutes,0);
+                    const planned=group.reduce((sum,day)=>sum+day.plannedMinutes,0);
+                    return <tr className="border-t" key={label}><th className="p-2">{label}</th><td>{group.filter(day=>day.missedMinutes>0).length}</td><td>{hours(missed)}</td><td>{planned?(100*missed/planned).toFixed(1)+'%':'—'}</td><td>{group.filter(day=>day.issues.includes('late')).length}</td><td>{group.filter(day=>day.missing).length}</td></tr>
+                  })}</tbody>
+                </table></div>
+                <button type="button" className={button} onClick={()=>setFilter('registeredMissed')}>Consultar faltas registradas</button>
+              </details>}
               <div className="mb-4 flex flex-wrap items-end gap-3">
                 <label className="grid gap-1 text-sm font-medium">Mostrar
                   <select className={field} value={filter} onChange={event => setFilter(event.target.value)}>
@@ -773,6 +788,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
                     <option value="blockers" disabled={!complete}>Batidas a resolver ({blockers})</option>
                     <option value="review" disabled={!complete}>Dias para revisar ({review.attention})</option>
                     <option value="night" disabled={!complete}>Batidas com trabalho entre 22h e 5h</option>
+                    <option value="registeredMissed" disabled={!complete}>Faltas registradas em jornada</option>
                     <option value="differences" disabled={!complete}>Todas as divergências ({days.filter(date => date.issues.length).length})</option>
                     {Object.entries(pointIssues).map(([issue, label]) => <option key={issue} value={issue} disabled={!complete}>{label} ({days.filter(date => date.issues.includes(issue)).length})</option>)}
                   </select>
