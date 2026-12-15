@@ -1,3 +1,4 @@
+import { guideReply, spotlight, visibleFields } from './assistantGuide.js';
 import { PeopleFlow, PeopleSearch, HiredList } from './PeopleFlow.jsx';
 import './TeamManagement.css';
 import TeamHeadcount from './TeamHeadcount.jsx';
@@ -1446,7 +1447,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
 
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [chatMessages, setChatMessages] = useState([
-    { role: 'assistant', text: 'Olá! Sou o ComunicaAI. Estou aqui para ajudar você a encontrar informações sobre ausências, escalas de trabalho, cargos dos setores, comunicados internos do RH e eventos da Comunica. Em que posso ajudar hoje?' }
+    { role: 'assistant', text: 'Olá! Sou o ComunicaAI. Pergunte onde encontrar uma ferramenta ou como preencher um campo desta tela. Também posso consultar avisos, férias e eventos.' }
   ]);
 
   useEffect(() => {
@@ -1827,6 +1828,8 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
   };
 
   const [pointNavigation, setPointNavigation] = useState(null);
+  const [pointGuide, setPointGuide] = useState('');
+  useEffect(() => { if (activeTab !== 'time-pilot') setPointGuide(''); }, [activeTab]);
   const [pointReminderLaunch, setPointReminderLaunch] = useState(0);
   const openPointFromReminder = useEffectEvent(() => {
     setPointNavigation(null);
@@ -6588,6 +6591,13 @@ try {
 
     const userMessage = { role: 'user', text: chatInput };
     setChatMessages(prev => [...prev, userMessage]);
+    const fields = visibleFields();
+    const guide = guideReply(chatInput, guideItems, activeTab, fields);
+    if (guide) {
+      setChatInput('');
+      setChatMessages(prev => [...prev, { role: 'assistant', ...guide, required: fields.filter(f => f.required).map(f => f.name) }]);
+      return;
+    }
     const originalInput = chatInput;
     setChatInput('');
     setIsChatLoading(true);
@@ -10525,6 +10535,52 @@ const notificationsToShow = [...notificationItems]
     .map(section => ({ ...section, items: section.items.filter(item => (item.action && tabReleased(item.id)) || canOpenModule(item.id)) }))
     .filter(section => section.items.length);
 
+  const guideItems = [...navigationSections, ...(canOpenIntegra ? buildIntegraNavigation(fleetManager) : [])]
+    .flatMap(section => section.items)
+    .filter(item => item.action ? tabReleased(item.id) : canOpenModule(item.id));
+  guideItems.push(...dashboardQuickActions.filter(item => ['my-development','new-service'].includes(item.id)));
+  if (canRegisterMedicalAttendance && canOpenModule('scale')) guideItems.push({id:'medical',label:'Registrar atestado',action:openMedicalAttendance});
+  if (guideItems.some(item => item.id === 'time-pilot')) {
+    guideItems.push({id:'history',label:'Meu espelho de ponto'}, {id:'manual',label:'Batida manual'});
+  }
+  const openGuide = id => {
+    const item = guideItems.find(entry => entry.id === id);
+    if (!item) return;
+    setIsChatOpen(false);
+    setMobileMenuOpen(false);
+    if (item.action) item.action();
+    else if (['manual','history','time-pilot'].includes(id)) {
+      setPointNavigation(null);
+      setPointGuide(id);
+      setPointReminderLaunch(previous => previous + 1);
+      setActiveTab('time-pilot');
+    } else setActiveTab(id);
+    const selector = {medical:'[data-guide-start]',integra:'.pm-hero button:not(:disabled)','time-pilot':'[data-guide-punch]',history:'[aria-label="Filtros da jornada"] input[type=month]',manual:'[data-guide-manual]'}[id];
+    if (!selector) return;
+    let attempts = 0;
+    const timer = setInterval(() => {
+      const target = document.querySelector(selector);
+      if (target?.getClientRects().length) {
+        clearInterval(timer);
+        spotlight(target);
+      } else if (++attempts >= 30) clearInterval(timer);
+    }, 140);
+  };
+  const renderGuide = msg => {
+    const item = guideItems.find(entry => entry.id === msg.id);
+    const style = 'mt-2 mr-1 rounded-xl bg-blue-700 px-3 py-2 text-xs font-bold text-white hover:bg-blue-800';
+    if (item) return <button className={style} type="button" onClick={() => openGuide(item.id)}>Abrir {item.label} →</button>;
+    if (msg.tab !== activeTab) return null;
+    return (msg.fields || (msg.field ? [msg.field] : [])).map(name =>
+      <button key={name} className={style} type="button" onClick={() => {
+        const field = visibleFields().find(f => f.name === name);
+        if (!field) return triggerNotification('Esse campo já não está visível.', 'error');
+        setIsChatOpen(false);
+        spotlight(field.el);
+        triggerNotification(field.hint);
+      }}>{name}{msg.required?.includes(name) ? ' ★' : ''} →</button>);
+  };
+
   const workspaceToolbar = (
     <div className={`flex flex-col gap-2 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-sm sm:flex-row sm:items-center`}>
       <div className="relative w-full">
@@ -12274,7 +12330,7 @@ const handleDownload = async (fileUrl, fileName) => {
 
           {activeTab === 'time-pilot' && canOpenModule('time-pilot') && (
             <Suspense fallback={<ModuleLoading label="o ponto e jornada" />}>
-              <TimePilotWorkspace bankSchedule={scheduleCoverageReady ? savedScheduleRules : null}
+              <TimePilotWorkspace guide={pointGuide} bankSchedule={scheduleCoverageReady ? savedScheduleRules : null}
                 manageBankGroups={canConfigureScheduleRules && canOpenModule('scale') && isScheduleManager ? () => {
                   setActiveTab('scale'); openBulkSchedule('month'); setAutomaticScheduleRuleTab('rules');
                 } : undefined}
@@ -13015,7 +13071,7 @@ const handleDownload = async (fileUrl, fileName) => {
                       : 'bg-white text-slate-800 self-start rounded-tl-none border border-slate-200'
                   }`}
                 >
-                  <p className="whitespace-pre-wrap"><TextoComEmojis texto={msg.text} /></p>
+                  <p className="whitespace-pre-wrap"><TextoComEmojis texto={msg.text} /></p>{renderGuide(msg)}
                 </div>
               ))}
 
@@ -13031,7 +13087,7 @@ const handleDownload = async (fileUrl, fileName) => {
             <div className="p-2 border-t border-slate-100 flex items-center gap-1.5 overflow-x-auto bg-white whitespace-nowrap">
               {[
                 'Quem trabalha de home office hoje?',
-                'Quando vai ser a festa junina?',
+                'Quais campos há nesta tela?', 'Onde bato meu ponto?',
                 'Tem cargos criados no marketing?',
                 'Tem alguém ausente na semana?'
               ].map((question, qIdx) => (
@@ -13762,7 +13818,7 @@ const handleDownload = async (fileUrl, fileName) => {
                 <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs font-semibold text-slate-600">
                   <label className={newPresence.status === 'declaration' ? 'col-span-2' : ''}>
                     {newPresence.status === 'declaration' ? 'Data da declaração' : 'Primeiro dia de afastamento'}
-                    <input type="date" required max={todayStr} value={newPresence.medicalStartDate ?? newPresence.startDate}
+                    <input data-guide-start type="date" required max={todayStr} value={newPresence.medicalStartDate ?? newPresence.startDate}
                       onChange={event => setNewPresence(previous => ({ ...previous, medicalStartDate: event.target.value }))}
                       className="mt-1 block w-full rounded-lg border border-slate-200 px-2 py-2" />
                   </label>

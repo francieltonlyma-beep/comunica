@@ -82,7 +82,7 @@ function receipt(row) {
     'text/plain;charset=utf-8');
 }
 
-export default function TimePilotWorkspace({ bankSchedule, manageBankGroups, onPlanning, journeyReady, journeyBusy, holidays, canPlanJourney, publishJourney, functionsClient, db, appId, company, companyName, uid, admin, canReviewCompany, canClose, managerDepartments, employees, settings, absences, absencesReady, medicalKinds, departments, getDepartments, onCalendar, onEmployee, initialEmployee, initialMonth, dailyPresence = [], onReviewAttendance }) {
+export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGroups, onPlanning, journeyReady, journeyBusy, holidays, canPlanJourney, publishJourney, functionsClient, db, appId, company, companyName, uid, admin, canReviewCompany, canClose, managerDepartments, employees, settings, absences, absencesReady, medicalKinds, departments, getDepartments, onCalendar, onEmployee, initialEmployee, initialMonth, dailyPresence = [], onReviewAttendance }) {
   const canReview = canReviewCompany || managerDepartments.length > 0;
   const managedDepartments = canReviewCompany ? departments : departments.filter(item => managerDepartments.includes(item.id));
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -91,7 +91,7 @@ export default function TimePilotWorkspace({ bankSchedule, manageBankGroups, onP
   const [settingTab,setSettingTab] = useState('journey');
   const configuring = view === 'settings' && canReviewCompany;
   const [policy, setPolicy] = useState(null);
-  const [selfTab, setSelfTab] = useState('today');
+  const [selfTab, setSelfTab] = useState(guide === 'history' ? 'history' : guide === 'manual' ? 'adjustment' : 'today');
   const punchDialog = useRef(null);
   const [employee, setEmployee] = useState(initialEmployee || '');
   const [filter, setFilter] = useState('all');
@@ -602,7 +602,7 @@ export default function TimePilotWorkspace({ bankSchedule, manageBankGroups, onP
               {policy && (policy.deviceVerification !== false
                 ? <TimeDeviceButton functionsClient={functionsClient} company={company} busy={saving} save={save} onPunch={showPunch}><PointClock /></TimeDeviceButton>
                 : <>
-                  <button className={`${primary} mx-auto mt-6 block min-h-16 w-full max-w-sm rounded-2xl text-lg shadow-md`} disabled={saving} onClick={() => punchDialog.current?.showModal()} type="button">{saving ? 'Processando…' : 'Bater ponto'}</button>
+                  <button className={`${primary} mx-auto mt-6 block min-h-16 w-full max-w-sm rounded-2xl text-lg shadow-md`} data-guide-punch disabled={saving} onClick={() => punchDialog.current?.showModal()} type="button">{saving ? 'Processando…' : 'Bater ponto'}</button>
                   <dialog ref={punchDialog} aria-labelledby="punch-confirm-title" className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-sm rounded-3xl border border-slate-200 bg-white p-6 text-slate-900 shadow-2xl backdrop:bg-slate-950/60"><div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-700 text-white"><Clock size={28} aria-hidden="true" /></div><h2 id="punch-confirm-title" className="text-xl font-extrabold">Confirmar batida?</h2><PointClock /><p className="my-3 text-sm text-slate-600">O Comunica verificará se você está no local autorizado e registrará o horário do servidor.</p><div className="grid gap-2"><button type="button" className={`${primary} min-h-12`} disabled={saving} onClick={registerPunch}>Confirmar registro</button><button type="button" className={button} onClick={() => punchDialog.current?.close()}>Cancelar</button></div></dialog>
                 </>)}
               <p className="mt-2 text-xs text-slate-600">A batida pelo aparelho só é registrada dentro da área autorizada.</p>
@@ -637,7 +637,7 @@ export default function TimePilotWorkspace({ bankSchedule, manageBankGroups, onP
               {linkedDay && <p className="text-sm text-slate-600">Informe a hora em que você realmente iniciou, saiu ou voltou.</p>}
               <div className="grid grid-cols-2 gap-2">
                 <label className="grid min-w-0 gap-1 text-sm font-medium">Data da batida
-                  <input className={field} required type="date" value={adjustmentDate} min={linkedDay || undefined}
+                  <input className={field} data-guide-manual required type="date" value={adjustmentDate} min={linkedDay || undefined}
                     max={linkedDay ? [today, shiftCalendarDate(linkedDay, 1)].sort()[0] : today}
                     onChange={event => setAdjustmentDate(event.target.value)} />
                 </label>
