@@ -17,7 +17,7 @@ jobs:
   validate:
     name: Lint e build
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       NODE_OPTIONS: --max-old-space-size=4096
     steps:
@@ -28,8 +28,16 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            functions/package-lock.json
+      - name: Cache Firebase emulator binaries
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/firebase/emulators
+          key: firebase-emulators-${{ runner.os }}-15.35.0-v1
       - name: Instalar dependencias
-        run: npm ci
+        run: npm ci --no-fund
       - name: Preparar Java para regras locais
         uses: actions/setup-java@v4
         with:
@@ -37,9 +45,12 @@ jobs:
           java-version: '21'
       - name: Verificar codigo
         env:
-          NODE_OPTIONS: --max-old-space-size=6144
+          NODE_OPTIONS: --max-old-space-size=10240
         # React Compiler can emit fewer diagnostics for the legacy App screen.
-        run: npm run lint -- --pass-on-unpruned-suppressions
+        run: |
+          ulimit -c 0
+          npx --no-install eslint src/App.jsx --pass-on-unpruned-suppressions
+          npm run lint -- --ignore-pattern src/App.jsx --pass-on-unpruned-suppressions
       - name: Executar testes
         run: node --test tests/*.test.mjs
       - name: Validar permissões reais nos emuladores
