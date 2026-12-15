@@ -149,7 +149,7 @@ export function buildBatch(rows, columns, employees, records, month, overrides, 
     const invalidFields = new Set();
     columns.forEach((key, col) => {
       if (['name', 'code', 'period'].includes(key) || col === periodColumn || row[col] == null || row[col] === '') return;
-      if (!key || key === 'ignore') return;
+      if (key === 'ignore') return;
       const label = String(headings[col] || `Coluna ${col + 1}`);
       if (key === 'description' || key === 'note') {
         const value = String(row[col]).trim();
@@ -160,7 +160,7 @@ export function buildBatch(rows, columns, employees, records, month, overrides, 
         }
         return;
       }
-      if (key.startsWith('ref:')) {
+      if (key?.startsWith('ref:')) {
         const [, unit, field] = key.split(':');
         const draft = readPayrollReference(String(row[col]));
         if (!draft || (draft.unit && draft.unit !== unit) || Object.hasOwn(referenceDrafts, field)) {
