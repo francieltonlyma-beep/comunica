@@ -18,7 +18,7 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
   const fields = payrollBatchFields(customFields);
   const planned = entries.map(entry => planPayrollImport(entry, records[`${entry.employee?.id}_${month}`], drafts[entry.index], customFields));
   const waitingForRevision = entry => (saved[entry.employee?.id] ?? 0) > entry.revision;
-  const isReady = entry => !entry.blocked && entry.changes.length > 0 && !waitingForRevision(entry);
+  const isReady = entry => !entry.blocked && (entry.changes.length > 0 || entry.metadataChanged) && !waitingForRevision(entry);
   const selected = planned.filter(entry => isReady(entry) && !excluded[entry.index]);
   const updates = selected.filter(entry => entry.revision > 0 && !entry.removed).length;
   const recreations = selected.filter(entry => entry.removed).length;
@@ -42,7 +42,7 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
         setStatus(`Gravando apurações · ${start} de ${selected.length} processadas…`);
         const group = selected.slice(start, start + 5);
         const result = await Promise.allSettled(group.map(async entry => savePayrollRevision({
-          db, company, uid, month, person: entry.employee.id, baseRevision: entry.revision, values: entry.values, recreate: entry.removed,
+          db, company, uid, month, person: entry.employee.id, baseRevision: entry.revision, values: entry.values, references: entry.references, note: entry.note, recreate: entry.removed,
           changeReason: entry.warnings.length
             ? `Importação de rubricas por planilha com pendências: ${entry.warnings.join(' · ')}`.slice(0, 1500)
             : 'Importação de rubricas por planilha',
@@ -102,7 +102,7 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
         <tbody>{planned.map(entry => {
           const name = entry.name || entry.code || `Linha ${header + entry.index + 2}`;
           const applied = saved[entry.employee?.id];
-          const rowStatus = waitingForRevision(entry) ? 'Gravada' : entry.blocked || (entry.changes.length
+          const rowStatus = waitingForRevision(entry) ? 'Gravada' : entry.blocked || (entry.metadataChanged || entry.changes.length
             ? entry.removed ? 'Criar nova apuração' : entry.revision ? 'Atualizar apuração' : 'Criar apuração'
             : applied ? 'Gravada' : 'Sem alterações');
           const draft = drafts[entry.index] ?? {};
@@ -119,6 +119,7 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
             </td>
             <th scope="row" className="p-2 font-medium">
               {name}
+              {entry.annotations?.map((line, i) => <small className="block max-w-64 break-words" key={i}>{line}</small>)}
               {!applied && (entry.blocked || entry.employee?.name !== entry.name) && <label className="mt-1 block font-normal">
                 Vínculo no Comunica
                 <select className={`${control} block max-w-48`} value={entry.employee?.id ?? ''} disabled={busy}

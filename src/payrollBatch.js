@@ -1,3 +1,4 @@
+import { buildPayrollReferences, readPayrollReference } from './payrollReferences.js';
 import { comparePayroll, parsePayrollAmount, payrollLabelKey, payrollTotalFields, suggestPayrollField, suggestPayrollLines } from './payrollImport.js';
 import { emptyPayroll, payrollFields, payrollPaymentFields, payrollPaymentTotals, payrollRevisionChanges, payrollTotals, validPayroll } from './payrollModel.js';
 
@@ -140,10 +141,36 @@ export function buildBatch(rows, columns, employees, records, month, overrides, 
     const record = removed ? null : linkedRecord;
     const values = {};
     const official = {};
+    const annotations = [];
+    const notes = [];
+    const referenceDrafts = {};
+    const mappingErrors = [];
     const issues = [];
     const invalidFields = new Set();
     columns.forEach((key, col) => {
       if (['name', 'code', 'period'].includes(key) || col === periodColumn || row[col] == null || row[col] === '') return;
+      if (!key || key === 'ignore') return;
+      const label = String(headings[col] || `Coluna ${col + 1}`);
+      if (key === 'description' || key === 'note') {
+        const value = String(row[col]).trim();
+        if (value) {
+          const line = (key === 'description' ? 'Descrição · ' : '') + label + ': ' + value;
+          notes.push(line);
+          annotations.push(line);
+        }
+        return;
+      }
+      if (key.startsWith('ref:')) {
+        const [, unit, field] = key.split(':');
+        const draft = readPayrollReference(String(row[col]));
+        if (!draft || (draft.unit && draft.unit !== unit) || Object.hasOwn(referenceDrafts, field)) {
+          mappingErrors.push('Referência inválida ou repetida em ' + label);
+        } else {
+          referenceDrafts[field] = { unit, value: draft.value };
+          annotations.push(label + ': ' + row[col] + ' (referência)');
+        }
+        return;
+      }
       const parsed = parsePayrollAmount(row[col]);
       if (!rubrics.has(key) && !totalKeys.has(key)) {
         if (parsed !== '') issues.push(`Campo sem vínculo: ${headings[col] || `coluna ${col + 1}`}`);
@@ -159,6 +186,9 @@ export function buildBatch(rows, columns, employees, records, month, overrides, 
       if (rubrics.has(key)) values[key] = ((cents(values[key] || 0) + cents(parsed)) / 100).toFixed(2);
       else official[key] = cents(parsed);
     });
+    const { references, invalid } = buildPayrollReferences(referenceDrafts);
+    mappingErrors.push(...invalid.map(label => 'Referência inválida em ' + label));
+    issues.push(...mappingErrors);
     const calculated = payrollTotals(values);
     const readLines = pdfLines?.[index]?.filter(line => line.group) ?? [];
     if (readLines.length) {
@@ -200,7 +230,7 @@ export function buildBatch(rows, columns, employees, records, month, overrides, 
     });
     return [{ index, name, code, employee, removed, revision: linkedRecord?.revision ?? 0, comparison: [...comparison, ...officialComparison],
       differences: [...differences, ...officialComparison.filter(row => row.status !== 'Igual')], issues,
-      values, official, calculated, saved, invalidFields: [...invalidFields], wrongPeriod }];
+      annotations, notes, references, mappingErrors, values, official, calculated, saved, invalidFields: [...invalidFields], wrongPeriod }];
   });
   const counts = new Map();
   for (const entry of entries) {
@@ -253,14 +283,21 @@ export function planPayrollImport(entry, previous, edits = {}, customFields) {
     }
   }
   if (calculated.net < 0) warnings.push('Descontos excedem os proventos');
+  const oldNote = previous?.removed ? '' : previous?.note || '';
+  const note = [oldNote, ...(entry.notes ?? []).filter(line => !oldNote.split('\n').includes(line))].filter(Boolean).join('\n');
+  const priorReferences = previous?.removed ? {} : previous?.references ?? {};
+  const references = { ...priorReferences, ...entry.references };
+  const metadataChanged = note !== oldNote || Object.keys(references).some(key => references[key] !== priorReferences[key]);
   let blocked = '';
   if (entry.wrongPeriod) blocked = 'Competência da linha diferente ou ausente';
   else if (!entry.employee) blocked = 'Vínculo do colaborador pendente';
   else if (entry.duplicateEmployee) blocked = 'Colaborador em mais de uma linha';
+  else if (entry.mappingErrors?.length) blocked = entry.mappingErrors.join(' · ');
+  else if (note.length > 1500) blocked = 'Observações excedem 1.500 caracteres';
   else if (!validPayroll(values)) blocked = 'Valor fora do limite de uma rubrica';
-  else if (!Object.values(fields).some(value => value !== '') && (previous?.removed || !Object.keys(fields).length)) blocked = 'Nenhuma rubrica válida para gravar';
+  else if (!(metadataChanged && (previous && !previous.removed || Object.keys(references).length)) && !Object.values(fields).some(value => value !== '') && (previous?.removed || !Object.keys(fields).length)) blocked = 'Nenhuma rubrica válida para gravar';
 
-  return { ...entry, valuesFromFile: entry.values, values, net: calculated.net, changes, blocked, warnings, totalsDifferences, pendingFields };
+  return { ...entry, note, references, metadataChanged, valuesFromFile: entry.values, values, net: calculated.net, changes, blocked, warnings, totalsDifferences, pendingFields };
 }
 
 export function hasPendingBatchEntry(entry, decision) {

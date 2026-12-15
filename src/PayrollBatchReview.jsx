@@ -1,3 +1,4 @@
+import { payrollReferenceUnits } from './payrollReferences.js';
 import { useEffect, useRef, useState } from 'react';
 import { collection, doc, onSnapshot, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
 import { buildBatch, compareBatchVersions, findBatchHeader, hasPendingBatchEntry, paymentColumnKeys, payrollBatchColumns, payrollBatchFieldLabel, payrollBatchFields, suggestBatchColumns, unmappedBatchColumns } from './payrollBatch.js';
@@ -72,9 +73,29 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
   const rubrics = new Map(payrollBatchFields(customFields).map(([key, label, group]) => [key, payrollDisplayLabel(key, payrollBatchFieldLabel(key, label), group)]));
   const mappingOptions = [['', 'Ignorar coluna'], ...availableColumns.map(([key, label]) => [key, rubrics.get(key) || label])];
   const allowedKeys = new Set(availableColumns.map(([key]) => key));
+  const groups = new Map(payrollBatchFields(customFields).map(([key,,group]) => [key,group]));
+  const types = { ignore: 'Ignorar', identity: 'Identificação', earning: 'Crédito (+)', deduction: 'Débito (−)',
+    ref: 'Referência', description: 'Descrição', note: 'Texto de observação', total: 'Total para conferência',
+    reference: 'Base de cálculo', employer: 'Encargo', payment: 'Rateio', outside: 'Fora da folha' };
+  const typeOf = key => {
+    if (!key) return 'ignore';
+    if (key.startsWith('choose:')) return key.slice(7);
+    if (key.startsWith('ref:')) return 'ref';
+    if (['name','code','period'].includes(key)) return 'identity';
+    return groups.get(key) || (payrollTotalFields.some(([id]) => id === key) ? 'total' : key);
+  };
+  if (!fromPdf) {
+    for (const key of ['description','note','ignore']) allowedKeys.add(key);
+    for (const [key,group] of groups) {
+      if (['earning','deduction','employer'].includes(group)) {
+        for (const unit of Object.keys(payrollReferenceUnits)) allowedKeys.add('ref:' + unit + ':' + key);
+      }
+    }
+  }
+  const incomplete = mapping.some(key => key?.startsWith('choose:') || (key?.startsWith('ref:') && key.endsWith(':')));
   const activeMapping = mapping.map((key, index) =>
     allowedKeys.has(key) && pdfFieldMatches(source?.columns?.[index]?.group, key, customFields) ? key : '');
-  const entries = buildBatch(data.slice(header + 1), activeMapping, employees, records, month, overrides, headings, importing, customFields, source?.lines);
+  const entries = incomplete ? [] : buildBatch(data.slice(header + 1), activeMapping, employees, records, month, overrides, headings, importing, customFields, source?.lines);
   const markKey = entry => JSON.stringify([fileKey, sheet, header, entry.index, entry.employee?.id, entry.revision, activeMapping]);
   const chronological = [...reviews].sort((a, b) => (a.updatedAt?.toMillis() ?? Infinity) - (b.updatedAt?.toMillis() ?? Infinity));
   const marks = new Map(chronological.map(review => [review.key, review]));
@@ -99,7 +120,7 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
     !entries.some(current => !current.wrongPeriod && current.employee?.id === entry.employee.id)) : [];
   const kind = importing ? 'company-xlsx' : fromPdf ? 'accounting-pdf' : 'accounting-xlsx';
   const signatures = activeMapping.map((key, index) => key ? [index, payrollLabelKey(headings[index]), key] : null).filter(Boolean);
-  const canSaveTemplate = book.length > 0 && signatures.some(([, , key]) => key === 'name' || key === 'code') &&
+  const canSaveTemplate = !incomplete && book.length > 0 && signatures.some(([, , key]) => key === 'name' || key === 'code') &&
     signatures.some(([, , key]) => !['name', 'code', 'period'].includes(key));
 
   function configure(rows, nextSheet, nextHeader = findBatchHeader(rows, customFields), pdfColumns) {
@@ -109,6 +130,18 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
     const suggestions = suggestBatchColumns(Array.from({ length: width }, (_, index) => rows[nextHeader]?.[index]), customFields);
     setMapping(suggestions.map((field, index) => {
       const column = pdfColumns?.[index];
+      if (!pdfColumns && rows[nextHeader]) {
+        const label = payrollLabelKey(rows[nextHeader]?.[index]);
+        if (/^13[oº]? salario/.test(label)) {
+          if (label.includes('liquido')) return 'net';
+          if (label.endsWith('adiantamento')) return 'advance';
+          if (label.endsWith('valor bruto')) return 'thirteenthPay';
+          return '';
+        }
+        if (/^13[oº]? .*liquido/.test(label)) return 'net';
+        if (/^(obs|observacoes|observacao)$/.test(label)) return 'note';
+        if (field === 'base' && rows[nextHeader].some(cell => /^13o? salario .*bruto/.test(payrollLabelKey(cell)))) return '';
+      }
       if (!column?.group) return field;
       const label = payrollLabelKey(column.label.replace(/\s*\([CD]\)$/, ''));
       const custom = customFields?.filter(([, name, group]) => group === column.group && payrollLabelKey(name) === label) ?? [];
@@ -423,25 +456,52 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
           mappingRef.current.querySelector('input[type="search"]')?.focus();
         }}>Corrigir vínculos</button>
       </details>}
-      <details ref={mappingRef} className="rounded-lg border p-3"><summary className="cursor-pointer font-semibold">Revisar mapeamento · {signatures.length} {fromPdf ? 'campos vinculados' : 'colunas vinculadas'}</summary>
+      {incomplete && <p role="alert">Escolha o destino das colunas pendentes para continuar.</p>}
+      <details open={!fromPdf} ref={mappingRef} className="rounded-lg border p-3"><summary className="cursor-pointer font-semibold">Revisar mapeamento · {signatures.length} {fromPdf ? 'campos vinculados' : 'colunas vinculadas'}</summary>
+        {!fromPdf && <p className="my-2 text-sm">Confira as sugestões. Créditos somam e débitos descontam. Referências não alteram o valor. Descrições e observações ficam como texto. Ignorar mantém dados já salvos. Use um único crédito para o bruto se ele já inclui os adicionais.</p>}
         <label className="my-2 block">Buscar coluna no arquivo
           <input type="search" value={mappingSearch} onChange={event => setMappingSearch(event.target.value)}
             placeholder="Ex.: Itaú, desconto, em mãos" className={control + ' block w-full'} />
         </label>
         <div className="my-2 grid max-h-72 gap-2 overflow-auto sm:grid-cols-2 lg:grid-cols-3">
           {headings.map((raw, index) => {
-            if ((raw == null || raw === '') && !unmapped.some(col => col.index === index)) return null;
+            if (!raw && !data.some((row,i) => i > header && row[index] != null && row[index] !== '')) return null;
             const label = String(raw || `Coluna ${index + 1}`);
             if (!payrollLabelKey(label).includes(payrollLabelKey(mappingSearch))) return null;
-            return <div key={index} className="min-w-0">
+            const key = mapping[index] || '';
+            const type = typeOf(key);
+            const [,unit,field = ''] = key.split(':');
+            const change = value => {
+              setMapping(current => headings.map((_, i) => index === i ? value : current[i] ?? ''));
+              setOverrides({});
+              setNote('');
+            };
+            const sample = data.find((row,i) => i > header && row[index] != null && row[index] !== '')?.[index];
+            return <div key={index} className="min-w-0 rounded-lg border p-2">
               <span className="block break-words text-sm font-semibold">{label}</span>
-              <PurchaseSelect label={`Destino da coluna ${label}`} searchPlaceholder="Buscar rubrica, rateio, crédito ou débito"
-                placeholder="Ignorar coluna" options={mappingOptions.filter(([key]) => pdfFieldMatches(source?.columns?.[index]?.group, key, customFields))} sort={false} value={activeMapping[index] ?? ''} disabled={busy}
-                onChange={value => {
-                  setMapping(current => headings.map((_, i) => index === i ? value : current[i] ?? ''));
-                  setOverrides({});
-                  setNote('');
-                }} />
+              {!fromPdf && <>
+                <small className="block truncate">Coluna {index + 1} · {String(sample ?? 'Sem exemplo')}</small>
+                <select aria-label={'Tipo de ' + label} disabled={busy} className={control + ' my-1 w-full'} value={type}
+                  onChange={event => {
+                    const next = event.target.value;
+                    change(['ignore','note','description'].includes(next) ? next : 'choose:' + next);
+                  }}>
+                  {Object.entries(types).map(([id,title]) => <option key={id} value={id}>{title}</option>)}
+                </select>
+                {type === 'ref' && <>
+                  <select className={control + ' w-full'} disabled={busy} aria-label={'Unidade de ' + label} value={key.startsWith('ref:') ? unit : ''}
+                    onChange={e => change('ref:' + e.target.value + ':' + field)}>
+                    <option disabled value="">Escolha a unidade</option>
+                    {Object.entries(payrollReferenceUnits).map(([id,title]) => <option key={id} value={id}>{title}</option>)}
+                  </select>
+                </>}
+              </>}
+              {(fromPdf || !['ignore','note','description'].includes(type)) && <PurchaseSelect label={`Destino da coluna ${label}`} searchPlaceholder="Buscar rubrica, rateio, crédito ou débito"
+                placeholder="Escolha o destino" options={mappingOptions.filter(([id]) => fromPdf
+                  ? pdfFieldMatches(source?.columns?.[index]?.group, id, customFields)
+                  : type === 'ref' ? ['earning','deduction','employer'].includes(groups.get(id)) : typeOf(id) === type)}
+                sort={false} value={type === 'ref' ? field : activeMapping[index] ?? ''} disabled={busy || (type === 'ref' && !key.startsWith('ref:'))}
+                onChange={value => change(type === 'ref' && value ? 'ref:' + unit + ':' + value : value)} />}
             </div>;
           })}
         </div>
@@ -473,6 +533,7 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
       </div>
       <p aria-live="polite">{entries.length} linhas · {entries.filter(pending).length} pendentes · {entries.filter(entry => history(entry)?.decision === 'accepted').length} aceitas</p>
       {entries.length > 0 && <details className="rounded-lg border p-3"><summary className="cursor-pointer font-semibold">Totais do lote</summary>
+        {active.annotations?.map((line,i) => <p key={i}>{line}</p>)}
         <div className="overflow-auto"><table className="w-full text-left text-sm">
           <thead><tr>{['Total', 'Apuração vinculada', 'Folha recebida', 'Diferença'].map(label => <th scope="col" className="p-2" key={label}>{label}</th>)}</tr></thead>
           <tbody>{closing.map(item => <tr key={item.key} className="border-t"><th scope="row" className="p-2">{item.label}</th>
