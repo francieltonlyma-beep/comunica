@@ -1471,6 +1471,34 @@ service cloud.firestore {
           && request.resource.data.note is string && request.resource.data.note.size() <= 1000
           && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;
       }
+      match /accountingRounds/{period} {
+        function validRound(d) {
+          return period.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')
+            && d.keys().hasOnly(['stage','revision','note','updatedBy','updatedAt','count','signature'])
+            && d.updatedAt == request.time && d.updatedBy == request.auth.uid
+            && d.revision is int && d.revision > 0 && d.count is int && d.count >= 0
+            && d.note is string && d.note.size() > 0 && d.note.size() <= 700
+            && d.signature is string && d.signature.size() <= 250000
+            && (d.stage != 'Enviada' || d.count > 0)
+            && getAfter(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/accountingRounds/$(period)/history/$(string(d.revision))).data == d;
+        }
+        allow get: if personnelAccess(true);
+        allow create: if personnelAccess(true) && request.resource.data.revision == 1
+          && request.resource.data.stage == 'Enviada' && validRound(request.resource.data);
+        allow update: if personnelAccess(true) && request.resource.data.revision == resource.data.revision + 1
+          && (request.resource.data.stage == 'Enviada' || request.resource.data.signature == resource.data.signature)
+          && ((resource.data.stage in ['Reaberta','Correção solicitada'] && request.resource.data.stage == 'Enviada')
+            || (resource.data.stage == 'Enviada' && request.resource.data.stage == 'Devolvida')
+            || (resource.data.stage == 'Devolvida' && request.resource.data.stage in ['Correção solicitada','Aprovada'])
+            || (resource.data.stage == 'Aprovada' && request.resource.data.stage == 'Reaberta'))
+          && validRound(request.resource.data);
+        match /history/{version} {
+          allow read: if personnelAccess(true);
+          allow create: if personnelAccess(true) && version == string(request.resource.data.revision)
+            && request.resource.data.updatedAt == request.time
+            && request.resource.data == getAfter(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/accountingRounds/$(period)).data;
+        }
+      }
       match /payrollCycles/{cycleId} {
         allow read: if personnelAccess(true);
         allow create, update: if personnelAccess(true)

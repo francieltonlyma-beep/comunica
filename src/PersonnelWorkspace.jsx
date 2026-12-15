@@ -1,3 +1,5 @@
+import { PlanningEditor, PlanningList } from './HrPlanning.jsx';
+import { leavePlan, vacation } from './hrPlanning.js';
 import HrActionQueue from './HrActionQueue.jsx';
 import { CareerReviewQueue } from './CareerReviewWorkflow.jsx';
 import CareerReview from './CareerReview.jsx';
@@ -100,7 +102,7 @@ export function AssignedPersonnelTasks({ db, company, uid }) {
   );
 }
 
-function CaseEditor({ db, company, uid, employees, confidential, record, close, saved }) {
+function CaseEditor({ rows, db, company, uid, employees, confidential, record, close, saved }) {
   const [draft, setDraft] = useState(record);
   const [file, setFile] = useState(null);
   const [error, setError] = useState('');
@@ -108,6 +110,9 @@ function CaseEditor({ db, company, uid, employees, confidential, record, close, 
   const lock = useRef(false);
   const identity = useRef(doc(collection(db, ...root(company), source(record.kind))).id);
   const definition = personnelKinds[draft.kind];
+  const checks = [...definition.checks];
+  if (draft.kind === 'admission') checks.push('Dados pessoais validados','Cargo e setor conferidos','Dados para a folha conferidos','Contrato conferido','Acessos preparados');
+  if (vacation(draft)) checks.push('Solicitação recebida','Saldo conferido','Cobertura verificada','Férias aprovadas pelo RH','Calendário atualizado');
   function change(field, value) {
     setDraft((previous) => ({ ...previous, [field]: value }));
   }
@@ -124,6 +129,13 @@ function CaseEditor({ db, company, uid, employees, confidential, record, close, 
         throw Error('Informe a data efetiva para concluir.');
       if (draft.nextDate && draft.effective && draft.nextDate < draft.effective)
         throw Error('A próxima data deve ser igual ou posterior à data efetiva.');
+      if (vacation(draft) && draft.status !== 'Cancelado') {
+        const plan = leavePlan(draft, rows);
+        if (!(plan.duration > 0)) throw Error('Informe início e retorno posterior ao início das férias.');
+        if (plan.duplicate) throw Error('Já existe um afastamento desse colaborador no período.');
+        if (draft.checks.includes('Férias aprovadas pelo RH') && !['Solicitação recebida','Saldo conferido','Cobertura verificada'].every(item => draft.checks.includes(item)))
+          throw Error('Confira a solicitação, o saldo e a cobertura antes de aprovar as férias.');
+      }
       if (file && file.size > 700 * 1024) throw Error('Selecione um PDF de até 700 KB.');
       const bytes = file ? new Uint8Array(await file.arrayBuffer()) : null;
       if (bytes && String.fromCharCode(...bytes.slice(0, 5)) !== '%PDF-')
@@ -259,10 +271,11 @@ function CaseEditor({ db, company, uid, employees, confidential, record, close, 
           />
         </Field>
       </div>
+      <PlanningEditor draft={draft} rows={rows} change={change} checks={checks} />
       <fieldset>
         <legend className="font-semibold text-sm">Checklist</legend>
         <div className="flex flex-wrap gap-3 py-2">
-          {definition.checks.map((item) => (
+          {checks.map((item) => (
             <label key={item} className="text-sm">
               <input
                 type="checkbox"
@@ -514,8 +527,11 @@ export default function PersonnelWorkspace({
           {message}
         </p>
       )}
+      {!draft && !common.loading && !common.error && <PlanningList rows={view === 'file' ? common.rows.filter(item => item.employeeId === employeeId) : common.rows} today={today}
+        start={type => {setMessage('');setDraft({...newCase(view === 'file' ? employeeId : '',uid,type),title:type==='leave'?'Férias':'Admissão digital'});}}
+        edit={row => {setMessage('');setDraft(row);}} />}
       {draft ? (
-        <CaseEditor
+        <CaseEditor rows={common.rows}
           db={db}
           company={company}
           uid={uid}

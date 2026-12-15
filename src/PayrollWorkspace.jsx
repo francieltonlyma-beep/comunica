@@ -1,3 +1,4 @@
+import AccountingDesk from './AccountingDesk.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { collection, onSnapshot } from 'firebase/firestore';
 import PurchaseSelect from './PurchaseSelect.jsx';
@@ -314,6 +315,7 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
         <PayrollAccountingExport customFields={customFields} disabled={!validMonth || !former.ready || former.error || !catalog.ready || !savedCount || exporting || busy} onExport={fields => exportExcel(true, fields)} />
       </div>
     </header>
+    {validMonth && recordsReady && former.ready && !former.error && <AccountingDesk key={company+month} db={db} company={company} uid={uid} month={month} savedCount={savedCount} records={records}/>}
     <div className="grid gap-3 sm:grid-cols-[minmax(10rem,1fr)_2fr]">
       <label className="text-sm font-semibold">Competência
         <input type="month" value={month} onChange={e => choose(person, e.target.value)} disabled={busy} className={`${fieldClass} mt-1`} />
