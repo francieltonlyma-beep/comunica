@@ -8,7 +8,7 @@ const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL
 const display = cents => cents == null ? 'Em branco' : money.format(cents / 100);
 const control = 'rounded-lg border border-slate-400 bg-transparent p-2 dark:bg-slate-900';
 
-export default function PayrollBatchImport({ db, company, uid, month, employees, records, entries, header, busy, onSaving, onLink, customFields }) {
+export default function PayrollBatchImport({ db, company, uid, month, employees, records, entries, header, busy, onSaving, onLink, customFields, names }) {
   const [excluded, setExcluded] = useState({});
   const [drafts, setDrafts] = useState({});
   const [confirming, setConfirming] = useState(false);
@@ -144,7 +144,7 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
                   const original = entry.valuesFromFile[key];
                   const unresolved = entry.pendingFields.has(key);
                   return <label key={key} className="block min-w-0 space-y-1">
-                    <span className="block font-medium">{payrollDisplayLabel(key, payrollBatchFieldLabel(key, label), group)}</span>
+                    <span className="block font-medium">{names?.get(key) || payrollDisplayLabel(key, payrollBatchFieldLabel(key, label), group)}</span>
                     <span className="block text-xs">Salvo {previous || 'em branco'} · Arquivo {original ?? (unresolved ? 'inválido' : 'em branco')}</span>
                     <input className={`${control} block w-full`} inputMode="decimal" aria-label={`${label} para ${name}`}
                       value={draft[key] ?? (unresolved ? '' : original ?? '')} disabled={busy || waitingForRevision(entry)} aria-invalid={unresolved}
@@ -164,7 +164,7 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
                     }}>
                     <option value="">Selecione a rubrica</option>
                     {fields.filter(([key]) => !editable.some(([field]) => key === field))
-                      .map(([key, label, group]) => <option key={key} value={key}>{payrollDisplayLabel(key, payrollBatchFieldLabel(key, label), group)}</option>)}
+                      .map(([key, label, group]) => <option key={key} value={key}>{names?.get(key) || payrollDisplayLabel(key, payrollBatchFieldLabel(key, label), group)}</option>)}
                   </select>
                 </label>
               </details>
@@ -175,3 +175,4 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
     </div>
   </section>;
 }
+

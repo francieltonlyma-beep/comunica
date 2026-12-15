@@ -1,4 +1,4 @@
-import { buildPayrollReferences, readPayrollReference } from './payrollReferences.js';
+import { buildPayrollReferences, formatPayrollReference, readPayrollReference } from './payrollReferences.js';
 import { comparePayroll, parsePayrollAmount, payrollLabelKey, payrollTotalFields, suggestPayrollField, suggestPayrollLines } from './payrollImport.js';
 import { emptyPayroll, payrollFields, payrollPaymentFields, payrollPaymentTotals, payrollRevisionChanges, payrollTotals, validPayroll } from './payrollModel.js';
 
@@ -189,6 +189,17 @@ export function buildBatch(rows, columns, employees, records, month, overrides, 
     const { references, invalid } = buildPayrollReferences(referenceDrafts);
     mappingErrors.push(...invalid.map(label => 'Referência inválida em ' + label));
     issues.push(...mappingErrors);
+    if (!importing && record) {
+      for (const [key, received] of Object.entries(references)) {
+        const before = record.references?.[key];
+        const label = [...payrollFields, ...custom].find(([id]) => id === key)?.[1] ?? key;
+        const show = raw => formatPayrollReference(raw);
+        if (before !== received && !(before && before.split(':')[0] === received.split(':')[0] &&
+          Number(before.split(':')[1]) === Number(received.split(':')[1]))) {
+          issues.push(label + ' · Referência salva ' + show(before) + ' · Recebida ' + show(received));
+        }
+      }
+    }
     const calculated = payrollTotals(values);
     const readLines = pdfLines?.[index]?.filter(line => line.group) ?? [];
     if (readLines.length) {
@@ -203,7 +214,7 @@ export function buildBatch(rows, columns, employees, records, month, overrides, 
       field, amounts: [{ value }], amountIndex: 0,
     })), true, columns.some(key => paymentColumnKeys.has(key)));
     for (const [key, label] of custom) {
-      if (!columns.includes(key)) continue;
+      if (!columns.includes(key) && (importing || !record?.values?.[key])) continue;
       const amountOrNull = value => value == null || value === '' ? null : cents(value);
       const previous = amountOrNull(record?.values?.[key]);
       const received = amountOrNull(values[key]);
@@ -338,3 +349,4 @@ export function unmappedBatchColumns(headings, rows, mapping) {
     return count ? { index, label: String(headings[index] ?? '').trim() || `Coluna ${index + 1}`, count } : null;
   }).filter(Boolean);
 }
+
