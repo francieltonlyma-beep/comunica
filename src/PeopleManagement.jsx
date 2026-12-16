@@ -19,7 +19,7 @@ function Analytics({ctx}){
   return <><div className="tiles"><label>Competência<input type="month" max={ctx.today.slice(0,7)} value={period} onChange={e=>{if(e.target.value&&e.target.value<=ctx.today.slice(0,7))month(e.target.value)}}/></label>
     <label>Setor<select value={dept} onChange={e=>sector(e.target.value)}><option value="">Todos</option>{ctx.departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label></div>
     <div className="tiles">{Object.entries(labels).map(([label,n])=><div key={label} className="tile">{label}<strong className="block text-2xl">{n}</strong></div>)}</div>
-    <p>Indicadores pelos vínculos disponíveis até hoje, considerando o setor atual. {stats.missing} cadastros sem data de admissão ficaram fora do quadro e da rotatividade. Turnover = média de entradas e saídas dividida pelo quadro médio.</p>
+    <p>Indicadores pelos vínculos disponíveis até hoje, considerando o setor atual. {stats.missing} {stats.missing===1?'cadastro sem data de admissão ficou':'cadastros sem data de admissão ficaram'} fora do quadro e da rotatividade. Turnover = média de entradas e saídas dividida pelo quadro médio.</p>
     {pending.map(r=><p key={r.id}>{r.employeeName} · {r.title} · {dateBR(r.due)}</p>)}</>
 }
 function PeopleSelect({ctx,all=false}){

@@ -1,18 +1,29 @@
 import {initializeApp} from 'firebase/app'
 import {getFirestore,doc,getDocFromServer,setDoc,serverTimestamp} from 'firebase/firestore'
-import {useState,useEffect} from 'react'
+import {useState,useEffect,useMemo,useSyncExternalStore} from 'react'
 import {download,root} from './peopleKit.js'
 import {pdf,useTask} from './peopleData.js'
 import './peopleKit.css'
 const db=getFirestore(initializeApp({apiKey:import.meta.env.VITE_FIREBASE_API_KEY,authDomain:import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,projectId:import.meta.env.VITE_FIREBASE_PROJECT_ID,appId:import.meta.env.VITE_FIREBASE_APP_ID},'delivery'))
-const [company,id]=location.hash.slice(1).split('/')
-const ref=/^[a-zA-Z0-9_-]+$/.test(company)&&/^[a-f0-9-]{72}$/.test(id)?doc(db,...root(company),'peopleShares',id):null
+function subscribe(listener){
+  window.addEventListener('hashchange',listener)
+  return ()=>window.removeEventListener('hashchange',listener)
+}
+function currentInvite(){return location.hash}
 export default function Delivery(){
+  const hash=useSyncExternalStore(subscribe,currentInvite)
+  return <Invitation key={hash} hash={hash}/>
+}
+function Invitation({hash}){
+  const ref=useMemo(()=>{
+    const [company,id]=hash.slice(1).split('/')
+    return /^[a-zA-Z0-9_-]+$/.test(company)&&/^[a-f0-9-]{72}$/.test(id)?doc(db,...root(company),'peopleShares',id):null
+  },[hash])
   const [row,set]=useState(null)
   const task=useTask()
   useEffect(()=>{
     if(ref)getDocFromServer(ref).then(s=>set(s.data()||false)).catch(()=>set(false))
-  },[])
+  },[ref])
   return <main id="main-content" className="mx-auto max-w-2xl p-4"><div className="pk">
     <h3>Comunica · Entrega individual</h3>
     {!ref||row===false?<p>Link inválido, revogado, expirado ou indisponível.</p>:!row?<p>Consultando convite…</p>:task.message?<p role="status">{task.message}</p>:<>

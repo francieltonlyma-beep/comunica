@@ -11,7 +11,7 @@ function Share({ctx,row}){
   const url=location.origin+'/entrega#'+encodeURIComponent(ctx.company)+'/'+row.id
   const [now]=useState(()=>Date.now())
   const active=row.active&&row.until.toMillis()>now
-  return <article><h4>{row.title} · {active?'Disponível':row.active?'Expirado':'Revogado'}</h4><p>Validade · {row.until.toDate().toLocaleString('pt-BR')}</p>
+  return <article><h4>{row.title} · {active?(reply?'Respondido':'Disponível'):row.active?'Expirado':'Revogado'}</h4><p>Validade · {row.until.toDate().toLocaleString('pt-BR')}</p>
     {active&&<details><summary>Link restrito de entrega</summary><input readOnly aria-label="Link de entrega" value={url} onFocus={e=>e.target.select()}/>
       <button type="button" onClick={()=>task.run(async()=>{await navigator.clipboard.writeText(url);return 'Link copiado.'})}>Copiar link</button>
       <button type="button" onClick={()=>task.run(()=>change(ctx,'peopleShares',row.id,{active:false}))}>Revogar link</button></details>}

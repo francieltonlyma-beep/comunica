@@ -34,19 +34,21 @@ export function PlanningList({rows,today,start,edit,planCalendar}){
 }
 
 export function PlanningEditor({draft,rows,change,checks}){
-  const [days,setDays]=useState('15');
+  const [edit,setEdit]=useState(null);
   const isLeave=vacation(draft);
   if(!isLeave&&draft.kind!=='admission')return null;
   const start=draft.effective||draft.planned;
+  const {duration,overlaps}=leavePlan(draft,rows);
+  const key=JSON.stringify([draft.kind,draft.id,start,draft.nextDate]);
+  const days=edit?.key===key ? edit.value : String(Number.isInteger(duration) && duration>=0 ? duration+(isLeave?0:1) : 15);
   const count=Number(days);
   const valid=start&&Number.isInteger(count)&&count>0&&count<=365;
-  const {duration,overlaps}=leavePlan(draft,rows);
   const missing=checks.filter(x=>!draft.checks.includes(x));
   return <section className={panel}>
     <h4 className="font-bold">{isLeave?'Planejamento de férias':'Admissão digital · Conferência do RH'}</h4>
     <p>{isLeave?'A data prevista indica o primeiro dia. O início efetivo tem preferência. O retorno é o primeiro dia fora das férias. Mantenha “Férias” no início do título.':'Confira o cadastro e o PDF anexado. A duração da experiência é informada pelo RH e inclui o primeiro dia.'}</p>
     <div className="flex flex-wrap items-end gap-2">
-      <label>{isLeave?'Dias de férias':'Dias de experiência'}<input className="ml-2 w-20 rounded border p-2" type="number" min="1" max="365" value={days} onChange={e=>setDays(e.target.value)}/></label>
+      <label>{isLeave?'Dias de férias':'Dias de experiência'}<input className="ml-2 w-20 rounded border p-2" type="number" min="1" max="365" value={days} onChange={e=>setEdit({key,value:e.target.value})}/></label>
       <button className={small} type="button" disabled={!valid} onClick={()=>change('nextDate',addDays(start,count-(isLeave?0:1)))}>{isLeave?'Calcular retorno':'Calcular fim da experiência'}</button>
     </div>
     {!start&&<p>Preencha a data prevista ou efetiva acima para calcular.</p>}
