@@ -1,3 +1,4 @@
+import SupplierQuote from './SupplierQuote.jsx';
 import { useEffect, useMemo, useState } from "react";
 import { collection, onSnapshot } from "firebase/firestore";
 import { getFunctions, httpsCallable } from "firebase/functions";
@@ -53,6 +54,8 @@ export default function PurchaseWorkspace({
   const [methodFilter, setMethodFilter] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
+  const [compareOpen,setCompareOpen]=useState(false);
+  const [advanced,setAdvanced]=useState(false);
   const [links, setLinks] = useState([]);
   const linkedProduct = catalogProductForRequest(products,selected);
   const [supplierSelection, setSupplierIds] = useState(null);
@@ -81,13 +84,13 @@ export default function PurchaseWorkspace({
     "offers",
   ),[db,appId,companyId,selected.id]);
   useEffect(
-    () =>
+    () => (compareOpen || advanced) ?
       onSnapshot(
         readPath,
         (s) => setOffers(s.docs.map((d) => ({ id: d.id, ...d.data() }))),
         () => onError("Não foi possível carregar as propostas."),
-      ),
-    [readPath,onError],
+      ) : undefined,
+    [readPath,onError,compareOpen,advanced],
   );
   useEffect(
     () =>
@@ -190,6 +193,9 @@ export default function PurchaseWorkspace({
     )[0];
   return (
     <section className="pm-section pm-commercial">
+      {canEdit&&<SupplierQuote records={records} selected={selected} user={user} products={products} suppliers={suppliers} companyId={companyId} callable={callable} online={online} busy={busy} setBusy={setBusy} compare={()=>setCompareOpen(true)}/>}
+      {canEdit&&<button type="button" className="sq-toggle" aria-expanded={advanced} onClick={()=>setAdvanced(!advanced)}>{advanced?'−': '+'} Edição individual e convites para vários fornecedores · {selected.item}</button>}
+      {(!canEdit||advanced)&&<>
       <h4>Cotação do item · {selected.item}</h4>
       {!selected.buyerId && <p className="pm-hint">Defina o comprador nos responsáveis acima para registrar propostas. Não é necessário iniciar outra cotação.</p>}
       <p className="pm-hint">
@@ -214,15 +220,6 @@ export default function PurchaseWorkspace({
             <div className="pm-supplier-checks">{suppliers.filter(s => normalizeSearch(`${s.name} ${s.taxId || ''} ${s.products || ''}`).includes(normalizeSearch(supplierQuery))).map(s => <label key={s.id}><input type="checkbox" checked={supplierIds.includes(s.id)} disabled={busy} onChange={e => setSupplierIds(previous => e.target.checked ? [...(previous || supplierIds),s.id] : (previous || supplierIds).filter(id => id !== s.id))} /><span><strong>{s.name}</strong><small>{linkedProduct?.suggestedSupplierIds?.includes(s.id) ? 'Sugerido para este produto · ' : ''}{s.taxId || 'Sem documento'}</small></span></label>)}</div>
             {!suppliers.length && <p>Cadastre os fornecedores para solicitar propostas.</p>}
           </div>
-          <label>
-            Justificativa da escolha
-            <input
-              maxLength={1000}
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder="Obrigatória para maior custo ou produto alternativo"
-            />
-          </label>
           <details open>
             <summary>Adicionar ou atualizar proposta</summary>
             <label>
@@ -321,6 +318,19 @@ export default function PurchaseWorkspace({
           </details>
         </>
       )}
+      </>}
+      <button type="button" className="sq-toggle" aria-expanded={compareOpen} onClick={()=>setCompareOpen(!compareOpen)}>{compareOpen?'− Ocultar comparativos':'+ Ver comparativos e escolher proposta'}</button>
+      {compareOpen&&<>
+      {canEdit&&(          <label>
+            Justificativa da escolha
+            <input
+              maxLength={1000}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Obrigatória para maior custo ou produto alternativo"
+            />
+          </label>
+)}
       <div className="pm-fields">
         <label>
           Filtrar propostas por fornecedor
@@ -457,6 +467,7 @@ export default function PurchaseWorkspace({
         </table>
       </div>
       {!shown.length && <p>Nenhuma proposta com esses filtros.</p>}
+      </>}
       {!!invitations.length && (
         <div>
           <h4>Respostas dos fornecedores</h4>

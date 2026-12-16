@@ -328,6 +328,39 @@ export async function purchaseWorkspaceAction(
       return { revoked: true };
     }
     buyer(p, uid, policy);
+    if (action === "saveSupplierOffers") {
+      const lines: Data[] = Array.isArray(data.items) ? data.items : [];
+      if (!lines.length || lines.length > 10)
+        throw new HttpsError("invalid-argument", "Selecione de 1 a 10 produtos.");
+      const ids = lines.map(line => id(line.id));
+      if (!ids.includes(p.id) || new Set(ids).size !== ids.length)
+        throw new HttpsError("invalid-argument", "Confira os itens da solicitação.");
+      const supplier = await tx.get(base.collection("purchaseSuppliers").doc(id(data.supplierId)));
+      if (!supplier.exists) throw new HttpsError("not-found", "Fornecedor não encontrado.");
+      const docs = await Promise.all(ids.map(key => tx.get(base.collection("purchaseRequests").doc(key))));
+      const prepared = docs.map((doc, index) => {
+        buyer(doc, uid, policy);
+        const item = doc.data()!;
+        if ((current.bundleId ? item.bundleId !== current.bundleId : doc.id !== p.id) ||
+            item.requesterId !== current.requesterId || item.procurement ||
+            Number(lines[index].quantity) !== Number(item.quantity))
+          throw new HttpsError("failed-precondition", "Os produtos mudaram. Reabra a solicitação.");
+        return {
+          ref: doc.ref.collection("offers").doc(supplier.id),
+          offer: validateOffer(lines[index].offer || {}, item.quantity),
+          name: clean(item.item),
+        };
+      });
+      const previous = await Promise.all(prepared.map(row => tx.get(row.ref)));
+      const conflicts = prepared.filter((_, i) => previous[i].exists);
+      if (conflicts.length)
+        throw new HttpsError("already-exists", "Já existe proposta para " + conflicts.map(row => row.name).join(", ") + ". Desmarque esses itens ou use a edição individual. Nenhum item foi salvo.");
+      for (const row of prepared) tx.create(row.ref, {
+        ...row.offer, supplierId: supplier.id, supplier: clean(supplier.data()!.name),
+        updatedAt: Date.now(), updatedBy: uid, source: "buyer",
+      });
+      return {saved: prepared.length};
+    }
     if (action === "saveOffer") {
       const supplier = await tx.get(
         base.collection("purchaseSuppliers").doc(id(data.supplierId)),
