@@ -43,3 +43,31 @@ export function QuickEntry({products,generate,apply,today}){
     <button type="button" onClick={()=>{apply(preview);setPreview(null)}}>Substituir itens e aplicar dados da prévia</button></>}
   </details>;
 }
+
+export function FrequentItems({scope,records,products,form,choose}){
+  const key='pmFavorites:'+scope;
+  const [ids,setIds]=useState(()=>{
+    try{const saved=JSON.parse(localStorage.getItem(key));return Array.isArray(saved)?saved:[]}catch{return []}
+  });
+  const [warning,setWarning]=useState('');
+  const current=form.item&&catalogProductForRequest(products,form);
+  const byName=new Map();
+  for(const p of products)byName.set(p.name,byName.has(p.name)?null:p);
+  const recent=new Set();
+  for(const r of records){
+    if(form.department&&r.department!==form.department)continue;
+    const p=byName.get(r.item);
+    if(p&&!ids.includes(p.id))recent.add(p);
+    if(recent.size===4)break;
+  }
+  function toggle(){
+    const next=ids.includes(current.id)?ids.filter(id=>id!==current.id):[current.id,...ids];
+    setIds(next);
+    try{localStorage.setItem(key,JSON.stringify(next))}catch{setWarning('Favoritos disponíveis apenas enquanto o formulário estiver aberto.')}
+  }
+  if(!current&&!recent.size&&!ids.length)return null;
+  return <details className="pg-box" open><summary>Favoritos e recentes</summary><div className="pg-tabs">
+    {current&&<button type="button" onClick={toggle}>{ids.includes(current.id)?'Remover dos favoritos':'☆ Favoritar produto'}</button>}
+    {[...products.filter(p=>ids.includes(p.id)),...recent].map(p=><button type="button" key={p.id} onClick={()=>choose(p.id)}>{ids.includes(p.id)?'★ ':''}{p.name}</button>)}
+  </div>{warning}</details>;
+}

@@ -287,7 +287,7 @@ export default function PurchaseWorkspace({
                     />
                   </label>
                 </div>
-                <PaymentEditor offer={offer} quantity={selected.quantity}
+                <PaymentEditor key={supplierId} offer={offer} quantity={selected.quantity}
                   value={offer.paymentPlan}
                   onChange={(v) => setOffer({ ...offer, paymentPlan: v })}
                 />

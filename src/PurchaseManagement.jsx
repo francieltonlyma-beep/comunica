@@ -1,5 +1,5 @@
 import {area} from './purchaseGuide.js';
-import {QuickEntry,PriceHistory,DuplicateCheck} from './PurchaseGuide.jsx';
+import {FrequentItems,QuickEntry,PriceHistory,DuplicateCheck} from './PurchaseGuide.jsx';
 import './purchaseGuide.css';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -209,7 +209,7 @@ export default function PurchaseManagement({ db, appId, companyId, companyCode, 
   const awaitingApproval = item => ['requested', 'quotation'].includes(item.status) && quotedItemsFor(item).some(quoted => quoted.id === item.id);
   const resolvePending = item => {
     if (awaitingApproval(item)) return approverFor(item);
-    if (item.status === 'quotation') return item.buyerId;
+    if (['quotation','rejected'].includes(item.status)) return item.buyerId;
     return item[pendingPurchaseRole(item)];
   };
   const assignmentFor = item => availablePurchaseAssignment(policy, item);
@@ -229,15 +229,16 @@ export default function PurchaseManagement({ db, appId, companyId, companyCode, 
     ? item => canClaim(item) ? user.id : resolvePending(item)
     : resolvePending;
   const categoriesById=new Map(records.map(p=>[p.id,area(p,awaitingApproval(p))]));
-  const mine=records.filter(p=>!['closed','cancelled','rejected'].includes(p.status)&&(canClaim(p)||resolvePending(p)===user?.id));
+  const mine=records.filter(p=>!['closed','cancelled'].includes(p.status)&&(canClaim(p)||resolvePending(p)===user?.id));
   const sections=['Visão geral','Solicitações','Cotações','Aprovações','Pedidos','Recebimento','Financeiro','Cadastros'];
+  const menu=sections.filter(label=>manager||['Visão geral','Solicitações'].includes(label)||(canQuote&&['Cotações','Pedidos','Cadastros'].includes(label))||records.some(p=>categoriesById.get(p.id)===label));
   const metricsFilter={
     'Em andamento':p=>!['closed','rejected','cancelled'].includes(p.status),
     'Em transporte':p=>p.status==='in_transit',
     'Divergências':p=>['exception','finance_dispute'].includes(p.status),
     'Concluídas':p=>p.status==='closed'
   };
-  const subset=metricsFilter[page]?records.filter(metricsFilter[page]):sections.slice(2,7).includes(page)?records.filter(p=>categoriesById.get(p.id)===page):records;
+  const subset=page==='Minhas pendências'?mine:metricsFilter[page]?records.filter(metricsFilter[page]):sections.slice(2,7).includes(page)?records.filter(p=>categoriesById.get(p.id)===page):records;
   const navigate=label=>{if(busy)return;setPage(label);resetFilters();setSelectedId('');setDraft(null);setQuoteDraft(null);setError('');setNotice('')};
   const visible = filterPurchases(subset, filters, search, stageFilter, users, user?.id, today, filterResponsible);
   const needsMyAction = item => Boolean(user?.id && (canClaim(item) || resolvePending(item) === user.id));
@@ -339,7 +340,7 @@ export default function PurchaseManagement({ db, appId, companyId, companyCode, 
     if(step===1){
       const bad=[form,...extraItems].findIndex(row=>!row.item.trim()||!String(row.specification).trim()||!String(row.unit).trim()||!(Number(row.quantity)>0&&Number(row.quantity)<=1000000));
       if(bad>=0)return setRequestError('Item '+(bad+1)+' · informe produto, especificação, quantidade positiva e unidade.');
-      setRequestError('');setStep(2);return;
+      setRequestError('');setStep(2);formRef.current?.scrollTo?.(0,0);return;
     }
     setFormAttempted(true);
     const items = [form,...extraItems.map(item => ({...form,...item}))].map(purchaseFields);
@@ -352,7 +353,7 @@ export default function PurchaseManagement({ db, appId, companyId, companyCode, 
         return setRequestError(`Item ${index + 1}: ${issue}`);
       }
     }
-    if(step===2){setRequestError('');setStep(3);return;}
+    if(step===2){setRequestError('');setStep(3);formRef.current?.scrollTo?.(0,0);return;}
     if (policy?.requesterIds?.length && !policy.requesterIds.includes(user?.id)) return setRequestError('Você não está autorizado a solicitar compras nesta empresa.');
     if (form.buyerId && (!buyerOptions.some(person => person.id === form.buyerId) || (!manager && form.buyerId !== user.id && form.buyerId !== defaultPurchaseBuyer(policy)))) return setRequestError('Escolha um comprador autorizado.');
     if (!online || !db || !companyId || !user?.id) return setRequestError('Conecte-se à empresa para enviar a solicitação.');
@@ -524,7 +525,7 @@ export default function PurchaseManagement({ db, appId, companyId, companyCode, 
 
   return <section className="pm" aria-label="Comunica Integra — gestão de compras">
     <header className="pm-hero"><div><span>COMUNICA INTEGRA · COMPRAS</span><h2>Gestão de compras</h2><p>Do pedido ao destino: acompanhe cada etapa, responsável, entrega e localização.</p></div><button type="button" disabled={!requestReady} onClick={() => { setDuplicateSource(''); setRequestError(''); setFormAttempted(false); setForm({...INITIAL,department:departments.find(d=>d.id===user?.departmentId)?.name || (departments.length===1?departments[0].name:''),buyerId:defaultBuyerId}); setExtraItems([]); setStep(1); setFormOpen(true); setSelectedId(''); setError(''); }}><Plus size={18} /> Nova solicitação</button></header>
-    <nav className="pg-tabs" aria-label="Compras">{sections.map(label=><button type="button" key={label} aria-pressed={page===label||(label==='Solicitações'&&Boolean(metricsFilter[page]))} onClick={()=>navigate(label)}>{label}{sections.slice(2,7).includes(label)&&<small> {records.filter(p=>categoriesById.get(p.id)===label).length}</small>}</button>)}
+    <nav className="pg-tabs" aria-label="Compras">{menu.map(label=><button type="button" key={label} aria-pressed={page===label||(label==='Solicitações'&&Boolean(metricsFilter[page]))} onClick={()=>navigate(label)}>{label}{sections.slice(2,7).includes(label)&&<small> {records.filter(p=>categoriesById.get(p.id)===label).length}</small>}</button>)}
       {requestReady&&<button type="button" onClick={resume}>Retomar rascunho</button>}
     </nav>
     {page==='Cadastros'&&<>
@@ -557,7 +558,7 @@ export default function PurchaseManagement({ db, appId, companyId, companyCode, 
       {mine.slice(0,5).map(item=><button type="button" className="pg-row" key={item.id} onClick={()=>{navigate('Solicitações');beginDetail(item)}}>
       <strong>{item.item}</strong><span>{canClaim(item)?'Fila da equipe':'Com você'} · {describeHandoff(item)?.next||PURCHASE_STAGES[item.status]}</span>
       <span>{purchaseOverdue(item,today)?'Atrasada · ':''}{item.neededBy?.split('-').reverse().join('/')}</span></button>)}
-      {mine.length>5&&<button type="button" onClick={()=>{navigate('Solicitações');setFilters({...PURCHASE_FILTERS,view:'mine'})}}>Ver todas</button>}
+      {mine.length>5&&<button type="button" onClick={()=>{navigate('Solicitações');setPage('Minhas pendências')}}>Ver todas</button>}
     </section></>}
     {notice && <p className="pm-notice" role="status">{notice}</p>}
     {error && <p className="pm-error" role="alert">{error}</p>}
@@ -658,6 +659,7 @@ export default function PurchaseManagement({ db, appId, companyId, companyCode, 
     </div>}
     {formOpen && createPortal(<div className="pm pm-overlay" role="presentation"><form ref={formRef} role="dialog" aria-modal="true" className="pm-modal" data-attempted={formAttempted} noValidate onSubmit={createRequest} aria-label="Nova solicitação de compra"><header><div><span>COMUNICA INTEGRA</span><h3>{duplicateSource ? 'Duplicar solicitação' : 'Nova solicitação'}</h3>{duplicateSource && <p>Origem: {duplicateSource}. Confira os itens copiados e preencha o novo prazo.</p>}</div><button type="button" aria-label="Fechar formulário" disabled={busy} onClick={() => setFormOpen(false)}><X size={20}/></button></header><div className="pg-tabs">{['Produtos','Destino e prazo','Revisão'].map((label,index)=><span key={label} aria-current={step===index+1?'step':undefined}>{index+1} · {label}</span>)}</div>
       {step===1&&<><QuickEntry products={products} today={today} generate={args=>httpsCallable(getFunctions(db.app,'us-central1'),'generateAiText')(args)} apply={({items,fields})=>{setForm(prev=>({...prev,...items[0],...fields}));setExtraItems(items.slice(1));setRequestError('')}}/>
+      <FrequentItems key={scope} scope={scope} records={records} products={products} form={form} choose={id=>chooseProduct(id,setForm)}/>
       <PriceHistory item={form} records={records} products={products}/></>}
       {step===3&&<section className="pg-box"><h3>Confira antes de enviar</h3>{[form,...extraItems].map((p,i)=><p key={i}><strong>{p.quantity} {p.unit} · {p.item}</strong> — {p.specification}</p>)}<p>{form.department} → {form.destination} · {form.neededBy.split('-').reverse().join('/')} · {PRIORITIES[form.priority]}</p><p>{form.reason}</p><p>Comprador · {form.buyerId?displayUser(form.buyerId):'A definir'}</p></section>}
       <div className="pm-form-grid">

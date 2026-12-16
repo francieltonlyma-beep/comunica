@@ -1,7 +1,7 @@
 import {findCatalogProduct,catalogProductSelection} from '../functions/src/purchaseProductCatalog.mjs';
 export function area(p,approval){
   if(approval) return 'Aprovações';
-  if(['requested','quotation'].includes(p.status)) return 'Cotações';
+  if(['requested','quotation','rejected'].includes(p.status)) return 'Cotações';
   if(['approved','ordered'].includes(p.status)) return 'Pedidos';
   if(['received','exception','stored','in_transit'].includes(p.status)) return 'Recebimento';
   if(['delivered','finance_dispute','closed'].includes(p.status)) return 'Financeiro';
