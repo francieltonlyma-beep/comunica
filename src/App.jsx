@@ -12374,6 +12374,8 @@ const handleDownload = async (fileUrl, fileName) => {
               today={todayStr} selectedDate={selectedCalendarDay} onSelectDate={setSelectedCalendarDay}
               careerAgenda={canOpenCareers && canOpenModule('scale') ? {
                 state: careerAgendaState,
+                routines: getTenantCollection('hrRoutines'),
+                scope: JSON.stringify([activeCompany.id, dbUser.uid]),
                 applications: careerAgendaState === 'ready' ? careerApplications : [],
                 onEdit: canEditCareerInterview ? openCareerInterview : undefined,
               } : undefined}

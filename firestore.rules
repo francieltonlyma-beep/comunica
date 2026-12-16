@@ -929,6 +929,18 @@ service cloud.firestore {
         allow read: if kind == 'scheduleSwapRequests' && access(company) && ((schedulePlanningManager(app, company) && canManageCalendar(app, company))
           || resource.data.get('requesterId', '') == request.auth.uid || resource.data.get('targetUserId', '') == request.auth.uid);
         allow read: if kind == 'documents' && documentAudience(app, company, resource.data);
+        function routineEditor() {
+          return support() || (careerManager(app, company) && canEdit(app, company));
+        }
+        allow read: if kind == 'hrRoutines' && (support() || careerManager(app, company));
+        allow delete: if kind == 'hrRoutines' && routineEditor();
+        allow create, update: if kind == 'hrRoutines' && routineEditor()
+          && request.resource.data.keys().hasOnly(['title','date','time','notes'])
+          && request.resource.data.title is string && request.resource.data.title.size() > 0
+          && request.resource.data.title.size() <= 120
+          && request.resource.data.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+          && request.resource.data.time.matches('([01][0-9]|2[0-3]):[0-5][0-9]')
+          && request.resource.data.notes is string && request.resource.data.notes.size() <= 1500;
         allow read: if kind == 'applications' && (support() || careerManager(app, company));
         allow create: if kind == 'roles' && manages(app, company) && !exists(salaryPlanPath(id));
         allow update: if kind == 'roles' && manages(app, company)

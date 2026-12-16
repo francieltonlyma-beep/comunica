@@ -1,3 +1,4 @@
+import HrRoutines from './HrRoutines.jsx';
 import { useState } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight, Pencil } from 'lucide-react';
 import CareerInterviewDetails from './CareerInterviewDetails.jsx';
@@ -23,7 +24,7 @@ export default function CareerInterviewAgenda({ agenda, date, today, onSelectDat
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h3 className="flex items-center gap-2 font-extrabold"><CalendarDays size={19} /> Agenda do RH</h3>
-        <p className="sc-muted">Pré-entrevistas do Banco de Talentos · horário de Brasília</p>
+        <p className="sc-muted">Rotinas e pré-entrevistas · horário de Brasília</p>
       </div>
       <div className="sc-segment" aria-label="Período da agenda">
         <button type="button" aria-pressed={view === 'day'} onClick={() => setView('day')}>Dia</button>
@@ -46,6 +47,8 @@ export default function CareerInterviewAgenda({ agenda, date, today, onSelectDat
         </select>
       </label>}
     </div>
+    {agenda.routines && <HrRoutines key={agenda.scope} source={agenda.routines} editable={Boolean(agenda.onEdit)}
+      date={date} start={dates[0]} end={dates[dates.length - 1]} onSelectDate={onSelectDate} />}
     {agenda.state === 'loading' && <p role="status" className="sc-muted">Carregando pré-entrevistas…</p>}
     {agenda.state === 'error' && <p role="alert" className="sc-muted">Não foi possível carregar as pré-entrevistas. Confira sua conexão e atualize a página.</p>}
     {agenda.state === 'ready' && <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
