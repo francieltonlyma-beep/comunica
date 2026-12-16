@@ -910,6 +910,20 @@ service cloud.firestore {
           && validRecordedUnavailability(id, getAfter(calendarPath()).data, request.resource.data.kind);
         allow delete: if canManageRecordedUnavailability() && !existsAfter(calendarPath());
       }
+      match /hrRoutines/{routineId} {
+        function routineEditor() {
+          return support() || (careerManager(app, company) && canEdit(app, company));
+        }
+        allow read: if (support() || careerManager(app, company));
+        allow delete: if routineEditor();
+        allow create, update: if routineEditor()
+          && request.resource.data.keys().hasOnly(['title','date','time','notes'])
+          && request.resource.data.title is string && request.resource.data.title.size() > 0
+          && request.resource.data.title.size() <= 120
+          && request.resource.data.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+          && request.resource.data.time.matches('([01][0-9]|2[0-3]):[0-5][0-9]')
+          && request.resource.data.notes is string && request.resource.data.notes.size() <= 1500;
+      }
       match /{kind}/{id} {
         function privateAttendancePath() {
           return /databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/attendancePrivate/$(id);
@@ -929,18 +943,6 @@ service cloud.firestore {
         allow read: if kind == 'scheduleSwapRequests' && access(company) && ((schedulePlanningManager(app, company) && canManageCalendar(app, company))
           || resource.data.get('requesterId', '') == request.auth.uid || resource.data.get('targetUserId', '') == request.auth.uid);
         allow read: if kind == 'documents' && documentAudience(app, company, resource.data);
-        function routineEditor() {
-          return support() || (careerManager(app, company) && canEdit(app, company));
-        }
-        allow read: if kind == 'hrRoutines' && (support() || careerManager(app, company));
-        allow delete: if kind == 'hrRoutines' && routineEditor();
-        allow create, update: if kind == 'hrRoutines' && routineEditor()
-          && request.resource.data.keys().hasOnly(['title','date','time','notes'])
-          && request.resource.data.title is string && request.resource.data.title.size() > 0
-          && request.resource.data.title.size() <= 120
-          && request.resource.data.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
-          && request.resource.data.time.matches('([01][0-9]|2[0-3]):[0-5][0-9]')
-          && request.resource.data.notes is string && request.resource.data.notes.size() <= 1500;
         allow read: if kind == 'applications' && (support() || careerManager(app, company));
         allow create: if kind == 'roles' && manages(app, company) && !exists(salaryPlanPath(id));
         allow update: if kind == 'roles' && manages(app, company)
@@ -1633,21 +1635,23 @@ service cloud.firestore {
           value.matches('^[0-9]{1,8}([.][0-9]{1,2})?$') && float(value) <= maximum));
       }
       function salaryValue(value) { return value == '' ? 0 : float(value); }
-      function salaryOverride(value, cct, minimum, base) {
+      function salaryOverride(value, threshold) {
         return salaryDecimal(value, 10000000) && (value == '' || (
-          float(value) >= cct && float(value) >= minimum && float(value) >= base));
+          float(value) >= threshold));
       }
       function validSalaryAmounts(plan) {
         let cct = salaryValue(plan.cct);
         let minimum = salaryValue(plan.minimum);
         let base = salaryValue(plan.base);
+        let lowerBound = cct > minimum ? cct : minimum;
+        let threshold = base > lowerBound ? base : lowerBound;
         let values = plan.overrides;
-        return (cct > 0 || minimum > 0 || base > 0)
-          && salaryOverride(values[0], cct, minimum, base) && salaryOverride(values[1], cct, minimum, base)
-          && salaryOverride(values[2], cct, minimum, base) && salaryOverride(values[3], cct, minimum, base)
-          && salaryOverride(values[4], cct, minimum, base) && salaryOverride(values[5], cct, minimum, base)
-          && salaryOverride(values[6], cct, minimum, base) && salaryOverride(values[7], cct, minimum, base)
-          && salaryOverride(values[8], cct, minimum, base);
+        return threshold > 0
+          && salaryOverride(values[0], threshold) && salaryOverride(values[1], threshold)
+          && salaryOverride(values[2], threshold) && salaryOverride(values[3], threshold)
+          && salaryOverride(values[4], threshold) && salaryOverride(values[5], threshold)
+          && salaryOverride(values[6], threshold) && salaryOverride(values[7], threshold)
+          && salaryOverride(values[8], threshold);
       }
       function validSalaryPlan(plan, role) {
         let supervisor = plan.supervisor;
