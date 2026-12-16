@@ -4285,16 +4285,24 @@ const getStatusEmTempoReal = (colaborador) => {
       throw new Error('Não foi possível salvar a pré-entrevista. Tente novamente.', { cause: error });
     }
 
-    setCareerInterviewDraft(null);
+    if (!draft.openEmail) setCareerInterviewDraft(null);
     triggerNotification(interview ? 'Pré-entrevista salva no portal do candidato.' : 'Cancelamento registrado no portal do candidato.');
-    if (draft.openEmail && application.email) {
+    if (draft.openEmail) {
       const details = [
         interview && `${careerInterviewWhen(interview)} (horário de Brasília) · ${interview.format}`,
         interview?.location,
         interview?.contact && `Confirme sua presença ou peça outro horário por ${interview.contact}.`,
-        `Portal do candidato: ${careerPortalUrl(new URL(careerRegistrationUrl).origin, companyId, application.vacancyId)}`,
+        `Portal do candidato: ${careerPortalUrl(Capacitor.isNativePlatform() ? 'https://comunica-info.web.app' : window.location.origin, companyId, application.vacancyId)}`,
       ].filter(Boolean).join('\n');
-      window.location.assign(careerEmailUrl(application, `${title} — ${application.vacancyTitle}`, `Olá, ${application.name}.\n\n${message}\n\n${details}\n\nAtenciosamente,\n${activeCompany?.name || 'Equipe de recrutamento'}`));
+      const subject = [title, application.vacancyTitle].filter(Boolean).join(' — ');
+      const body = `Olá, ${application.name}.\n\n${message}\n\n${details}\n\nAtenciosamente,\n${activeCompany?.name || 'Equipe de recrutamento'}`;
+      const email = (application.email || '').trim();
+      const href = email ? careerEmailUrl({ email }, subject, body).replace('%40', '@') : '';
+      setCareerInterviewDraft({ application, companyId, uid, preview: { subject, body, email, href } });
+      if (email) {
+        try { window.location.assign(href); }
+        catch { triggerNotification('Use a cópia da mensagem para enviar o e-mail.'); }
+      }
     }
   };
 
@@ -14075,7 +14083,27 @@ const handleDownload = async (fileUrl, fileName) => {
       )}
 
       {careerInterviewDraft && canEditCareerInterview && careerInterviewDraft.companyId === activeCompany?.id && careerInterviewDraft.uid === dbUser?.uid && (
-        <CareerInterviewEditor application={careerInterviewDraft.application} interviewsByDate={careerInterviewsByDate(careerApplications)} onSave={saveCareerInterview} onClose={() => setCareerInterviewDraft(null)} />
+        careerInterviewDraft.preview ? (
+          <dialog ref={node => { if (node && !node.open) node.showModal(); }}
+            onClose={() => setCareerInterviewDraft(null)} aria-label="Cópia para e-mail"
+            className="m-auto w-[94vw] max-w-xl rounded-2xl bg-white p-5 text-slate-900 backdrop:bg-black/50">
+            <h2 className="text-lg font-bold">Cópia para e-mail</h2>
+            <p className="my-2 text-sm">Aviso salvo no portal. Revise e envie a mensagem pelo seu aplicativo de e-mail.</p>
+            <p className="break-words"><strong>Para</strong> {careerInterviewDraft.preview.email || 'E-mail não cadastrado'}</p>
+            <p className="break-words"><strong>Assunto</strong> {careerInterviewDraft.preview.subject}</p>
+            <textarea readOnly aria-label="Mensagem ao candidato" className="my-3 h-56 w-full rounded-xl border p-3 text-sm"
+              value={careerInterviewDraft.preview.body} onFocus={event => event.target.select()} />
+            <div className="flex flex-wrap gap-3 font-semibold">
+              {careerInterviewDraft.preview.email && <a className="text-blue-700" href={careerInterviewDraft.preview.href}>Abrir e-mail</a>}
+              <button type="button" onClick={async event => {
+                const field = event.currentTarget.closest('dialog').querySelector('textarea');
+                try { await navigator.clipboard.writeText(field.value); field.focus(); field.select(); }
+                catch { field.focus(); field.select(); window.alert('Copie o texto selecionado manualmente.'); }
+              }}>Copiar mensagem</button>
+              <button type="button" className="ml-auto" onClick={() => setCareerInterviewDraft(null)}>Fechar</button>
+            </div>
+          </dialog>
+        ) : <CareerInterviewEditor application={careerInterviewDraft.application} interviewsByDate={careerInterviewsByDate(careerApplications)} onSave={saveCareerInterview} onClose={() => setCareerInterviewDraft(null)} />
       )}
 
       {/* REGISTRO DE AUSÊNCIA DETALHADO */}
