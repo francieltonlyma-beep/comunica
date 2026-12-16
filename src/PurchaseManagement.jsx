@@ -231,7 +231,6 @@ export default function PurchaseManagement({ db, appId, companyId, companyCode, 
   const categoriesById=new Map(records.map(p=>[p.id,area(p,awaitingApproval(p))]));
   const mine=records.filter(p=>!['closed','cancelled'].includes(p.status)&&(canClaim(p)||resolvePending(p)===user?.id));
   const sections=['Visão geral','Solicitações','Cotações','Aprovações','Pedidos','Recebimento','Financeiro','Cadastros'];
-  const menu=sections.filter(label=>manager||['Visão geral','Solicitações'].includes(label)||(canQuote&&['Cotações','Pedidos','Cadastros'].includes(label))||records.some(p=>categoriesById.get(p.id)===label));
   const metricsFilter={
     'Em andamento':p=>!['closed','rejected','cancelled'].includes(p.status),
     'Em transporte':p=>p.status==='in_transit',
@@ -277,6 +276,7 @@ export default function PurchaseManagement({ db, appId, companyId, companyCode, 
   const roleFor = item => { const role = pendingPurchaseRole(item); return resolvePending(item) === user?.id ? ({buyerId:'comprador',approverId:item.quotedPrice > 0 ? 'aprovação' : 'cotação',receiverId:'recebimento e NF',recipientId:'destinatário',financeId:'financeiro'}[role] || '') : ''; };
   const editBuyer = manager || selected?.buyerId === user?.id;
   const canQuote = !policy?.buyerIds?.length || policy.buyerIds.includes(user?.id);
+  const menu=sections.filter(label=>manager||['Visão geral','Solicitações'].includes(label)||(canQuote&&['Cotações','Pedidos','Cadastros'].includes(label))||records.some(p=>categoriesById.get(p.id)===label));
   const canRequest = !policy?.requesterIds?.length || policy.requesterIds.includes(user?.id);
   const buyerOptions = users.filter(person => !policy?.buyerIds?.length || policy.buyerIds.includes(person.id));
   const companyBuyerId = defaultPurchaseBuyer(policy);
