@@ -38,6 +38,8 @@ import { loginErrorMessage } from './loginError';
 import { isLoginCompanyIdentified } from './loginCompany';
 import { loginDirectoryUsers, filterLoginEmployees, normalizeLoginName } from './loginDirectory.js';
 import { getPendingInstallPrompt, takeInstallPrompt, subscribeInstallPrompt } from './installPrompt.js';
+const PeoplePortal = lazy(() => import('./PeoplePortal.jsx'));
+const ExternalDesk = lazy(() => import('./ExternalDesk.jsx'));
 const ScheduleAiPanel = lazy(() => import('./ScheduleAiPanel.jsx'));
 import { commitAtomicRecords } from './atomicRecords';
 import { eventAnnouncementTitle, eventAnnouncementContent, linkedEventAnnouncementIds } from './calendarEventLinks';
@@ -11052,6 +11054,9 @@ const notificationsToShow = [...notificationItems]
           {/* TAB: DASHBOARD */}
           {activeTab === 'dashboard' && (
             <div data-tour="dashboard" className="flex flex-col gap-3 sm:gap-4 animate-in fade-in duration-300">
+              {db && dbUser && currentUser?.id === dbUser.uid && activeCompany?.id && !currentUser.isDeveloper && authScope.companyId === activeCompany.id &&
+                <Suspense fallback={null}><PeoplePortal key={activeCompany.id+dbUser.uid} db={db} company={activeCompany.id} uid={dbUser.uid} today={todayStr} name={currentUser.name} companyName={activeCompany.name}
+                  links={ [['scale','Escalas'],['time-pilot','Meu ponto'],['documents','Arquivos'],['services','Serviços'],['my-development','Meu desenvolvimento']].filter(([id])=>canOpenModule(id)).map(([id,label])=>[label,()=>setActiveTab(id)]) } /></Suspense>}
               <section data-tour="dashboard-overview" aria-label="Visão geral" className="rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm sm:px-5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
@@ -12142,6 +12147,7 @@ const handleDownload = async (fileUrl, fileName) => {
                     ))}
                   </div>
                 </section>
+                {confidentialPersonnel && dbUser && activeCompany?.id && <Suspense fallback={null}><ExternalDesk key={activeCompany.id} db={db} company={activeCompany.id} uid={dbUser.uid} scope="interviews" kind="Entrevista" ai={callGemini} titleFor={careerOpportunityTitle} applications={careerFilteredApplications.filter(a=>applicationRetentionMs(a)>careerNow)} /></Suspense>}
                 {careerTimingGroups && <CareerStageTiming rows={careerTimingGroups} stage={careerStageFilter} now={careerNow}
                   selectStage={stage => { setCareerStageFilter(stage); setCareerQueueFilter('all'); }}
                   selectStalled={stage => { setCareerStageFilter(stage); setCareerQueueFilter('stalled'); }} />}
@@ -12460,7 +12466,14 @@ const handleDownload = async (fileUrl, fileName) => {
           )}
           {activeTab === 'management' && canUsePersonnel && dbUser && activeCompany?.id && ['hr-pending', 'hr-action', 'hr-file'].includes(managementView) && (
             <Suspense fallback={<p>Carregando rotinas do RH…</p>}>
-              <PersonnelWorkspace key={JSON.stringify([activeCompany.id, dbUser.uid, confidentialPersonnel, localAdmissionDraft?.caseId, managementView === 'hr-action'])}
+              <PersonnelWorkspace planCalendar={mayRegisterCompanyMissedWork && canOpenModule('scale') ? (id,start,end)=>{
+                  setSelectedCalendarDay(start);
+                  const employee=employeesList.find(user=>user.id===id);
+                  if(!employee)return triggerNotification('Revise o vínculo do colaborador.','error');
+                  setNewPresence({userId:id,name:employee.name,dept:attendanceDepartmentFor(employee)||'rh',startDate:start,endDate:end,notes:'',status:'Férias'});
+                  setActiveTab('scale');
+                  setShowPresenceModal(true);
+                }:undefined} key={JSON.stringify([activeCompany.id, dbUser.uid, confidentialPersonnel, localAdmissionDraft?.caseId, managementView === 'hr-action'])}
                 db={db} company={activeCompany.id} uid={dbUser.uid} employees={employeesList} departments={departmentsList}
                 confidential={confidentialPersonnel} employeeId={personnelEmployee} selectEmployee={setPersonnelEmployee}
                 roles={rolesList} reviewActivities={currentUser.isAdmin ? reviewDemands : undefined}

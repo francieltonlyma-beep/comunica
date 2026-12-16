@@ -5,7 +5,7 @@ import {displayDay,personnelKinds} from './personnelModel.js';
 const small='rounded-lg border border-blue-300 bg-white px-3 py-2 text-sm font-bold text-blue-900';
 const panel='space-y-3 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-slate-900';
 
-export function PlanningList({rows,today,start,edit}){
+export function PlanningList({rows,today,start,edit,planCalendar}){
   const [filter,setFilter]=useState('all');
   const list=rows.filter(r=>r.status!=='Cancelado' && (vacation(r)||r.kind==='admission') &&
     (filter==='all'||r.kind===filter)).sort((a,b)=>a.due.localeCompare(b.due));
@@ -26,7 +26,8 @@ export function PlanningList({rows,today,start,edit}){
           {open&&row.due<today&&<strong className="text-red-800">Prazo vencido · </strong>}
           {exp&&<span>Fim da experiência {displayDay(row.nextDate)}</span>}
           {vacation(row)&&<p>Início {displayDay(row.effective||row.planned)} · Retorno {displayDay(row.nextDate)} · {row.checks.includes('Férias aprovadas pelo RH')?'Aprovadas pelo RH':'Aguardando aprovação'}</p>}
-        </div><button type="button" className={small} onClick={()=>edit(row)}>Revisar</button>
+        </div>{planCalendar&&vacation(row)&&row.checks.includes('Férias aprovadas pelo RH')&&!row.checks.includes('Calendário atualizado')&&leavePlan(row,[]).duration>0&&<button type="button" className={small} onClick={()=>planCalendar(row.employeeId,row.effective||row.planned,addDays(row.nextDate,-1))}>Conferir no calendário</button>}
+        <button type="button" className={small} onClick={()=>edit(row)}>Revisar</button>
       </article>
     })}{!list.length&&<p>Nenhum processo encontrado neste filtro.</p>}</div>
   </details>

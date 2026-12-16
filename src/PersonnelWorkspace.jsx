@@ -1,3 +1,6 @@
+import PeopleManagement from './PeopleManagement.jsx';
+import ExternalDesk from './ExternalDesk.jsx';
+import {dayAfter} from './peopleKit.js';
 import { PlanningEditor, PlanningList } from './HrPlanning.jsx';
 import { leavePlan, vacation } from './hrPlanning.js';
 import HrActionQueue from './HrActionQueue.jsx';
@@ -428,6 +431,7 @@ function CaseHistory({ db, company, row, employees }) {
 }
 
 export default function PersonnelWorkspace({
+  planCalendar,
   db,
   company,
   uid,
@@ -527,7 +531,12 @@ export default function PersonnelWorkspace({
           {message}
         </p>
       )}
-      {!draft && !common.loading && !common.error && <PlanningList rows={view === 'file' ? common.rows.filter(item => item.employeeId === employeeId) : common.rows} today={today}
+      {!draft && confidential && view !== 'file' && !common.loading && !common.error && <>
+        <PeopleManagement db={db} company={company} uid={uid} employees={employees} departments={departments} rows={common.rows} today={today}
+          plan={r=>setDraft({...newCase(r.author,uid,'leave'),title:'Férias · Pedido pelo portal',planned:r.start,nextDate:dayAfter(r.end,1),checks:['Solicitação recebida'],note:r.body})}/>
+        <ExternalDesk db={db} company={company} uid={uid} scope="admission" kind="Admissão"/>
+      </>}
+      {!draft && !common.loading && !common.error && <PlanningList planCalendar={planCalendar} rows={view === 'file' ? common.rows.filter(item => item.employeeId === employeeId) : common.rows} today={today}
         start={type => {setMessage('');setDraft({...newCase(view === 'file' ? employeeId : '',uid,type),title:type==='leave'?'Férias':'Admissão digital'});}}
         edit={row => {setMessage('');setDraft(row);}} />}
       {draft ? (

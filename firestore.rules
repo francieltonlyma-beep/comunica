@@ -1471,6 +1471,94 @@ service cloud.firestore {
           && request.resource.data.note is string && request.resource.data.note.size() <= 1000
           && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;
       }
+      function peopleMember() {
+        return app == 'comunica-salvador' && member(company);
+      }
+      function peopleCreated(d) {
+        return d.author == request.auth.uid && d.at == request.time;
+      }
+      function peoplePDF(v) {
+        return v == null || (v is bytes && v.size() > 0 && v.size() <= 716800);
+      }
+      match /peopleRequests/{key} {
+        allow read: if peopleMember() && (resource.data.author == request.auth.uid || personnelAccess(true));
+        allow create: if peopleMember() && peopleCreated(request.resource.data)
+          && request.resource.data.keys().hasOnly(['author','at','kind','body','start','end','status','reply'])
+          && request.resource.data.kind in ['Férias','Atualização cadastral','Declaração','Dúvida sobre folha','Outro']
+          && request.resource.data.status == 'Pendente' && request.resource.data.reply == ''
+          && request.resource.data.body is string && request.resource.data.body.size() <= 800
+          && hrDate(request.resource.data.start) && hrDate(request.resource.data.end)
+          && (request.resource.data.kind != 'Férias' || (request.resource.data.start != '' && request.resource.data.end != ''));
+        allow update: if personnelAccess(true) && resource.data.status == 'Pendente'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reply'])
+          && request.resource.data.status in ['Atendido','Recusado'] && request.resource.data.reply is string && request.resource.data.reply.size() <= 700;
+      }
+      match /peopleLibrary/{key} {
+        allow read: if peopleMember() && (resource.data.audience in ['all',request.auth.uid] || personnelAccess(true));
+        allow create: if personnelAccess(true) && peopleCreated(request.resource.data)
+          && request.resource.data.keys().hasOnly(['at','author','kind','audience','title','body','due','file','answer','question','active'])
+          && request.resource.data.kind in ['Documento','Curso','Benefício'] && request.resource.data.active == true
+          && request.resource.data.audience is string && (request.resource.data.kind != 'Documento' || request.resource.data.audience != 'all')
+          && request.resource.data.title is string && request.resource.data.body is string && hrDate(request.resource.data.due)
+          && peoplePDF(request.resource.data.file);
+        allow update: if personnelAccess(true) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active']) && request.resource.data.active == false;
+      }
+      match /peopleReceipts/{key} {
+        function assigned(item) {
+          let r = get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/peopleLibrary/$(item)).data;
+          return r.active && r.audience in ['all',request.auth.uid];
+        }
+        allow read: if peopleMember() && (resource.data.author == request.auth.uid || personnelAccess(true));
+        allow create: if peopleMember() && peopleCreated(request.resource.data)
+          && request.resource.data.keys().hasOnly(['at','author','item','status'])
+          && request.resource.data.status == 'Recebido' && key == request.resource.data.item + '_' + request.auth.uid
+          && assigned(request.resource.data.item);
+        allow update: if personnelAccess(true) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+          && request.resource.data.status in ['Aprovado','Recusado'] && resource.data.status == 'Recebido';
+      }
+      match /peoplePeriods/{key} {
+        allow read: if personnelAccess(true);
+        allow create: if personnelAccess(true) && peopleCreated(request.resource.data)
+          && request.resource.data.keys().hasOnly(['at','author','person','from','to','start','end','days'])
+          && request.resource.data.person is string && request.resource.data.days is int && request.resource.data.days > 0 && request.resource.data.days <= 365
+          && hrDate(request.resource.data['from']) && hrDate(request.resource.data.to) && hrDate(request.resource.data.start) && hrDate(request.resource.data.end);
+      }
+      match /peopleTalent/{key} {
+        allow read: if personnelAccess(true);
+        allow create: if personnelAccess(true) && peopleCreated(request.resource.data)
+          && request.resource.data.keys().hasOnly(['at','author','person','cell','role','readiness','body','due'])
+          && request.resource.data.cell.matches('[1-3]-[1-3]') && request.resource.data.person is string
+          && request.resource.data.role is string && request.resource.data.body is string && request.resource.data.readiness is string
+          && hrDate(request.resource.data.due);
+      }
+      match /peopleInterviewLinks/{id} {
+        allow get: if personnelAccess(true);
+        allow create: if personnelAccess(true) && peopleCreated(request.resource.data)
+          && request.resource.data.keys().hasOnly(['at','author','application']) && request.resource.data.application is string;
+      }
+      match /peopleShares/{secret} {
+        function activeLink(d) {
+          return app == 'comunica-salvador' && secret.matches('[a-f0-9-]{72}') && d.active == true && request.time < d.until
+            && get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)).data.get('codeBlocked', false) == false;
+        }
+        allow get: if activeLink(resource.data) || personnelAccess(true);
+        allow list: if personnelAccess(true);
+        allow create: if personnelAccess(true) && peopleCreated(request.resource.data)
+          && request.resource.data.keys().hasOnly(['author','at','kind','scope','title','body','file','active','until'])
+          && secret.matches('[a-f0-9-]{72}') && request.resource.data.active == true
+          && request.resource.data.kind in ['Admissão','Entrevista','Contabilidade']
+          && request.resource.data.title is string && request.resource.data.body is string && request.resource.data.scope is string
+          && request.resource.data.until > request.time && request.resource.data.until <= request.time + duration.value(49,'h')
+          && peoplePDF(request.resource.data.file) && (request.resource.data.kind == 'Contabilidade' || request.resource.data.file == null);
+        allow update: if personnelAccess(true) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active']) && request.resource.data.active == false;
+        match /returns/single {
+          allow get: if personnelAccess(true);
+          allow create: if activeLink(get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/peopleShares/$(secret)).data)
+            && request.resource.data.keys().hasOnly(['body','at','file']) && request.resource.data.at == request.time
+            && request.resource.data.body is string && request.resource.data.body.size() > 0 && request.resource.data.body.size() <= 6000
+            && peoplePDF(request.resource.data.file);
+        }
+      }
       match /accountingRounds/{period} {
         function validRound(d) {
           return period.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')

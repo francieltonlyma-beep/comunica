@@ -1,3 +1,4 @@
+import ExternalDesk from './ExternalDesk.jsx';
 import {useEffect,useState} from 'react';
 import {collection,doc,onSnapshot,orderBy,query,runTransaction,serverTimestamp} from 'firebase/firestore';
 
@@ -53,6 +54,7 @@ export default function AccountingDesk({db,company,uid,month,savedCount,records}
     </label>
     <div className="flex flex-wrap gap-2">{transitions[stage].map(next=><button type="button" key={next} disabled={busy} className="rounded-lg bg-blue-900 px-3 py-2 font-bold text-white" onClick={()=>advance(next)}>{({'Enviada':'Registrar envio','Devolvida':'Registrar devolução','Correção solicitada':'Solicitar correção interna','Aprovada':'Aprovar conferência','Reaberta':'Reabrir conferência'})[next]}</button>)}</div></>}
     {error&&<p role="alert" className="mt-2 text-red-700">{error}</p>}
+    <ExternalDesk db={db} company={company} uid={uid} kind="Contabilidade" scope={month}/>
     <ol className="mt-3 max-h-60 overflow-auto">{rows?.map(item=><li key={item.revision} className="break-words border-t py-2"><strong>#{item.revision} · {item.stage}</strong> · {item.updatedAt?.toDate().toLocaleString('pt-BR')} · {item.count} apurações<p>{item.note}</p></li>)}</ol>
   </details>;
 }
