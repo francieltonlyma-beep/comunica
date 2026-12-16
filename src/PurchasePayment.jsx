@@ -1,6 +1,7 @@
+import {quoteCents,splitPlan} from './purchasePlan.js';
 import { useState } from "react";
 import { PAYMENT_METHODS, PAYMENT_BASES } from "./purchasePaymentOptions.js";
-export function PaymentEditor({ value, onChange, disabled = false }) {
+export function PaymentEditor({ value, onChange, offer, quantity, totalCents, disabled = false }) {
   const [count, setCount] = useState(1);
   const [interval, setIntervalValue] = useState(30);
   const change = (key, v) => onChange({ ...value, [key]: v });
@@ -9,23 +10,19 @@ export function PaymentEditor({ value, onChange, disabled = false }) {
       "installments",
       value.installments.map((p, i) => (i === index ? { ...p, [key]: v } : p)),
     );
-  function repeat() {
-    const first = value.installments[0];
-    const n = Math.max(1, Math.min(36, Number(count) || 1));
-    change(
-      "installments",
-      Array.from({ length: n }, (_, i) => {
-        const date = first.dueDate
-          ? new Date(`${first.dueDate}T12:00:00Z`)
-          : null;
-        date?.setUTCDate(date.getUTCDate() + i * Number(interval));
-        return {
-          ...first,
-          days: Number(first.days || 0) + i * Number(interval),
-          dueDate: date?.toISOString().slice(0, 10) || "",
-        };
-      }),
-    );
+  const [entry,setEntry]=useState('');
+  const [issue,setIssue]=useState('');
+  const [start,setStart]=useState(null);
+  const total=totalCents ?? quoteCents(offer,quantity);
+  const diff=total-value.installments.reduce((sum,row)=>sum+Math.round(Number(row.amount)*100),0);
+  const currency=c=>(c/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+  const first=start||value.installments[0];
+  function repeat(){
+    try{
+      const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(new Date());
+      const rows=splitPlan(total,count,interval,entry,first,value.basis,today);
+      setStart({...first}); change('installments',rows); setIssue('');
+    }catch(e){setIssue(e.message)}
   }
   return (
     <fieldset className="pm-payment" disabled={disabled}>
@@ -58,10 +55,37 @@ export function PaymentEditor({ value, onChange, disabled = false }) {
           </select>
         </label>
       </div>
-      <p className="pm-hint">
-        Inclua a entrada como primeira parcela. A soma deve cobrir o total deste
-        item com frete e desconto.
-      </p>
+      <p aria-live="polite">Total com frete e desconto <strong>{currency(total)}</strong> · {diff ? 'Diferença '+currency(diff) : total?'Valores conferidos':'Informe o preço'}</p>
+      <div className="pm-fields">
+        <label>Entrada opcional (R$) · {value.basis==='datas'?'hoje':'dia 0'}
+        <input type="number" min="0" step="0.01" value={entry} onChange={e=>setEntry(e.target.value)}/></label>
+        <label>Primeiro vencimento do saldo {value.basis==='datas'?'':'(dias)'}
+        {value.basis==='datas'?<input type="date" value={first.dueDate||''} onChange={e=>setStart({...first,dueDate:e.target.value})}/>:<input type="number" min="0" value={first.days??0} onChange={e=>setStart({...first,days:e.target.value})}/>}</label>
+        <label>
+          Parcelas do saldo
+          <input
+            type="number"
+            min="1"
+            max="36"
+            value={count}
+            onChange={(e) => setCount(e.target.value)}
+          />
+        </label>
+        <label>
+          Intervalo em dias
+          <input
+            type="number"
+            min="0"
+            max="365"
+            value={interval}
+            onChange={(e) => setIntervalValue(e.target.value)}
+          />
+        </label>
+        <button type="button" onClick={repeat}>
+          Calcular e substituir parcelas
+        </button>
+      </div>
+      {issue&&<p role="alert">{issue}</p>}
       {value.installments.map((p, i) => (
         <div className="pm-payment-row" key={i}>
           <strong>{i + 1}ª</strong>
@@ -122,29 +146,6 @@ export function PaymentEditor({ value, onChange, disabled = false }) {
           }
         >
           Adicionar parcela
-        </button>
-        <label>
-          Repetir primeira parcela
-          <input
-            type="number"
-            min="1"
-            max="36"
-            value={count}
-            onChange={(e) => setCount(e.target.value)}
-          />
-        </label>
-        <label>
-          Intervalo em dias
-          <input
-            type="number"
-            min="0"
-            max="365"
-            value={interval}
-            onChange={(e) => setIntervalValue(e.target.value)}
-          />
-        </label>
-        <button type="button" onClick={repeat}>
-          Gerar parcelas
         </button>
       </div>
       <label>

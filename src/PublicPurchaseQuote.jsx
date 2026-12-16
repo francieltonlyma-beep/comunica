@@ -163,7 +163,7 @@ export default function PublicPurchaseQuote() {
                             />
                           </label>
                         </div>
-                        <PaymentEditor
+                        <PaymentEditor offer={v} quantity={p.quantity}
                           value={v.paymentPlan}
                           onChange={(value) =>
                             field(p.id, "paymentPlan", value)

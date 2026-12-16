@@ -47,6 +47,7 @@ export default function PurchaseWorkspace({
   const [supplierId, setSupplierId] = useState("");
   const [supplierSearch, setSupplierSearch] = useState("");
   const [offer, setOffer] = useState(() => emptyOffer(selected.quantity));
+  const [fastest,setFastest]=useState(false);
   const [filter, setFilter] = useState("");
   const [maxPrice, setMaxPrice] = useState("");
   const [methodFilter, setMethodFilter] = useState("");
@@ -169,7 +170,10 @@ export default function PurchaseWorkspace({
         (!maxPrice || o.totalCents / 100 <= Number(maxPrice)) &&
         (!methodFilter || o.paymentPlan?.method === methodFilter),
     )
-    .sort((a, b) => a.totalCents - b.totalCents);
+    .sort((a,b)=>Number(comparable.includes(b))-Number(comparable.includes(a))||
+      (fastest?String(a.expectedDate||'9999').localeCompare(String(b.expectedDate||'9999')):0)||a.totalCents-b.totalCents);
+  const validShown=shown.filter(o=>comparable.includes(o));
+  const spread=Math.max(...validShown.map(o=>o.totalCents))-Math.min(...validShown.map(o=>o.totalCents));
   const previous = records
     .filter(
       (p) =>
@@ -283,7 +287,7 @@ export default function PurchaseWorkspace({
                     />
                   </label>
                 </div>
-                <PaymentEditor
+                <PaymentEditor offer={offer} quantity={selected.quantity}
                   value={offer.paymentPlan}
                   onChange={(v) => setOffer({ ...offer, paymentPlan: v })}
                 />
@@ -345,6 +349,8 @@ export default function PurchaseWorkspace({
       {selected.bundleId && <PurchaseBundleComparison db={db} appId={appId} companyId={companyId} items={records.filter(p => p.bundleId === selected.bundleId).sort((a,b) => a.bundleIndex - b.bundleIndex)} onError={onError} />}
       <h4>Comparar propostas recebidas ({offers.length})</h4>
       {!!supplierIds.length && <label><input type="checkbox" checked={compareSelected} onChange={e => setCompareSelected(e.target.checked)} /> Comparar somente os fornecedores selecionados</label>}
+      <div className="pg-tabs">{['Menor custo','Entrega mais rápida'].map((label,i)=><button type="button" key={label} aria-pressed={fastest===Boolean(i)} onClick={()=>setFastest(Boolean(i))}>{label}</button>)}</div>
+      {validShown.length>0&&<p>Primeira opção comparável · {validShown[0].supplier} · {money(validShown[0].totalCents/100)} {validShown.length>1&&' · Diferença entre maior e menor custo: '+money(spread/100)}</p>}
       <p className="pm-hint">Compare as colunas lado a lado. No celular, deslize a tabela para ver todos os fornecedores.</p>
       <div className="pm-offer-scroll">
         <table className="pm-offer-table">
@@ -352,7 +358,7 @@ export default function PurchaseWorkspace({
             <tr>
               <th>Condição</th>
               {shown.map((o) => (
-                <th key={o.id}>
+                <th key={o.id} className={o===validShown[0]?"pg-best":""}>
                   {o.supplier}
                   {current?.offerId === o.id && <small>Escolhido</small>}
                   {o.totalCents === best &&
@@ -537,7 +543,7 @@ export default function PurchaseWorkspace({
             >
               Preencher vencimentos previstos
             </button>
-            <PaymentEditor
+            <PaymentEditor totalCents={current.offer.totalCents}
               value={{ ...payment, basis: "datas" }}
               onChange={setPayment}
             />

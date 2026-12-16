@@ -1,3 +1,6 @@
+import {area} from './purchaseGuide.js';
+import {QuickEntry,PriceHistory,DuplicateCheck} from './PurchaseGuide.jsx';
+import './purchaseGuide.css';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { getFunctions, httpsCallable } from 'firebase/functions';
@@ -50,6 +53,23 @@ export default function PurchaseManagement({ db, appId, companyId, companyCode, 
   const formRef = useDialogFocus(active && formOpen, () => { if (!busy) setFormOpen(false); });
   const [form, setForm] = useState(INITIAL);
   const [extraItems, setExtraItems] = useState([]);
+  const [page,setPage]=useState('Visão geral');
+  const [step,setStep]=useState(1);
+  const draftKey='purchaseDraft:'+scope;
+  const [draftWarning,setDraftWarning]=useState('');
+  useEffect(()=>{
+    if(!formOpen||(!form.item&&!extraItems.length&&!form.destination&&!form.reason))return;
+    try{sessionStorage.setItem(draftKey,JSON.stringify({form,extraItems}))}
+    catch{queueMicrotask(()=>setDraftWarning('Rascunho indisponível neste navegador.'))}
+  },[formOpen,form,extraItems,draftKey]);
+  function resume(){
+    try{
+      const saved=JSON.parse(sessionStorage.getItem(draftKey));
+      if(!saved)return setError('Nenhum rascunho nesta aba.');
+      setForm({...saved.form,buyerId:manager?saved.form.buyerId:defaultBuyerId});
+      setExtraItems(saved.extraItems);setDuplicateSource('');setRequestError('');setStep(1);setFormAttempted(false);setFormOpen(true);setError('');
+    }catch{setError('Não foi possível abrir o rascunho.')}
+  }
   const [selectedId, setSelectedId] = useState('');
   const [draft, setDraft] = useState(null);
   const [quoteDraft, setQuoteDraft] = useState(null);
@@ -83,6 +103,7 @@ export default function PurchaseManagement({ db, appId, companyId, companyCode, 
       const focused = items.find(item => item.id === initialPurchaseId);
       if (focused && navigationHandled.current !== initialPurchaseId) {
         navigationHandled.current = initialPurchaseId;
+        setPage('Solicitações');
         setSelectedId(initialPurchaseId);
         setDraft(purchaseDetailDraft(focused));
         setQuoteDraft(null);
@@ -165,7 +186,7 @@ export default function PurchaseManagement({ db, appId, companyId, companyCode, 
     setForm({...INITIAL,...Object.fromEntries(Object.keys(INITIAL).map(k => [k, first[k] ?? INITIAL[k]])),buyerId:defaultBuyerId || (manager && buyerOptions.some(person => person.id === first.buyerId) ? first.buyerId : ''),neededBy:''});
     setExtraItems(group.slice(1).map(p => ({category:p.category || 'Outros',item:p.item,specification:p.specification ?? '',quantity:p.quantity ?? 1,unit:p.unit ?? 'un'})));
     setDuplicateSource(selected.quoteNumber || selected.id);
-    setError(''); setRequestError(''); setNotice(''); setFormAttempted(false); setFormOpen(true);
+    setError(''); setRequestError(''); setNotice(''); setFormAttempted(false); setStep(1); setFormOpen(true);
   };
   const beginDetail = item => { setSelectedId(item.id); setDraft(purchaseDetailDraft(item)); setQuoteDraft(null); setAcknowledged(false); setError(''); };
   const displayUser = id => users.find(person => person.id === id)?.name || (id ? 'Usuário não encontrado' : 'Pendente');
@@ -207,7 +228,18 @@ export default function PurchaseManagement({ db, appId, companyId, companyCode, 
   const filterResponsible = filters.view === 'mine' && !filters.responsible
     ? item => canClaim(item) ? user.id : resolvePending(item)
     : resolvePending;
-  const visible = filterPurchases(records, filters, search, stageFilter, users, user?.id, today, filterResponsible);
+  const categoriesById=new Map(records.map(p=>[p.id,area(p,awaitingApproval(p))]));
+  const mine=records.filter(p=>!['closed','cancelled','rejected'].includes(p.status)&&(canClaim(p)||resolvePending(p)===user?.id));
+  const sections=['Visão geral','Solicitações','Cotações','Aprovações','Pedidos','Recebimento','Financeiro','Cadastros'];
+  const metricsFilter={
+    'Em andamento':p=>!['closed','rejected','cancelled'].includes(p.status),
+    'Em transporte':p=>p.status==='in_transit',
+    'Divergências':p=>['exception','finance_dispute'].includes(p.status),
+    'Concluídas':p=>p.status==='closed'
+  };
+  const subset=metricsFilter[page]?records.filter(metricsFilter[page]):sections.slice(2,7).includes(page)?records.filter(p=>categoriesById.get(p.id)===page):records;
+  const navigate=label=>{if(busy)return;setPage(label);resetFilters();setSelectedId('');setDraft(null);setQuoteDraft(null);setError('');setNotice('')};
+  const visible = filterPurchases(subset, filters, search, stageFilter, users, user?.id, today, filterResponsible);
   const needsMyAction = item => Boolean(user?.id && (canClaim(item) || resolvePending(item) === user.id));
   const visibleGroupMap = new Map();
   for (const item of visible) {
@@ -218,7 +250,7 @@ export default function PurchaseManagement({ db, appId, companyId, companyCode, 
     }
   }
   const visibleGroups = [...visibleGroupMap.values()];
-  const purchaseFilterKey = JSON.stringify([scope, filters, search, stageFilter]);
+  const purchaseFilterKey = JSON.stringify([page,scope, filters, search, stageFilter]);
   const visibleLimit = purchasePage.filterKey === purchaseFilterKey ? purchasePage.size : PURCHASE_PAGE_SIZE;
   const orderBundles = new Map();
   for (const record of records) {
@@ -304,6 +336,11 @@ export default function PurchaseManagement({ db, appId, companyId, companyCode, 
   async function createRequest(event) {
     event.preventDefault();
     if (sending.current) return;
+    if(step===1){
+      const bad=[form,...extraItems].findIndex(row=>!row.item.trim()||!String(row.specification).trim()||!String(row.unit).trim()||!(Number(row.quantity)>0&&Number(row.quantity)<=1000000));
+      if(bad>=0)return setRequestError('Item '+(bad+1)+' · informe produto, especificação, quantidade positiva e unidade.');
+      setRequestError('');setStep(2);return;
+    }
     setFormAttempted(true);
     const items = [form,...extraItems.map(item => ({...form,...item}))].map(purchaseFields);
     for (const [index,fields] of items.entries()) {
@@ -315,6 +352,7 @@ export default function PurchaseManagement({ db, appId, companyId, companyCode, 
         return setRequestError(`Item ${index + 1}: ${issue}`);
       }
     }
+    if(step===2){setRequestError('');setStep(3);return;}
     if (policy?.requesterIds?.length && !policy.requesterIds.includes(user?.id)) return setRequestError('Você não está autorizado a solicitar compras nesta empresa.');
     if (form.buyerId && (!buyerOptions.some(person => person.id === form.buyerId) || (!manager && form.buyerId !== user.id && form.buyerId !== defaultPurchaseBuyer(policy)))) return setRequestError('Escolha um comprador autorizado.');
     if (!online || !db || !companyId || !user?.id) return setRequestError('Conecte-se à empresa para enviar a solicitação.');
@@ -334,6 +372,8 @@ export default function PurchaseManagement({ db, appId, companyId, companyCode, 
         history:[{stage:'requested',by:user.id,byName:user.name || 'Solicitante',at:now}],
       }));
       await batch.commit();
+      try{sessionStorage.removeItem(draftKey)}catch{/* storage disabled */}
+      setPage('Solicitações');
       resetFilters(); setSelectedId('');
       setNotice(`${items.length} item(ns) enviado(s) com sucesso. Cotação: ${purchaseDisplayReference({createdAt:now,quoteNumber,id:references[0].id})}`);
       setForm(INITIAL); setExtraItems([]); setDuplicateSource(''); setFormOpen(false);
@@ -483,7 +523,12 @@ export default function PurchaseManagement({ db, appId, companyId, companyCode, 
   </label>;
 
   return <section className="pm" aria-label="Comunica Integra — gestão de compras">
-    <header className="pm-hero"><div><span>COMUNICA INTEGRA · COMPRAS</span><h2>Gestão de compras</h2><p>Do pedido ao destino: acompanhe cada etapa, responsável, entrega e localização.</p></div><button type="button" disabled={!requestReady} onClick={() => { setDuplicateSource(''); setRequestError(''); setFormAttempted(false); setForm({...INITIAL,buyerId:defaultBuyerId}); setExtraItems([]); setFormOpen(true); setSelectedId(''); setError(''); }}><Plus size={18} /> Nova solicitação</button></header>
+    <header className="pm-hero"><div><span>COMUNICA INTEGRA · COMPRAS</span><h2>Gestão de compras</h2><p>Do pedido ao destino: acompanhe cada etapa, responsável, entrega e localização.</p></div><button type="button" disabled={!requestReady} onClick={() => { setDuplicateSource(''); setRequestError(''); setFormAttempted(false); setForm({...INITIAL,department:departments.find(d=>d.id===user?.departmentId)?.name || (departments.length===1?departments[0].name:''),buyerId:defaultBuyerId}); setExtraItems([]); setStep(1); setFormOpen(true); setSelectedId(''); setError(''); }}><Plus size={18} /> Nova solicitação</button></header>
+    <nav className="pg-tabs" aria-label="Compras">{sections.map(label=><button type="button" key={label} aria-pressed={page===label||(label==='Solicitações'&&Boolean(metricsFilter[page]))} onClick={()=>navigate(label)}>{label}{sections.slice(2,7).includes(label)&&<small> {records.filter(p=>categoriesById.get(p.id)===label).length}</small>}</button>)}
+      {requestReady&&<button type="button" onClick={resume}>Retomar rascunho</button>}
+    </nav>
+    {page==='Cadastros'&&<>
+    {(manager||canQuote)&&<DuplicateCheck suppliers={suppliers} products={products}/>}
     {manager && <div className="pm-setup"><button type="button" className="pm-secondary" aria-expanded={policyOpen} onClick={() => setPolicyOpen(value => !value)}>Configurações de compras · {policy?.enabled ? 'alçada por valor' : policy?.preventSelfApproval ? 'aprovação independente' : policy?.requireRequesterReview === false ? 'aprovação pelo comprador' : 'aprovação pelo solicitante'}</button>
       {policyOpen && <div className="pm-setup-fields"><p>Cadastre os responsáveis por etapa. Quem estiver na equipe pode abrir a compra em Minha ação e assumir a etapa com a própria conta.</p>
         {[['requesterIds','Solicitantes'],['buyerIds','Compradores']].map(([key,title]) => <PurchasePeoplePicker key={key} title={title} users={users} value={policyDraft[key] || []} onChange={value => setPolicyDraft(previous => ({...previous,[key]:value}))} />)}
@@ -499,16 +544,25 @@ export default function PurchaseManagement({ db, appId, companyId, companyCode, 
     <div className="pm-supplier-toggle"><button type="button" onClick={() => setSuppliersOpen(value => !value)} aria-expanded={suppliersOpen}>{suppliersOpen ? 'Fechar fornecedores' : 'Abrir cadastro de fornecedores'}</button></div>
     {suppliersOpen && <SupplierRegistry key={companyId} db={db} appId={appId} companyId={companyId} companyCode={companyCode} companyName={companyName} user={user} online={online} onSuppliers={setSuppliers} />}
     {db && (manager || canQuote) && <PurchaseProducts db={db} companyId={companyId} products={products} suppliers={suppliers} manager={manager} online={online} onError={setError} onNotice={setNotice}/>}
+    </>}
     <datalist id="pm-product-options">{products.map(p=><option key={p.id} value={p.name}>{p.code} · {p.unit} · {p.specification}</option>)}</datalist>
-    <PurchaseOrderExport records={records} companyName={companyName} onError={setError} />
+    {page==='Pedidos'&&<PurchaseOrderExport records={records} companyName={companyName} onError={setError} />}
+    {page==='Visão geral'&&<>
     <div className="pm-metrics" aria-label="Resumo de compras">
-      {[[ClipboardList,'Em andamento',metrics.active], [Truck,'Em transporte',metrics.transit], [Box,'Divergências',metrics.exceptions], [CheckCircle2,'Concluídas',metrics.closed]].map(([Icon,label,value]) => <div key={label}><Icon size={18}/><span>{label}</span><strong>{value}</strong></div>)}
+      {[[ClipboardList,'Em andamento',metrics.active], [Truck,'Em transporte',metrics.transit], [Box,'Divergências',metrics.exceptions], [CheckCircle2,'Concluídas',metrics.closed]].map(([Icon,label,value]) => <div key={label}><button type="button" className="pg-metric" onClick={()=>{navigate(label)}}><Icon size={18}/><span>{label}</span><strong>{value}</strong></button></div>)}
     </div>
     {manager && <div className="pm-insights"><button type="button" onClick={() => setInsightsOpen(value => !value)} aria-expanded={insightsOpen}>Indicadores de compras {insightsOpen ? '−' : '+'}</button>{insightsOpen && <div className="pm-insights-content"><div className="pm-insights-stats"><span>Total cotado <strong>{insights.total.toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</strong></span><span>Em aberto <strong>{insights.open}</strong></span><span>Atrasadas <strong>{insights.overdue}</strong></span><span>Divergências <strong>{insights.discrepancies}</strong></span><span>Aprovação média <strong>{insights.approvalDays.toFixed(1)} dia(s)</strong></span><span>Entrega média <strong>{insights.deliveryDays.toFixed(1)} dia(s)</strong></span></div><div className="pm-insights-groups">{[['Categorias',insights.byCategory],['Setores',insights.byDepartment],['Fornecedores',insights.bySupplier]].map(([title,rows]) => <div key={title}><h4>{title}</h4>{rows.map(([label,value]) => <p key={label}><span>{label}</span><strong>{value.toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</strong></p>)}{!rows.length && <p>Sem cotações no período.</p>}</div>)}</div></div>}</div>}
+    <section className="pg-box"><h3>Minhas pendências · {mine.length}</h3>
+      {!mine.length&&<p>{loading?'Carregando…':'Nenhuma ação pendente.'}</p>}
+      {mine.slice(0,5).map(item=><button type="button" className="pg-row" key={item.id} onClick={()=>{navigate('Solicitações');beginDetail(item)}}>
+      <strong>{item.item}</strong><span>{canClaim(item)?'Fila da equipe':'Com você'} · {describeHandoff(item)?.next||PURCHASE_STAGES[item.status]}</span>
+      <span>{purchaseOverdue(item,today)?'Atrasada · ':''}{item.neededBy?.split('-').reverse().join('/')}</span></button>)}
+      {mine.length>5&&<button type="button" onClick={()=>{navigate('Solicitações');setFilters({...PURCHASE_FILTERS,view:'mine'})}}>Ver todas</button>}
+    </section></>}
     {notice && <p className="pm-notice" role="status">{notice}</p>}
     {error && <p className="pm-error" role="alert">{error}</p>}
-    <div className={`pm-workspace ${selected ? 'pm-has-selection' : ''}`}>
-      <div className="pm-list"><div className="pm-list-header"><h3>{manager ? 'Todas as solicitações' : 'Minhas solicitações'}</h3><span>{visibleGroups.length} cotações</span></div>
+    {page!=='Cadastros'&&<div className={`pm-workspace ${selected ? 'pm-has-selection' : ''}`}>
+      <div className="pm-list"><div className="pm-list-header"><h3>{page==='Visão geral'?'Solicitações':page}</h3><span>{visibleGroups.length} cotações</span></div>
         <div className="pm-filters"><label><Search size={16}/><input aria-label="Pesquisar compras" placeholder="Item, pessoa, pedido ou fornecedor" value={search} onChange={event => setSearch(event.target.value)} /></label><PurchaseSelect label="Etapa" value={stageFilter === 'all' ? '' : stageFilter} options={Object.entries(PURCHASE_STAGES)} placeholder="Todas as etapas" sort={false} onChange={value => setStageFilter(value || 'all')} />
           <div className="pm-quick-views" aria-label="Visualizar solicitações">{[['','Todas'],['mine','Minha ação'],['overdue','Atrasadas']].map(([value,label]) => <button key={value} type="button" aria-pressed={filters.view === value} onClick={() => setFilters(previous => ({...previous,view:value}))}>{label}</button>)}</div>
           <details className="pm-filter-more"><summary>Filtros avançados</summary><div className="pm-filter-grid">{[
@@ -531,6 +585,8 @@ export default function PurchaseManagement({ db, appId, companyId, companyCode, 
       </div>
       <div className="pm-detail">
         {!selected ? <div className="pm-prompt"><PackageCheck size={34}/><h3>Fluxo de ponta a ponta</h3><p>Selecione uma compra para acompanhar responsáveis, aprovação, recebimento, nota fiscal e aceite no destino. Cada pessoa confirma sua etapa; o Financeiro encerra após conferir os atestes.</p></div> : <>
+          <div className="pg-tabs" aria-label="Fases da compra">{['Solicitação','Cotação','Aprovação','Entrega','Financeiro'].map((label,index)=><span key={label} aria-current={index===(awaitingApproval(selected)?2:[0,1,2,3,3,3,3,4,4][stagePosition(selected)])?'step':undefined}>{index+1} · {label}</span>)}</div>
+          <PriceHistory item={selected} records={records} products={products}/>
           <div className="pm-detail-head"><div><span className={`pm-chip ${stageColor(selected.status)}`}>{PURCHASE_STAGES[selected.status]}</span><h3>{selected.item}</h3><p className="pm-quote-code">{purchaseDisplayReference(selected)}</p><details className="pm-reference-full"><summary>Ver referência completa</summary><code>{selected.quoteNumber || purchaseQuoteNumber(selected.createdAt, selected.bundleId || selected.id)}</code></details><button type="button" className="pm-duplicate" disabled={!requestReady || !canReadDetails} onClick={duplicateRequest}><Copy size={16} aria-hidden="true" /> Duplicar solicitação</button><p>Solicitado por {selected.requesterName} · {selected.department}</p>{selected.bundleId && <p>Solicitação conjunta · item {selected.bundleIndex} de {selected.bundleSize}</p>}{roleFor(selected) && <p>Sua responsabilidade: {roleFor(selected)}</p>}</div><button type="button" aria-label="Fechar detalhes" onClick={() => { setSelectedId(''); setDraft(null); setError(''); }}><X size={18}/><span className="pm-back-label">Voltar às solicitações</span></button></div>
           {selectedHandoff && <dl className="pm-handoff" aria-label="Andamento atual">
             <div><dt>Com quem está</dt><dd>{selectedHandoff.owner}</dd></div>
@@ -570,7 +626,7 @@ export default function PurchaseManagement({ db, appId, companyId, companyCode, 
             <div className="pm-quote-lines">{quoteItems.map(item => { const value = quoteValues[item.id] || {}; const editable = !item.procurement && canQuote && item.buyerId === user?.id && ['requested','quotation'].includes(item.status) && !item.approvedAt; return <div key={item.id} className="pm-quote-line"><label><input type="checkbox" checked={Boolean(value.included)} disabled={!editable} onChange={event => setQuoteLine(item.id, 'included', event.target.checked)} /> <strong>{item.bundleIndex}. {item.item}</strong> · {item.quantity} {item.unit}</label><span>{PURCHASE_STAGES[item.status]}</span><div className="pm-quote-fields"><label>Fornecedor<PurchaseAutocomplete label={`Fornecedor do item ${item.bundleIndex}`} value={value.supplier || ''} options={supplierOptions} disabled={!editable || !value.included} onChange={value => setQuoteLine(item.id, 'supplier', value)} /></label><label>Valor unitário (R$)<input type="number" min="0.01" step="0.01" value={value.quotedPrice || ''} disabled={!editable || !value.included} onChange={event => setQuoteLine(item.id, 'quotedPrice', event.target.value)} /></label><label>Previsão<input type="date" value={value.expectedDate || ''} disabled={!editable || !value.included} onChange={event => setQuoteLine(item.id, 'expectedDate', event.target.value)} /></label></div></div>; })}</div>
             <div className="pm-quote-actions">{canEditQuote && !quoteItems.every(item => item.procurement) && <button type="button" disabled={busy || !online} onClick={submitQuote}>Enviar cotação para aprovação</button>}</div>
           </div>}
-          <div className="pm-journey"><div className="pm-journey-head"><strong>Andamento da compra</strong><span>{['rejected','cancelled'].includes(selected.status) ? PURCHASE_STAGES[selected.status] : `Etapa ${Math.max(0,stagePosition(selected.status)) + 1} de ${TRACK_STAGES.length}`}</span></div><ol className="pm-progress">{TRACK_STAGES.map((id,index) => { const completed = (selected.history || []).some(entry => entry.stage === id) && id !== selected.status; const active = id === selected.status || (selected.status === 'exception' && id === 'received'); return <li key={id} className={active ? 'current' : completed ? 'visited' : ''}><span className="pm-step-index">{completed ? '✓' : index + 1}</span><span>{PURCHASE_STAGES[id]}</span></li>; })}</ol>{selected.status === 'exception' && <p className="pm-journey-alert">Divergência aberta: confira a mercadoria e a nota fiscal antes de seguir.</p>}{selected.status === 'finance_dispute' && <p className="pm-journey-alert">Nota fiscal devolvida para correção. O Financeiro fará uma nova conferência após a resposta do recebimento.</p>}</div>
+          <details><summary>Ver as nove etapas do processo</summary><div className="pm-journey"><div className="pm-journey-head"><strong>Andamento da compra</strong><span>{['rejected','cancelled'].includes(selected.status) ? PURCHASE_STAGES[selected.status] : `Etapa ${Math.max(0,stagePosition(selected.status)) + 1} de ${TRACK_STAGES.length}`}</span></div><ol className="pm-progress">{TRACK_STAGES.map((id,index) => { const completed = (selected.history || []).some(entry => entry.stage === id) && id !== selected.status; const active = id === selected.status || (selected.status === 'exception' && id === 'received'); return <li key={id} className={active ? 'current' : completed ? 'visited' : ''}><span className="pm-step-index">{completed ? '✓' : index + 1}</span><span>{PURCHASE_STAGES[id]}</span></li>; })}</ol>{selected.status === 'exception' && <p className="pm-journey-alert">Divergência aberta: confira a mercadoria e a nota fiscal antes de seguir.</p>}{selected.status === 'finance_dispute' && <p className="pm-journey-alert">Nota fiscal devolvida para correção. O Financeiro fará uma nova conferência após a resposta do recebimento.</p>}</div></details>
           <div className="pm-section"><h4>Solicitação e destino</h4><div className="pm-readonly"><div><span>Categoria</span><p>{selected.category || 'Sem categoria'}</p></div><div><span>Especificação</span><p>{selected.specification}</p></div><div><span>Justificativa</span><p>{selected.reason}</p></div><div><span>Quantidade e unidade</span><p>{selected.quantity} {selected.unit}</p></div><div><span>Destino solicitado</span><p>{selected.destination}</p></div><div><span>Data necessária</span><p>{dateBR(selected.neededBy)}</p></div><div><span>Prioridade</span><p>{PRIORITIES[selected.priority] || 'Normal'}</p></div></div></div>
           {editBuyer && draft && !quoteOpen && selected.status !== 'finance_dispute' && <div className="pm-section"><h4>Pedido e rastreamento</h4><div className="pm-fields">{field('orderNumber','Número do pedido',{disabled:Boolean(selected.buyerConfirmedAt)})}{field('carrier','Transportadora ou retirada')}{field('trackingCode','Código ou referência de rastreamento')}</div></div>}
           {editReceiver && draft && selected.status !== 'finance_dispute' && <div className="pm-section"><h4>Recebimento e armazenagem</h4><div className="pm-fields">{field('invoiceNumber','Número da nota fiscal',{disabled:Boolean(selected.invoiceReceivedAt)})}{field('invoiceTotal','Valor total da NF (R$)',{type:'number',min:'0',step:'0.01',disabled:Boolean(selected.invoiceReceivedAt)})}{field('receivedQuantity','Quantidade conferida',{type:'number',min:'0',step:'any'})}{field('condition','Condição',{type:'select',options:[['pending','Não conferida'],['ok','Conforme'],['damaged','Avaria ou não conforme']]})}{field('lot','Lote / identificação')}{field('expiresAt','Validade, se aplicável',{type:'date'})}{field('storageAddress','Endereço físico / posição',{wide:true})}{field('destinationRecipient','Recebido no destino por',{wide:true})}{field('note','Observações e divergências',{type:'textarea',wide:true})}</div><p className="pm-hint">Informe divergência de quantidade ou avaria antes de encaminhar ao estoque. A localização física é obrigatória para armazenar.</p></div>}
@@ -599,18 +655,23 @@ export default function PurchaseManagement({ db, appId, companyId, companyCode, 
           </>}
         </>}
       </div>
-    </div>
-    {formOpen && createPortal(<div className="pm pm-overlay" role="presentation"><form ref={formRef} role="dialog" aria-modal="true" className="pm-modal" data-attempted={formAttempted} noValidate onSubmit={createRequest} aria-label="Nova solicitação de compra"><header><div><span>COMUNICA INTEGRA</span><h3>{duplicateSource ? 'Duplicar solicitação' : 'Nova solicitação'}</h3>{duplicateSource && <p>Origem: {duplicateSource}. Confira os itens copiados e preencha o novo prazo.</p>}</div><button type="button" aria-label="Fechar formulário" disabled={busy} onClick={() => setFormOpen(false)}><X size={20}/></button></header><div className="pm-form-grid">
-      <div className="pm-wide pm-request-buyer">
+    </div>}
+    {formOpen && createPortal(<div className="pm pm-overlay" role="presentation"><form ref={formRef} role="dialog" aria-modal="true" className="pm-modal" data-attempted={formAttempted} noValidate onSubmit={createRequest} aria-label="Nova solicitação de compra"><header><div><span>COMUNICA INTEGRA</span><h3>{duplicateSource ? 'Duplicar solicitação' : 'Nova solicitação'}</h3>{duplicateSource && <p>Origem: {duplicateSource}. Confira os itens copiados e preencha o novo prazo.</p>}</div><button type="button" aria-label="Fechar formulário" disabled={busy} onClick={() => setFormOpen(false)}><X size={20}/></button></header><div className="pg-tabs">{['Produtos','Destino e prazo','Revisão'].map((label,index)=><span key={label} aria-current={step===index+1?'step':undefined}>{index+1} · {label}</span>)}</div>
+      {step===1&&<><QuickEntry products={products} today={today} generate={args=>httpsCallable(getFunctions(db.app,'us-central1'),'generateAiText')(args)} apply={({items,fields})=>{setForm(prev=>({...prev,...items[0],...fields}));setExtraItems(items.slice(1));setRequestError('')}}/>
+      <PriceHistory item={form} records={records} products={products}/></>}
+      {step===3&&<section className="pg-box"><h3>Confira antes de enviar</h3>{[form,...extraItems].map((p,i)=><p key={i}><strong>{p.quantity} {p.unit} · {p.item}</strong> — {p.specification}</p>)}<p>{form.department} → {form.destination} · {form.neededBy.split('-').reverse().join('/')} · {PRIORITIES[form.priority]}</p><p>{form.reason}</p><p>Comprador · {form.buyerId?displayUser(form.buyerId):'A definir'}</p></section>}
+      <div className="pm-form-grid">
+      {step===2&&<div className="pm-wide pm-request-buyer">
         {manager ? <label><span>Comprador responsável</span><PurchaseSelect label="Comprador responsável" value={form.buyerId} options={buyerOptions.map(person => [person.id,person.name])} placeholder="Selecionar comprador" onChange={value => setField(setForm,'buyerId',value)} /></label>
           : <div><span>Comprador responsável</span><strong>{form.buyerId ? displayUser(form.buyerId) : 'Aguardando atribuição'}</strong></div>}
-      </div>
-      {[['category','Categoria','category'],['item','Item / produto','text'],['specification','Especificação','textarea'],['quantity','Quantidade','number'],['unit','Unidade','text'],['department','Setor solicitante','select'],['destination','Destino / local de uso','text'],['neededBy','Data necessária','date'],['reason','Justificativa','textarea'],['priority','Prioridade','priority']].map(([name,label,type]) => <label key={name} className={type === 'textarea' ? 'pm-wide' : ''}><span>{label}</span>{name === 'item' ? <PurchaseAutocomplete label={label} value={form.item} options={productOptions} required onChange={value => chooseProduct(value,setForm)} onSelect={option => chooseProduct(option.id,setForm)} /> : type === 'textarea' ? <textarea required rows="3" maxLength="1000" value={form[name]} onChange={event => setField(setForm,name,event.target.value)} /> : ['select','category','priority'].includes(type) ? <PurchaseSelect label={label} required value={form[name]} options={type === 'select' ? [...new Set([...departments.map(dept => dept.name), 'Outro setor', form.department].filter(Boolean))].map(value => [value,value]) : type === 'category' ? [...new Set([...PURCHASE_CATEGORIES, form.category])].map(value => [value,value]) : Object.entries(PRIORITIES)} sort={type !== 'priority'} onChange={value => setField(setForm,name,value)} /> : <input required list={name==='item' ? 'pm-product-options' : undefined} type={type} min={type === 'number' ? '0.01' : undefined} step={type === 'number' ? 'any' : undefined} maxLength={type === 'text' ? 160 : undefined} value={form[name]} onChange={event => name==='item' ? chooseProduct(event.target.value,setForm) : setField(setForm,name,event.target.value)} />}</label>)}
-    </div><div className="pm-extra-items"><strong>Itens adicionais</strong><p>Usam o mesmo setor, destino, prazo e justificativa.</p>{extraItems.map((item,index) => <div className="pm-extra-item" key={index}><div><strong>Item {index + 2}</strong><button type="button" onClick={() => setExtraItems(previous => previous.filter((_,position) => position !== index))}>Remover</button></div><div className="pm-form-grid"><label><span>Categoria</span><PurchaseSelect label={`Categoria do item ${index + 2}`} value={item.category} options={[...new Set([...PURCHASE_CATEGORIES, item.category])].map(value => [value,value])} onChange={value => setExtraItems(previous => previous.map((entry,position) => position === index ? {...entry,category:value} : entry))} /></label>{[['item','Produto'],['specification','Especificação'],['quantity','Quantidade'],['unit','Unidade']].map(([name,label]) => <label key={name}><span>{label}</span>{name === 'item' ? <PurchaseAutocomplete label={`Produto do item ${index + 2}`} value={item.item} options={productOptions} required onChange={value => chooseExtraProduct(value,index)} onSelect={option => chooseExtraProduct(option.id,index)} /> : <input required value={item[name]} type={name === 'quantity' ? 'number' : 'text'} min={name === 'quantity' ? '0.01' : undefined} step={name === 'quantity' ? 'any' : undefined} onChange={event => { setExtraItems(previous => previous.map((entry,position) => position === index ? {...entry,[name]:event.target.value} : entry)); }} />}</label>)}</div></div>)}<button type="button" disabled={extraItems.length >= 9} onClick={() => setExtraItems(previous => [...previous,{category:'Outros',item:'',specification:'',quantity:1,unit:'un'}])}><Plus size={15}/> Adicionar item</button></div>
+      </div>}
+      {[['category','Categoria','category'],['item','Item / produto','text'],['specification','Especificação','textarea'],['quantity','Quantidade','number'],['unit','Unidade','text'],['department','Setor solicitante','select'],['destination','Destino / local de uso','text'],['neededBy','Data necessária','date'],['reason','Justificativa','textarea'],['priority','Prioridade','priority']].filter((_,i)=>step===(i<5?1:2)).map(([name,label,type]) => <label key={name} className={type === 'textarea' ? 'pm-wide' : ''}><span>{label}</span>{name === 'item' ? <PurchaseAutocomplete label={label} value={form.item} options={productOptions} required onChange={value => chooseProduct(value,setForm)} onSelect={option => chooseProduct(option.id,setForm)} /> : type === 'textarea' ? <textarea required rows="3" maxLength="1000" value={form[name]} onChange={event => setField(setForm,name,event.target.value)} /> : ['select','category','priority'].includes(type) ? <PurchaseSelect label={label} required value={form[name]} options={type === 'select' ? [...new Set([...departments.map(dept => dept.name), 'Outro setor', form.department].filter(Boolean))].map(value => [value,value]) : type === 'category' ? [...new Set([...PURCHASE_CATEGORIES, form.category])].map(value => [value,value]) : Object.entries(PRIORITIES)} sort={type !== 'priority'} onChange={value => setField(setForm,name,value)} /> : <input required list={name==='item' ? 'pm-product-options' : undefined} type={type} min={type === 'number' ? '0.01' : undefined} step={type === 'number' ? 'any' : undefined} maxLength={type === 'text' ? 160 : undefined} value={form[name]} onChange={event => name==='item' ? chooseProduct(event.target.value,setForm) : setField(setForm,name,event.target.value)} />}</label>)}
+    </div>{step===1&&<div className="pm-extra-items"><strong>Itens adicionais</strong><p>Usam o mesmo setor, destino, prazo e justificativa.</p>{extraItems.map((item,index) => <div className="pm-extra-item" key={index}><div><strong>Item {index + 2}</strong><button type="button" onClick={() => setExtraItems(previous => previous.filter((_,position) => position !== index))}>Remover</button></div><div className="pm-form-grid"><label><span>Categoria</span><PurchaseSelect label={`Categoria do item ${index + 2}`} value={item.category} options={[...new Set([...PURCHASE_CATEGORIES, item.category])].map(value => [value,value])} onChange={value => setExtraItems(previous => previous.map((entry,position) => position === index ? {...entry,category:value} : entry))} /></label>{[['item','Produto'],['specification','Especificação'],['quantity','Quantidade'],['unit','Unidade']].map(([name,label]) => <label key={name}><span>{label}</span>{name === 'item' ? <PurchaseAutocomplete label={`Produto do item ${index + 2}`} value={item.item} options={productOptions} required onChange={value => chooseExtraProduct(value,index)} onSelect={option => chooseExtraProduct(option.id,index)} /> : <input required value={item[name]} type={name === 'quantity' ? 'number' : 'text'} min={name === 'quantity' ? '0.01' : undefined} step={name === 'quantity' ? 'any' : undefined} onChange={event => { setExtraItems(previous => previous.map((entry,position) => position === index ? {...entry,[name]:event.target.value} : entry)); }} />}</label>)}</div></div>)}<button type="button" disabled={extraItems.length >= 9} onClick={() => setExtraItems(previous => [...previous,{category:'Outros',item:'',specification:'',quantity:1,unit:'un'}])}><Plus size={15}/> Adicionar item</button></div>}
     <footer>
       {requestError && <p className="pm-error pm-request-error" role="alert">{requestError}</p>}
-      <span><MapPin size={15}/> Destino e solicitante ficam vinculados ao pedido.</span>
-      <button type="submit" disabled={busy || !online}>{busy ? 'Salvando...' : 'Enviar solicitação'}</button>
+      {step>1&&<button type="button" disabled={busy} onClick={()=>{setStep(step-1);setRequestError('')}}>Voltar</button>}
+      <span><MapPin size={15}/>{draftWarning||'Um rascunho por aba · substituir ao editar'}</span>
+      <button type="submit" disabled={busy || (step===3&&!online)}>{busy ? 'Salvando...' : step===3?'Enviar solicitação':step===2?'Revisar':'Continuar'}</button>
     </footer></form></div>, document.body)}
   </section>;
 }

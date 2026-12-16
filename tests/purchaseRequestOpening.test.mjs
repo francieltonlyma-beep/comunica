@@ -9,7 +9,7 @@ const create=source.slice(source.indexOf('  async function createRequest('),sour
 const base={item:'Coca cola',specification:'Garrafa',quantity:1,unit:'un',category:'Alimentos e bebidas',department:'Loja',destination:'Vila A',neededBy:'2026-11-23',reason:'Reposição',buyerId:'buyer'};
 function context(overrides={}) {
  let writes=[],commits=0;
- const ctx={getFunctions:()=>({}),httpsCallable:()=>async()=>({data:{quoteNumber:'COT-000001'}}),setDuplicateSource(){},setFormAttempted(){},formRef:{current:null},form:base,extraItems:[{...base,item:'Água'}],sending:{current:false},user:{id:'admin',name:'Admin'},manager:true,buyerOptions:[{id:'buyer'}],policy:null,online:true,db:{},companyId:'company',appId:'comunica',currentTimestamp:()=>Date.UTC(2026,10,17,12),purchaseFields,validatePurchase,purchaseQuoteNumber,purchaseDisplayReference,defaultPurchaseBuyer,INITIAL:{},
+ const ctx={step:3,setStep(){},setPage(){},getFunctions:()=>({}),httpsCallable:()=>async()=>({data:{quoteNumber:'COT-000001'}}),setDuplicateSource(){},setFormAttempted(){},formRef:{current:null},form:base,extraItems:[{...base,item:'Água'}],sending:{current:false},user:{id:'admin',name:'Admin'},manager:true,buyerOptions:[{id:'buyer'}],policy:null,online:true,db:{},companyId:'company',appId:'comunica',currentTimestamp:()=>Date.UTC(2026,10,17,12),purchaseFields,validatePurchase,purchaseQuoteNumber,purchaseDisplayReference,defaultPurchaseBuyer,INITIAL:{},
   purchaseSaveError,setRequestError:message=>{ctx.error=message;},setBusy(){},setNotice(){},setSelectedId(){},setForm(){},setExtraItems(){},setFormOpen(){},resetFilters(){},collection:()=>({}),doc:()=>({id:'id-'+writes.length+'-'+Math.random()}),writeBatch:()=>({set:(ref,data)=>writes.push({ref,data}),commit:async()=>{commits++;}}),...overrides};
  return {ctx,writes,commits:()=>commits,call:vm.runInNewContext('('+create+')',ctx)};
 }
@@ -44,4 +44,13 @@ test('falha ao reservar a numeração preserva os itens e informa o erro no form
   assert.equal(run.commits(), 0);
   assert.match(run.ctx.error, /O servidor recusou.*Código: permission-denied/);
   assert.equal(run.ctx.sending.current, false);
+});
+test('revisão valida todos os itens sem enviar',async()=>{
+ let current=2;
+ const run=context({step:2,setStep:v=>{current=v},extraItems:[{...base,item:''}]});
+ await run.call({preventDefault(){}});
+ assert.equal(current,2);assert.match(run.ctx.error,/Item 2/);assert.equal(run.commits(),0);
+ const valid=context({step:2,setStep:v=>{current=v}});
+ await valid.call({preventDefault(){}});
+ assert.equal(current,3);assert.equal(valid.commits(),0);
 });
