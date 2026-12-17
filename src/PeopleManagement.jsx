@@ -12,13 +12,19 @@ function Analytics({ctx}){
   const [dept,sector]=useState('')
   const people=ctx.employees.filter(r=>!dept||r.depts?.includes(dept)||r.dept===dept)
   const stats=headcount(people,period,ctx.today)
+  const previous=dayAfter(period+'-01',-1).slice(0,7)
+  const prior=headcount(people,previous,ctx.today)
   const ids=new Set(people.map(p=>p.id))
   const events=ctx.rows.filter(r=>ids.has(r.employeeId)&&r.status!=='Cancelado')
   const pending=events.filter(r=>r.due<ctx.today&&!['Concluído','Retorno confirmado','Efetivado','Realizado'].includes(r.status))
-  const labels={'Equipe inicial':stats.initial,'Admissões':stats.hires,'Desligamentos':stats.exits,'Equipe final':stats.final,'Turnover':stats.turnover,'Pendências vencidas hoje':pending.length}
+  const labels={'Equipe inicial':stats.initial,'Admissões':stats.hires,'Desligamentos':stats.exits,'Equipe final':stats.final,'Turnover':stats.turnover,'Pendências em atraso agora':pending.length}
   return <><div className="tiles"><label>Competência<input type="month" max={ctx.today.slice(0,7)} value={period} onChange={e=>{if(e.target.value&&e.target.value<=ctx.today.slice(0,7))month(e.target.value)}}/></label>
     <label>Setor<select value={dept} onChange={e=>sector(e.target.value)}><option value="">Todos</option>{ctx.departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label></div>
     <div className="tiles">{Object.entries(labels).map(([label,n])=><div key={label} className="tile">{label}<strong className="block text-2xl">{n}</strong></div>)}</div>
+    <table className="w-full text-left text-sm"><caption>Comparativo mensal {period===ctx.today.slice(0,7)?'· mês atual parcial':''}</caption>
+      <thead><tr><th>Indicador</th><th>{previous}</th><th>{period}</th></tr></thead>
+      <tbody>{[['Admissões','hires'],['Desligamentos','exits'],['Equipe final','final'],['Rotatividade','turnover']].map(([name,key])=>
+        <tr key={key}><th scope="row">{name}</th><td>{prior[key]}</td><td>{stats[key]}</td></tr>)}</tbody></table>
     <p>Indicadores pelos vínculos disponíveis até hoje, considerando o setor atual. {stats.missing} {stats.missing===1?'cadastro sem data de admissão ficou':'cadastros sem data de admissão ficaram'} fora do quadro e da rotatividade. Turnover = média de entradas e saídas dividida pelo quadro médio.</p>
     {pending.map(r=><p key={r.id}>{r.employeeName} · {r.title} · {dateBR(r.due)}</p>)}</>
 }

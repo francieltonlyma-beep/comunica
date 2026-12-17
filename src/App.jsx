@@ -1,3 +1,6 @@
+import DayTools from './DayTools.jsx';
+import { nextToday, prioritize } from './dayReview.js';
+import { coverageForDay } from './scheduleCoverage.js';
 import { guideReply, spotlight, visibleFields } from './assistantGuide.js';
 import { PeopleFlow, PeopleSearch, HiredList } from './PeopleFlow.jsx';
 import './TeamManagement.css';
@@ -6919,7 +6922,7 @@ try {
   });
 
   // Normalização de mensagens (suporte ao formato antigo 1-para-1 e novo formato em Grupo)
-  const getNormalizedMessages = () => {
+  const normMessages = useMemo(() => {
     return privateMessages.map(m => {
       if (m.threadId) return m;
       const participants = [m.senderId, m.receiverId];
@@ -6927,9 +6930,7 @@ try {
       const readBy = m.read ? participants : [m.senderId];
       return { ...m, threadId, subject: 'Conversa sem Assunto', participants, readBy, isLegacy: true };
     });
-  };
-
-  const normMessages = getNormalizedMessages();
+  }, [privateMessages]);
   const unreadMessages = normMessages.filter(m => m.participants.includes(currentUser?.id) && !m.readBy.includes(currentUser?.id));
   const getMessageTimestamp = (message) => {
     if (typeof message.timestamp === 'number') return message.timestamp;
@@ -8212,10 +8213,7 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
       return;
     }
 
-    const threadMsgs = privateMessages.filter(m => {
-        const nm = getNormalizedMessages().find(x => x.id === m.id);
-        return nm && nm.threadId === activeThreadId;
-    });
+    const threadMsgs = privateMessages.filter((_, index) => normMessages[index].threadId === activeThreadId);
     if(threadMsgs.length === 0) return;
 
     const participantUser = messageContacts.find(u => u.id === newParticipantId);
@@ -9302,9 +9300,9 @@ const notificationsToShow = [...notificationItems]
   const careerRetentionLimit = careerNow + 15 * 24 * 60 * 60 * 1000;
   const careerExpiring = careerApplications.filter(item => applicationRetentionMs(item) > careerNow && applicationRetentionMs(item) <= careerRetentionLimit).length;
   const careerExpired = careerApplications.filter(item => applicationRetentionMs(item) <= careerNow).length;
-  const dashboardUpcomingEvents = calendarEvents
+  const dashboardUpcomingEvents = useMemo(() => calendarEvents
     .filter(event => event.date && event.date >= todayStr)
-    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    .sort((a, b) => String(a.date).localeCompare(String(b.date))), [calendarEvents, todayStr]);
   const dashboardOpenConversations = conversationAuditRows.filter(row => !row.completedAt && row.participantIds.includes(currentUser?.id));
   const inboxOverview = liveTenantStatus.messages === 'ready' ? null : startupInboxResult?.value;
   const dashboardOverdueConversations = inboxOverview?.overdue ?? dashboardOpenConversations.filter(row => row.statusKey === 'overdue').length;
@@ -9405,17 +9403,30 @@ const notificationsToShow = [...notificationItems]
     (liveTenantStatus.activities !== 'ready' || liveTenantStatus.messages !== 'ready')
     ? startupInboxResult.value.activities : serviceActivityMetrics;
   const dashboardServiceMetrics = inboxOverview?.services ?? serviceMetrics;
-  const dashboardAttentionItems = [
+  const onDashboard = activeTab === 'dashboard' && Boolean(currentUser && activeCompany);
+  const interviewToday = onDashboard && canOpenCareers && careerAgendaState === 'ready'
+    ? nextToday(careerApplications, todayStr, careerNow) : null;
+  const shortage = onDashboard && isScheduleManager && canOpenModule('scale') && presenceReady &&
+    dashboardAttendanceState === 'ready' && dashboardEventsState === 'ready' && scheduleScopedCoverageRequirements.length
+    ? coverageForDay(todayStr, scheduleScopedCoverageRequirements, {
+        ...schedulePlanningContext(), schedules: scheduleScopedSchedules, dailyPresence: schedulePresence,
+      }).rules.filter(rule => rule.status === 'shortage') : [];
+  const dashboardAttentionItems = prioritize([
+    shortage.length ? {id:'coverage',label:'Cobertura insuficiente hoje',tone:'rose',icon:Clock,
+      detail:shortage.length+' faixa(s) abaixo do mínimo. Revise a escala antes de remanejar a equipe.',
+      action:()=>{setSelectedCalendarDay(todayStr);setActiveTab('scale');}} : null,
+    interviewToday ? {id:'interview',label:'Próxima entrevista às '+interviewToday.time,tone:'amber',icon:Briefcase,
+      detail:'Abrir ficha e conferir o convite',action:()=>{setActiveTab('careers');setCareerWorkspace('triage');openCareerApplicationDetail(interviewToday.id);}} : null,
     unreadThreadCount > 0 ? { id: 'unread-messages', label: 'Mensagens não lidas', detail: `${unreadThreadCount} conversa(s) com mensagens não lidas`, tone: 'blue', icon: MessageSquare, action: () => { openDashboardInbox('unread'); } } : null,
-    pendingDocumentReads > 0 ? { id: 'document-reads', label: 'Leituras obrigatórias', detail: `${pendingDocumentReads} documento(s) aguardando confirmação`, tone: 'amber', icon: FileText, action: () => { setDocumentReadingFilter('Pendentes'); setActiveTab('documents'); } } : null,
+    pendingDocumentReads > 0 ? { id: 'document-reads', label: 'Leituras obrigatórias', detail: `${pendingDocumentReads} documento(s) aguardando confirmação`, tone: 'amber', icon: FileText, action: () => { setDocumentSearch(''); setDocumentFolderFilter('Todas as pastas'); setDocumentCategoryFilter('Todos'); setDocumentDepartmentFilter('Todos os setores'); setDocumentTypeFilter('Todos os tipos'); setDocumentReadingFilter('Pendentes'); setActiveTab('documents'); } } : null,
     pendingPollResponses > 0 ? { id: 'poll-responses', label: 'Enquetes pendentes', detail: pendingPollResponses === 1 ? '1 pergunta para responder' : `${pendingPollResponses} perguntas para responder`, tone: 'cyan', icon: Activity, action: () => { setPollSearch(''); setPollViewFilter('Pendentes'); setActiveTab('polls'); } } : null,
     dashboardOverdueConversations > 0 ? { id: 'overdue-conversations', label: 'Conversas vencidas', detail: dashboardOverdueConversations === 1 ? '1 conversa fora do prazo' : `${dashboardOverdueConversations} conversas fora do prazo`, tone: 'rose', icon: Clock, action: () => openDashboardInbox('overdue') } : null,
-    dashboardServiceMetrics.overdue > 0 ? { id: 'overdue-services', label: 'Serviços em atraso', detail: `${dashboardServiceMetrics.overdue} chamado(s) fora do prazo`, tone: 'rose', icon: CheckCircle2, action: () => { setServiceWorkspace('requests'); setServiceStatusFilter('overdue'); setActiveTab('services'); } } : null,
-    dashboardActivityMetrics.today > 0 ? { id: 'today-activities', label: 'Atividades para hoje', detail: `${dashboardActivityMetrics.today} atividade(s) vencem hoje`, tone: 'amber', icon: ListChecks, action: () => { setServiceWorkspace('activities'); setServiceActivityStatusFilter('active'); setServiceActivityAssigneeFilter('all'); setServiceActivityPeriodFilter('today'); setActiveTab('services'); } } : null,
-    dashboardActivityMetrics.overdue > 0 ? { id: 'overdue-activities', label: 'Atividades em atraso', detail: `${dashboardActivityMetrics.overdue} atividade(s) com prazo ultrapassado`, tone: 'rose', icon: ListChecks, action: () => { setServiceWorkspace('activities'); setServiceActivityStatusFilter('active'); setServiceActivityAssigneeFilter('all'); setServiceActivityPeriodFilter('overdue'); setActiveTab('services'); } } : null,
-    (currentUser?.isAdmin || currentUser?.isDeveloper) && dashboardServiceMetrics.unassigned > 0 ? { id: 'unassigned-services', label: 'Chamados sem responsável', detail: `${dashboardServiceMetrics.unassigned} solicitação(ões) precisam de atribuição`, tone: 'violet', icon: UserPlus, action: () => { setServiceWorkspace('requests'); setServiceAssigneeFilter('unassigned'); setServiceStatusFilter('active'); setActiveTab('services'); } } : null,
+    dashboardServiceMetrics.overdue > 0 ? { id: 'overdue-services', label: 'Serviços em atraso', detail: `${dashboardServiceMetrics.overdue} chamado(s) fora do prazo`, tone: 'rose', icon: CheckCircle2, action: () => { setServiceSearch(''); setServiceCategoryFilter('all'); setServiceWorkspace('requests'); setServiceAssigneeFilter('all'); setServiceStatusFilter('overdue'); setActiveTab('services'); } } : null,
+    dashboardActivityMetrics.today > 0 ? { id: 'today-activities', label: 'Atividades para hoje', detail: `${dashboardActivityMetrics.today} atividade(s) vencem hoje`, tone: 'amber', icon: ListChecks, action: () => { setServiceActivitySearch(''); setServiceActivityPriorityFilter('all'); setServiceWorkspace('activities'); setServiceActivityStatusFilter('active'); setServiceActivityAssigneeFilter('all'); setServiceActivityPeriodFilter('today'); setActiveTab('services'); } } : null,
+    dashboardActivityMetrics.overdue > 0 ? { id: 'overdue-activities', label: 'Atividades em atraso', detail: `${dashboardActivityMetrics.overdue} atividade(s) com prazo ultrapassado`, tone: 'rose', icon: ListChecks, action: () => { setServiceActivitySearch(''); setServiceActivityPriorityFilter('all'); setServiceWorkspace('activities'); setServiceActivityStatusFilter('active'); setServiceActivityAssigneeFilter('all'); setServiceActivityPeriodFilter('overdue'); setActiveTab('services'); } } : null,
+    (currentUser?.isAdmin || currentUser?.isDeveloper) && dashboardServiceMetrics.unassigned > 0 ? { id: 'unassigned-services', label: 'Chamados sem responsável', detail: `${dashboardServiceMetrics.unassigned} solicitação(ões) precisam de atribuição`, tone: 'violet', icon: UserPlus, action: () => { setServiceSearch(''); setServiceCategoryFilter('all'); setServiceWorkspace('requests'); setServiceAssigneeFilter('unassigned'); setServiceStatusFilter('active'); setActiveTab('services'); } } : null,
     canOpenModule('careers') && careerPendingCandidateUpdates > 0 ? { id: 'candidate-updates', label: 'Currículos atualizados', detail: `${careerPendingCandidateUpdates} candidatura(s) precisam de nova análise`, tone: 'fuchsia', icon: Briefcase, action: () => { setActiveTab('careers'); openCareerApplications('all', '', {queue: 'updated'}); } } : null,
-  ].filter(Boolean).sort((first, second) => Number(second.tone === 'rose') - Number(first.tone === 'rose'));
+  ], canOpenModule);
   const dashboardAttentionTone = {
     blue: 'text-blue-800',
     amber: 'text-amber-800',
@@ -11063,7 +11074,7 @@ const notificationsToShow = [...notificationItems]
           {activeTab === 'dashboard' && (
             <div data-tour="dashboard" className="flex flex-col gap-3 sm:gap-4 animate-in fade-in duration-300">
               {db && dbUser && currentUser?.id === dbUser.uid && activeCompany?.id && !currentUser.isDeveloper && authScope.companyId === activeCompany.id &&
-                <Suspense fallback={null}><PeoplePortal key={activeCompany.id+dbUser.uid} db={db} company={activeCompany.id} uid={dbUser.uid} today={todayStr} name={currentUser.name} companyName={activeCompany.name}
+                <Suspense fallback={null}><PeoplePortal point={canOpenModule('time-pilot')} key={activeCompany.id+dbUser.uid} db={db} company={activeCompany.id} uid={dbUser.uid} today={todayStr} name={currentUser.name} companyName={activeCompany.name}
                   links={ [['scale','Escalas'],['time-pilot','Meu ponto'],['documents','Arquivos'],['services','Serviços'],['my-development','Meu desenvolvimento']].filter(([id])=>canOpenModule(id)).map(([id,label])=>[label,()=>setActiveTab(id)]) } /></Suspense>}
               <section data-tour="dashboard-overview" aria-label="Visão geral" className="rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm sm:px-5">
                 <div className="flex items-start justify-between gap-2">
@@ -11096,11 +11107,38 @@ const notificationsToShow = [...notificationItems]
                 </div>
               </section>
 
+              <DayTools key={JSON.stringify([activeCompany?.id,currentUser.id])} demo={isDemoWorkspace}
+                tour={()=>setActiveTutorial('platform')}
+                setup={currentUser.isAdmin && canOpenModule('management') ? [
+                  ['Setores',departmentsList.length,'sectors'],['Cargos',rolesList.length,'roles'],
+                  ['Colaboradores',employeesList.filter(person=>person.id!==currentUser.id && !person.isDeveloper).length,'employees'],
+                ].map(([name,count,tab])=>[name,count,()=>{setMgmtSubTab(tab);setActiveTab('management');}]).concat(
+                  canOpenModule('scale') && canConfigureScheduleRules ? [['Regras de cobertura',scheduleScopedCoverageRequirements.length,()=>{setActiveTab('scale');openBulkSchedule();}]]:[]) : []}
+                steps={[
+                  ['scale','Escalas','Confira a equipe de hoje e localize horários sem cobertura.'],
+                  ['careers','Talentos','Abra uma vaga e acompanhe as etapas de uma candidatura.'],
+                  ['integra','Compras','Veja como uma solicitação passa pela cotação e aprovação.'],
+                  ['services','Serviços','Acompanhe um chamado do responsável até a conclusão.'],
+                  ['documents','Documentos','Veja como consultar as leituras obrigatórias.'],
+                ].filter(([id])=>canOpenModule(id)).map(([id,label,text])=>[label,text,()=>setActiveTab(id)])}
+                access={[
+                  ...[['management','Gestão','Requer administração ou acesso ao RH'],['careers','Talentos','Confira a função de RH e a permissão da aba'],
+                    ['integra','Integra','Confira o perfil de acesso ao Integra'],['time-pilot','Ponto','Ponto indisponível nesta empresa ou sessão'],
+                    ['scale','Escalas','Aba desativada no perfil']].map(([id,label,reason])=>[label,!tabReleased(id)?'Módulo desativado na empresa':canOpenModule(id)?'Acesso à aba liberado':reason]),
+                  ...(canOpenModule('scale') ? [['Presença da equipe',canUpdateDailyPresence?'Habilitada no escopo do perfil':!canEditTeamAttendance?'Confira edição e gestão do calendário':'Confira a função e os setores vinculados'],
+                    ['Registro de falta',canRegisterMissedWork?'Habilitado no escopo do perfil':!canEditTeamAttendance?'Edição ou calendário bloqueado':'Confira delegação de setor e publicação de ausências']]:[]),
+                ]}
+                device={!isDemoWorkspace && !Capacitor.isNativePlatform() && {registered:Boolean(pushToken && currentUser.pushTokens?.includes(pushToken)),enable:handleEnablePushNotifications}} />
+
               {workspaceToolbar}
 
               <div className="grid gap-3 sm:gap-4 xl:grid-cols-[1.25fr_.75fr]">
                 <section data-tour="dashboard-priorities" className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
-                  <h3 className="text-sm font-bold text-slate-900">O que precisa da sua atenção</h3>
+                  <h3 className="text-sm font-bold text-slate-900">Central de pendências</h3>
+                  {dashboardAttentionItems.length>0 && <button className="mt-2 rounded-xl bg-indigo-50 p-3 text-left text-xs text-indigo-900" onClick={()=>{
+                    setChatInput('Como resolver esta pendência? '+dashboardAttentionItems[0].label+' — '+dashboardAttentionItems[0].detail);
+                    setIsChatOpen(true);
+                  }}>ComunicaAI · Comece por <strong>{dashboardAttentionItems[0].label}</strong> · Pedir orientação ↗</button>}
                   <div className="mt-2 grid gap-2">
                     {dashboardAttentionItems.map(({ id, icon: Icon, action, tone, label, detail }) => (
                       <button key={id} type="button" onClick={action} className="flex min-h-14 w-full items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-left hover:bg-blue-50 focus-visible:ring-2 focus-visible:ring-blue-600">

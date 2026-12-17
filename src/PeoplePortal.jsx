@@ -1,3 +1,6 @@
+import {settlement} from './dayReview.js'
+import {useEffect} from 'react'
+import {onSnapshot} from 'firebase/firestore'
 import {useState} from 'react'
 import {doc,setDoc,serverTimestamp} from 'firebase/firestore'
 import {root,dateBR,download,ranges} from './peopleKit.js'
@@ -27,6 +30,21 @@ function Item({ctx,row,receipt}){
   </article>
 }
 
+function MyBalance({ctx:{db,company,uid,today}}){
+  const [period,choose]=useState(()=>new Date(Date.parse(today.slice(0,7)+'-01T12:00:00Z')-86400000).toISOString().slice(0,7))
+  const [state,set]=useState(null)
+  useEffect(()=>{
+    if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(period))return
+    return onSnapshot(doc(db,...root(company),'timePilotUsers',uid,'closures',period),{includeMetadataChanges:true},snapshot=>{
+      if(snapshot.metadata.fromCache||snapshot.metadata.hasPendingWrites)return
+      set({period,text:settlement(snapshot.data())||'Sem fechamento confirmado para este mês.'})
+    },()=>set({period,text:'Não foi possível consultar seu fechamento.'}))
+  },[db,company,uid,period])
+  return <article><label>Meu ponto · competência<input type="month" value={period} max={today.slice(0,7)} onChange={e=>choose(e.target.value)}/></label>
+    <p role="status">{!period?'Escolha o mês':state?.period===period?state.text:'Aguardando o servidor…'}</p>
+    <small>Movimento do mês, sem incluir saldos anteriores.</small></article>
+}
+
 function PortalBody({ctx}){
   const published=useRows(ctx,'peopleLibrary','audience','all')
   const privateRows=useRows(ctx,'peopleLibrary','audience',ctx.uid)
@@ -40,6 +58,7 @@ function PortalBody({ctx}){
   return <div className="stack">
     <div className="line">{ctx.links.map(([label,go])=><button key={label} onClick={go}>{label} ↗</button>)}</div>
     <nav className="line">{['Solicitações','Documento','Curso','Benefício'].map(n=><button key={n} aria-pressed={page===n} onClick={()=>select(n)}>{({Documento:'Meus documentos',Curso:'Universidade',Benefício:'Benefícios'})[n]||n}</button>)}</nav>
+    {ctx.point && <MyBalance ctx={ctx}/>}
     {issue&&<p role="alert">{issue}</p>}
     {page==='Solicitações'?<>
       <form onSubmit={e=>{

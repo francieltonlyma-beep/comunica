@@ -1,3 +1,4 @@
+import { settlement } from './dayReview.js';
 import { useEffect, useMemo, useState } from 'react';
 import { collection, doc, onSnapshot, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
 import { effectiveSalaryPlan, salaryPosition } from './careerReview.js';
@@ -107,6 +108,7 @@ function EmployeeParameters({
           ['planned', 'Previstas'], ['worked', 'Trabalhadas'], ['justified', 'Justificadas'], ['balance', 'Saldo'],
         ].map(([key, label]) => <div key={key}><dt>{label}</dt><dd className="font-bold">{displayMinutes(lockedTotals[key])}</dd></div>)}</dl>
           : <p className="text-sm">{time?.error ? 'Fechamento indisponível neste acesso.' : time ? 'Ponto não fechado nesta competência. A escala não comprova horas trabalhadas.' : 'Aguardando confirmação do ponto.'}</p>}
+        {lockedTotals && <p className="rounded-lg border p-3 text-sm"><strong>{settlement(time.value)}</strong> · Revisão {time.value.revision}<br/>Confira o ponto antes do lançamento. Este resumo não altera as rubricas.</p>}
         {onPoint && <button className={button} type="button" onClick={() => onPoint(`${month}-01`)}>Abrir Ponto e Jornada</button>}
       </section>
     </div>
