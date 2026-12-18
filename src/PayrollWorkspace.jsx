@@ -1,3 +1,4 @@
+import PayrollSuggestion from './PayrollSuggestion.jsx';
 import AccountingDesk from './AccountingDesk.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { collection, onSnapshot } from 'firebase/firestore';
@@ -369,7 +370,10 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
       <p>Não há apuração ativa. Você pode lançar ou importar uma nova sem trazer os valores excluídos.</p>
       <button type="button" className={secondaryButton} disabled={busy} onClick={() => changeRemoval(false)}>Restaurar versão excluída</button>
     </div>}
-    {view === 'edit' && recordsReady && validMonth && <PayrollCustomRubricEditor {...catalog} setArchived={setRubricArchived} />}
+    {view === 'edit' && recordsReady && validMonth && <PayrollCustomRubricEditor {...catalog} setArchived={setRubricArchived} ready={catalog.ready && !busy} edit={(key, input) => {
+      if (archivedDraftChanged(key)) throw new Error('custom-rubric-unsaved-payroll');
+      return catalog.edit(key, input);
+    }} />}
     {view === 'edit' && canEdit && <form onSubmit={save} className="space-y-4">
       <div className="flex flex-wrap items-center gap-2 text-sm"><span className="font-semibold">{activeSelected ? `Apuração salva · revisão ${activeSelected.revision}` : 'Novo lançamento'}</span>
         {dirty && <span className="text-amber-700 dark:text-amber-300">Alterações não salvas</span>}
@@ -433,6 +437,13 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
                     {Object.entries(payrollReferenceUnits).map(([unit, unitLabel]) => <option key={unit} value={unit}>{unitLabel}</option>)}
                   </select>
                 </div>
+                <PayrollSuggestion key={JSON.stringify([company, person, month, key, reference.unit])}
+                  reference={reference} base={values.base} current={values[key]} valid={amount => validField(key, amount)}
+                  apply={amount => {
+                    setValues(current => ({ ...current, [key]: amount }));
+                    setDirty(true);
+                    setStatus('');
+                  }} />
                 {values[key] && validField(key, values[key]) && <p className="text-xs">Valor que entra nos totais: {money.format(values[key])}</p>}
               </> : <>
                 <input id={`rubric-${key}`} type="text" inputMode="decimal" autoComplete="off" placeholder="0,00" value={values[key] ?? ''}

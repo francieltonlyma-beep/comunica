@@ -1,3 +1,4 @@
+import { getFunctions, httpsCallable } from 'firebase/functions';
 import { useEffect, useRef, useState } from 'react';
 import { collection, doc, onSnapshot, runTransaction, serverTimestamp } from 'firebase/firestore';
 import { normalizePayrollFieldLabel } from './payrollFieldFilters.js';
@@ -86,6 +87,19 @@ export function usePayrollCustomRubrics({ db, company, uid, enabled }) {
     }
   }
 
+  async function edit(key, input) {
+    if (!ready || write.current) throw new Error('custom-rubric-offline');
+    const original = fields.find(([id]) => id === key)?.[1];
+    const { label, group } = normalizeCustomRubricInput(input, fields.filter(([id]) => id !== key && !catalog.deletedKeys.has(id)));
+    write.current = key;
+    try {
+      const update = httpsCallable(getFunctions(db.app, 'us-central1'), 'editPayrollRubric', { timeout: 120000 });
+      await update({ key, original, label, group, ...(input.referenceUnit ? { referenceUnit: input.referenceUnit } : {}) });
+    } finally {
+      write.current = null;
+    }
+  }
+
   async function setArchived(key, archived, remove = false) {
     if (!ready) throw new Error('custom-rubric-offline');
     if (write.current) throw new Error('custom-rubric-busy');
@@ -119,5 +133,5 @@ export function usePayrollCustomRubrics({ db, company, uid, enabled }) {
     }
   }
 
-  return { fields, archivedKeys, deletedKeys: current ? catalog.deletedKeys : new Set(), units: current ? catalog.units : {}, create, setArchived, ready, error: enabled && catalog.scope === scope && catalog.error };
+  return { fields, archivedKeys, deletedKeys: current ? catalog.deletedKeys : new Set(), units: current ? catalog.units : {}, edit, create, setArchived, ready, error: enabled && catalog.scope === scope && catalog.error };
 }

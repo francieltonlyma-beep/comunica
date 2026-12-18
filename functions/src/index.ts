@@ -1902,3 +1902,6 @@ export const notifyTimePunchReminders = onSchedule({
   const {sendDuePunchReminders} = await import('./timePunchReminders.js');
   await sendDuePunchReminders(getFirestore(), minute);
 });
+
+import {editUnusedRubric} from './editPayrollRubric';
+export const editPayrollRubric = onCall({region:'us-central1', invoker:'public', maxInstances:3, timeoutSeconds:120}, editUnusedRubric);
