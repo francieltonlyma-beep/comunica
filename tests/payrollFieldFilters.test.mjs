@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { findPayrollFields, hasPayrollFieldEntry, isPayrollFieldKey, normalizePayrollFieldLabel, payrollFieldGroups, payrollFieldLabel } from '../src/payrollFieldFilters.js';
+import { duplicatePayrollDisplayNames, sortPayrollFields, findPayrollFields, hasPayrollFieldEntry, isPayrollFieldKey, normalizePayrollFieldLabel, payrollFieldGroups, payrollFieldLabel } from '../src/payrollFieldFilters.js';
 import { payrollDisplayLabel, payrollTotals } from '../src/payrollModel.js';
 
 test('busca entre grupos e rubricas opcionais por termo, identificador e natureza', () => {
@@ -32,4 +32,15 @@ test('nome alternativo é apenas visual e não muda a identidade e classificaç�
   assert.equal(payrollFieldLabel(key, original, { holiday: '' }), original);
   assert.equal(payrollTotals({ [key]: '20' }).gross, 20);
   assert.equal(isPayrollFieldKey('__proto__'), false);
+});
+
+test('exibe rubricas em ordem de exibição e sinaliza nomes iguais sem perder campos', () => {
+  const fields = [['purchases', 'Vale compras', 'deduction'], ['base', 'Salário-base', 'earning'],
+    ['pharmacy', 'Farmácia', 'deduction'], ['custom_1', 'Abono', 'earning']];
+  const aliases = { purchases: 'ABONO' };
+  assert.deepEqual(sortPayrollFields(fields, aliases).map(([key]) => key), ['custom_1', 'purchases', 'pharmacy', 'base']);
+  assert.deepEqual(fields.map(([key]) => key), ['purchases', 'base', 'pharmacy', 'custom_1']);
+  assert.deepEqual([...duplicatePayrollDisplayNames(fields, aliases)].sort(), ['custom_1', 'purchases']);
+  assert.deepEqual(findPayrollFields({ fields, query: 'salario contratual' }).map(([key]) => key), ['base']);
+  assert.deepEqual(findPayrollFields({ fields, query: 'vale compras', aliases }).map(([key]) => key), ['purchases']);
 });

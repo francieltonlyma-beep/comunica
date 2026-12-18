@@ -54,6 +54,16 @@ export function preparePayrollParameterDraft(records, asOf, salary, hasMidMonthR
   return { values, referenceDrafts };
 }
 
+// A reference and its monetary value are separate cells, including explicit zeroes.
+export function emptyPayrollPresetEntries(suggested, values, referenceDrafts) {
+  const blank = value => value == null || String(value).trim() === '';
+  return {
+    values: Object.fromEntries(Object.entries(suggested.values ?? {}).filter(([key]) => blank(values[key]))),
+    referenceDrafts: Object.fromEntries(Object.entries(suggested.referenceDrafts ?? {})
+      .filter(([key]) => blank(referenceDrafts[key]?.value))),
+  };
+}
+
 export function payrollSchedulePatterns(schedules, person, month) {
   const end = payrollCompetenceEnd(month);
   if (!end || !person) return [];

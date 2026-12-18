@@ -2,11 +2,13 @@ import { settlement } from './dayReview.js';
 import { useEffect, useMemo, useState } from 'react';
 import { collection, doc, onSnapshot, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
 import { effectiveSalaryPlan, salaryPosition } from './careerReview.js';
+import { sortPayrollFields } from './payrollFieldFilters.js';
 import { payrollDisplayLabel } from './payrollModel.js';
 import {
   mostRecentPayrollPresets, payrollClosedTime, payrollCompetenceEnd, payrollRecurringRubrics,
   payrollRecurringUnits, payrollSchedulePatterns, preparePayrollParameterDraft, validatePayrollPreset,
 } from './payrollEmployeeParameters.js';
+import { usePayrollPresets } from './usePayrollPresets.js';
 
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const number = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 });
@@ -16,7 +18,7 @@ const panel = 'space-y-3 rounded-xl border border-slate-200 bg-white p-4 dark:bo
 const control = 'block min-h-10 w-full rounded-lg border border-slate-300 bg-white px-2 text-sm text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-white';
 const button = 'rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold dark:border-slate-600 disabled:opacity-50';
 const primary = 'rounded-lg bg-blue-800 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50';
-const rubricNames = Object.fromEntries(payrollRecurringRubrics.map(([key, label, group]) => [key, payrollDisplayLabel(key, label, group)]));
+const rubricNames = Object.fromEntries(sortPayrollFields(payrollRecurringRubrics).map(([key, label, group]) => [key, payrollDisplayLabel(key, label, group)]));
 const emptyPreset = effective => ({ field: payrollRecurringRubrics[0][0], unit: 'brl', effective, value: '', enabled: true });
 const tenant = company => ['artifacts', 'comunica-salvador', 'public', 'data', 'companies', company];
 
@@ -31,11 +33,10 @@ function EmployeeParameters({
   const end = payrollCompetenceEnd(month);
   const [dates, setDates] = useState(null);
   const [time, setTime] = useState(null);
-  const [saved, setSaved] = useState(null);
+  const { saved, paramsPath } = usePayrollPresets({ db, company, person });
   const [draft, setDraft] = useState(() => emptyPreset(today));
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const paramsPath = useMemo(() => [...tenant(company), 'payrollEmployeeParameters', person, 'presets'], [company, person]);
 
   useEffect(() => {
     const listen = (reference, receive, transform) => onSnapshot(reference, { includeMetadataChanges: true }, snapshot => {
@@ -43,11 +44,10 @@ function EmployeeParameters({
     }, () => receive({ error: true }));
     const data = [...tenant(company)];
     const rows = snapshot => snapshot.docs.map(item => item.data());
-    const stopPresets = listen(collection(db, ...paramsPath), setSaved, rows);
     const stopSchedules = listen(query(collection(db, ...data, 'schedules'), where('userId', '==', person)), setDates, rows);
     const stopClosure = listen(doc(db, ...data, 'timePilotUsers', person, 'closures', month), setTime, snapshot => snapshot.data());
-    return () => { stopPresets(); stopSchedules(); stopClosure(); };
-  }, [db, company, person, month, paramsPath]);
+    return () => { stopSchedules(); stopClosure(); };
+  }, [db, company, person, month]);
 
   const current = mostRecentPayrollPresets(saved?.value || [], end);
   const future = (saved?.value || []).filter(row => row.effective > end).sort((a, b) => a.effective.localeCompare(b.effective));

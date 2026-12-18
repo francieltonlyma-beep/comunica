@@ -13,6 +13,27 @@ const fieldKeys = new Set(payrollFields.map(([key]) => key));
 export const payrollFieldUiGroup = group => group === 'reference' ? 'employer' : group;
 export const payrollFieldGroupLabel = key => groupLabels.get(payrollFieldUiGroup(key)) || '';
 export const payrollFieldLabel = (key, original, aliases) => aliases?.[key] || original;
+const rubricCollator = new Intl.Collator('pt-BR', { sensitivity: 'base', numeric: true });
+export function sortPayrollFields(fields, aliases) {
+  return [...fields].sort(([leftKey, leftName], [rightKey, rightName]) =>
+    rubricCollator.compare(payrollFieldLabel(leftKey, leftName, aliases), payrollFieldLabel(rightKey, rightName, aliases))
+    || rubricCollator.compare(leftName, rightName) || leftKey.localeCompare(rightKey));
+}
+
+export function duplicatePayrollDisplayNames(fields, aliases) {
+  const byName = new Map();
+  const duplicates = new Set();
+  for (const [key, label] of fields) {
+    const normalized = payrollLabelKey(payrollFieldLabel(key, label, aliases));
+    if (!normalized) continue;
+    if (byName.has(normalized)) {
+      duplicates.add(key);
+      duplicates.add(byName.get(normalized));
+    } else byName.set(normalized, key);
+  }
+  return duplicates;
+}
+
 export const isPayrollFieldKey = key => fieldKeys.has(key);
 export const normalizePayrollFieldLabel = value => value.trim().replace(/\s+/g, ' ');
 
@@ -29,7 +50,7 @@ export function findPayrollFields({ fields = payrollFields, query, completion = 
     const hasValue = hasPayrollFieldEntry(key, values, references);
     if ((completion === 'filled' && !hasValue) || (completion === 'empty' && hasValue)) return false;
     const searchable = payrollLabelKey([
-      canonical, key.replace(/([a-z])([A-Z])/g, '$1 $2'), payrollFieldGroupLabel(group),
+      canonical, key === 'base' ? 'salário contratual provento do mês dias de referência' : '', key.replace(/([a-z])([A-Z])/g, '$1 $2'), payrollFieldGroupLabel(group),
       payrollDisplayLabel(key, payrollFieldLabel(key, canonical, aliases), group),
     ].join(' '));
     const words = searchable.split(' ');
