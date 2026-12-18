@@ -135,9 +135,9 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
     (values[key] ?? '') !== (activeSelected?.values?.[key] ?? '') ||
     (references[key] ?? '') !== (activeSelected?.references?.[key] ?? '');
   const archivedDraftsNeedReview = [...catalog.archivedKeys].some(archivedDraftChanged);
-  const setRubricArchived = (key, archived) => {
+  const setRubricArchived = (key, archived, remove) => {
     if (archived && archivedDraftChanged(key)) throw new Error('custom-rubric-unsaved-payroll');
-    return catalog.setArchived(key, archived);
+    return catalog.setArchived(key, archived, remove);
   };
   const changedRubrics = activeSelected ? [...payrollRevisionChanges(activeSelected.values, values, customFields), ...payrollReferenceChanges(activeSelected.references, references, customFields)] : [];
   const historyByRevision = new Map(history.map(item => [item.revision, item]));
@@ -394,14 +394,14 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
               const historicalReference = activeSelected?.references?.[key];
               return <div key={key} className="space-y-1 rounded-lg border border-slate-200 p-2 text-sm dark:border-slate-700">
                 <p className="font-semibold">{payrollDisplayLabel(key, displayLabel, type)}</p>
-                <p>Arquivada · somente leitura nesta apuração</p>
+                <p>{catalog.deletedKeys.has(key) ? 'Excluída' : 'Arquivada'} · somente leitura nesta apuração</p>
                 {historicalValue && <p>Valor salvo: {money.format(historicalValue)}</p>}
                 {historicalReference && <p>Referência salva: {formatPayrollReference(historicalReference)}</p>}
               </div>;
             }
             const supportsReference = ['earning', 'deduction', 'employer'].includes(type);
-            const editingReference = supportsReference && (referenceMode[key] ?? Boolean(referenceDrafts[key]?.value));
-            const reference = referenceDrafts[key] || { unit: 'days', value: '' };
+            const editingReference = supportsReference && (referenceMode[key] ?? Boolean(referenceDrafts[key]?.value || catalog.units[key]));
+            const reference = referenceDrafts[key] || { unit: catalog.units[key] || 'days', value: '' };
             const nature = payrollNature(key, type);
             const onReference = patch => {
               setReferenceDrafts(current => ({ ...current, [key]: { ...reference, ...patch } }));

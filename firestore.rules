@@ -1327,7 +1327,8 @@ service cloud.firestore {
           && get(payrollRubricIndexPath()).data.get('keys', []).hasAll(keys));
       }
       function validPayrollCustomRubric(key, d) {
-        return d.keys().hasOnly(['label','group','updatedBy','updatedAt'])
+        return d.keys().hasOnly(['label','group','referenceUnit','updatedBy','updatedAt'])
+          && d.get('referenceUnit', 'days') in ['days','hours','minutes','percent','money']
           && d.group in ['earning','deduction','employer']
           && key.matches('^custom_' + d.group + '_[0-9a-f]{32}$')
           && d.label is string && d.label.size() > 0 && d.label.size() <= 80 && d.label.matches('.*[^ ].*')
@@ -1352,7 +1353,9 @@ service cloud.firestore {
       function validPayrollRubricArchive(key, d) {
         let index = getAfter(payrollRubricIndexPath()).data;
         return validPayrollCustomKey(key)
-          && d.diff(resource.data).affectedKeys().hasOnly(['archived','updatedBy','updatedAt'])
+          && !resource.data.get('deleted', false)
+          && d.diff(resource.data).affectedKeys().hasOnly(['archived','deleted','updatedBy','updatedAt'])
+          && (!('deleted' in d) || (d.deleted == true && d.archived == true))
           && d.archived is bool && d.archived != resource.data.get('archived', false)
           && d.updatedBy == request.auth.uid && d.updatedAt == request.time
           && index.lastArchived == key && index.updatedAt == request.time
@@ -1383,6 +1386,10 @@ service cloud.firestore {
         allow read: if personnelAccess(true);
         allow create: if personnelAccess(true) && validPayrollCustomRubric(key, request.resource.data);
         allow update: if personnelAccess(true) && validPayrollRubricArchive(key, request.resource.data);
+        allow update: if personnelAccess(true) && resource.data.get('archived', false) == true
+          && !resource.data.get('deleted', false) && request.resource.data.deleted == true
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deleted','updatedBy','updatedAt'])
+          && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;
       }
       function payrollBuiltinRubrics() {
         return ['base','functionBonus','cashBonus','hazard','night','sunday','workedDayOff','holiday','attendance','commission','salesBonus','award','supplement','unregisteredDays','otherEarning','absence','cashDifference','transport','union','health','alimony','purchases','pharmacy','credit','advance','advanceOutside','inss','irrf','otherDeduction','fgts','employerInss','thirteenth','vacation','otherEmployer','overtime50','overtime100','overtimeOther','weeklyRest','vacationPay','vacationThird','thirteenthPay','foodDeduction','inssBase','fgtsBase','irrfBase','outsideBase','outsidePay','outsideAdvance','outsideDeduction','advanceBank','advanceCash','advanceOutsideBank','advanceOutsideCash','paymentBank','paymentCash','paymentOutsideBank','paymentOutsideCash'];

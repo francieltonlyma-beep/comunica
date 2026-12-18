@@ -1,3 +1,4 @@
+import { payrollReferenceUnits } from './payrollReferences.js';
 import { useId, useState } from 'react';
 import { payrollCustomRubricGroups } from './usePayrollCustomRubrics.js';
 
@@ -8,15 +9,18 @@ const messages = {
   'custom-rubric-group': 'Selecione o tipo da rubrica.',
   'custom-rubric-duplicate': 'Já existe uma rubrica com esse nome.',
   'custom-rubric-limit': 'A empresa atingiu o limite de 50 rubricas personalizadas.',
-  'custom-rubric-unsaved-payroll': 'Salve ou descarte a alteração desta rubrica antes de arquivá-la.',
+  'custom-rubric-unsaved-payroll': 'Salve ou descarte a alteração desta rubrica antes de arquivá-la ou excluí-la.',
   'custom-rubric-offline': 'Aguarde a confirmação do catálogo ou confira a conexão.',
 };
 
-export default function PayrollCustomRubricEditor({ create, setArchived, fields, archivedKeys, ready, error }) {
+export default function PayrollCustomRubricEditor({ create, setArchived, fields, archivedKeys, units, deletedKeys, ready, error }) {
   const editorId = useId();
   const [expanded, setExpanded] = useState(false);
   const [label, setLabel] = useState('');
   const [group, setGroup] = useState('earning');
+  const [unit, setUnit] = useState('days');
+  const isReference = group.startsWith('ref-');
+  const visible = fields.filter(([key]) => !deletedKeys.has(key));
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState(null);
   const [archivingKey, setArchivingKey] = useState('');
@@ -27,7 +31,7 @@ export default function PayrollCustomRubricEditor({ create, setArchived, fields,
     setBusy(true);
     setStatus(null);
     try {
-      await create({ label, group });
+      await create(isReference ? { label, group: group.slice(4), referenceUnit: unit } : { label, group });
       setLabel('');
       setStatus({ text: 'Rubrica criada. Você já pode procurá-la em Lançar rubricas.', error: false });
     } catch (failure) {
@@ -37,14 +41,15 @@ export default function PayrollCustomRubricEditor({ create, setArchived, fields,
     }
   }
 
-  async function changeArchive(key, name, archived) {
+  async function changeArchive(key, name, archived, remove = false) {
     if (!ready || writing) return;
-    if (archived && !window.confirm(`Arquivar “${name}” para toda a empresa? Os lançamentos já salvos continuarão no histórico e nas exportações.`)) return;
+    if (remove && !window.confirm(`Excluir “${name}” do catálogo de toda a empresa? Não será possível reativá-la. Lançamentos salvos serão preservados.`)) return;
+    if (!remove && archived && !window.confirm(`Arquivar “${name}” para toda a empresa? Os lançamentos já salvos continuarão no histórico e nas exportações.`)) return;
     setArchivingKey(key);
     setStatus(null);
     try {
-      await setArchived(key, archived);
-      setStatus({ text: archived ? 'Rubrica arquivada. Ela não estará disponível para novos lançamentos.' : 'Rubrica reativada.', error: false });
+      await setArchived(key, archived, remove);
+      setStatus({ text: remove ? 'Rubrica excluída do catálogo.' : archived ? 'Rubrica arquivada. Ela não estará disponível para novos lançamentos.' : 'Rubrica reativada.', error: false });
     } catch (failure) {
       setStatus({ text: messages[failure.message] || 'Não foi possível atualizar a rubrica. Confira suas permissões e tente novamente.', error: true });
     } finally {
@@ -71,19 +76,26 @@ export default function PayrollCustomRubricEditor({ create, setArchived, fields,
           <select className={input} value={group} disabled={!ready || writing}
             onChange={event => { setGroup(event.target.value); setStatus(null); }}>
             {Object.entries(payrollCustomRubricGroups).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+            <option value="ref-earning">Referência · Crédito (C)</option>
+            <option value="ref-deduction">Referência · Débito (D)</option>
           </select>
         </label>
+        {isReference && <label className="grid gap-1 text-sm font-semibold">Unidade de referência
+          <select className={input} value={unit} disabled={writing} onChange={e => setUnit(e.target.value)}>
+            {Object.entries(payrollReferenceUnits).map(([id, title]) => <option key={id} value={id}>{title}</option>)}
+          </select>
+        </label>}
         <button type="button" className={button} disabled={!ready || writing || !label.trim()} onClick={save}>
           {busy ? 'Criando…' : 'Criar rubrica'}
         </button>
       </div>
-      {fields.length > 0 && <ul aria-label="Rubricas personalizadas da empresa" className="max-h-72 divide-y divide-slate-200 overflow-auto rounded-lg border border-slate-200 dark:divide-slate-700 dark:border-slate-700">
-        {fields.map(([key, name, type]) => {
+      {visible.length > 0 && <ul aria-label="Rubricas personalizadas da empresa" className="max-h-72 divide-y divide-slate-200 overflow-auto rounded-lg border border-slate-200 dark:divide-slate-700 dark:border-slate-700">
+        {visible.map(([key, name, type]) => {
           const archived = archivedKeys.has(key);
           return <li key={key} className="flex flex-wrap items-center justify-between gap-2 p-2">
             <span className="min-w-0 break-words text-sm"><strong>{name}</strong>
               <span className="block text-xs text-slate-600 dark:text-slate-300">
-                {payrollCustomRubricGroups[type]}{archived ? ' · Arquivada' : ''}
+                {units[key] && `Referência · ${payrollReferenceUnits[units[key]]} · `}{payrollCustomRubricGroups[type]}{archived ? ' · Arquivada' : ''}
               </span>
             </span>
             <button type="button" className={button} disabled={!ready || writing}
@@ -91,6 +103,8 @@ export default function PayrollCustomRubricEditor({ create, setArchived, fields,
               onClick={() => changeArchive(key, name, !archived)}>
               {archivingKey === key ? 'Salvando…' : archived ? 'Reativar' : 'Arquivar'}
             </button>
+            <button type="button" className={button + ' text-red-700 dark:text-red-300'} disabled={!ready || writing}
+              aria-label={`Excluir rubrica ${name}`} onClick={() => changeArchive(key, name, true, true)}>Excluir</button>
           </li>;
         })}
       </ul>}
