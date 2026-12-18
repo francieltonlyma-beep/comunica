@@ -57,7 +57,7 @@ function EmployeeParameters({
   const plan = effectiveSalaryPlan(salaryPlan?.plan, end);
   const salaryChange = hasMidMonthRaise || savedSalary?.effective > `${month}-01`;
   const pendingEffectiveFields = current.filter(row => row.effective > `${month}-01`);
-  const prepared = preparePayrollParameterDraft(saved?.value || [], end, savedSalary, salaryChange);
+  const prepared = preparePayrollParameterDraft(saved?.value || [], end, null, salaryChange);
   const canApply = saved?.value && (Object.keys(prepared.values).length || Object.keys(prepared.referenceDrafts).length);
 
   function edit(row) {
@@ -86,7 +86,7 @@ function EmployeeParameters({
     <div><h3 className="text-lg font-bold">Parâmetros de {employee.name}</h3>
       <p className="text-sm">Competência {month.split('-').reverse().join('/')}. Salário e jornada vêm das abas de origem; a folha não altera esses registros.</p></div>
     <div className="grid gap-3 md:grid-cols-2">
-      <section className={panel}><h4 className="font-bold">Salário-base e matriz salarial</h4>
+      <section className={panel}><h4 className="font-bold">Salário contratual e matriz salarial</h4>
         <p className="text-sm">{savedSalary ? <><strong>{money.format(savedSalary.amount)}</strong> · Reajustes individuais, vigente desde {displayDate(savedSalary.effective)}.</> :
           'Sem salário individual vigente registrado nesta competência.'}</p>
         {salaryChange && <p className="text-sm text-amber-800 dark:text-amber-300">Houve reajuste dentro da competência. O salário não será preenchido no rascunho: confira o valor e eventual proporcionalidade.</p>}
@@ -116,7 +116,7 @@ function EmployeeParameters({
       <div className="flex flex-wrap items-start justify-between gap-2"><div>
         <h4 className="font-bold">Proventos e descontos recorrentes</h4>
         <p className="text-sm">Vigência considerada no fim da competência. Tempo, quantidade e percentual são referências, não valores de pagamento.</p>
-        <p className="text-sm">Encargos legais, tributos e proporcionalidade não são inferidos.</p>
+        <p className="text-sm">Confirme o salário integral ou proporcional em Lançar rubricas. Este botão preenche apenas os recorrentes.</p>
       </div>
         <button type="button" disabled={!canApply || busy || !onApply} className={primary}
           onClick={() => onApply(prepared)}>Preencher campos vazios do rascunho</button>

@@ -1,3 +1,4 @@
+import PayrollSalary from './PayrollSalary.jsx';
 import PayrollComparisonPicker from './PayrollComparisonPicker.jsx';
 import PayrollSuggestion from './PayrollSuggestion.jsx';
 import AccountingDesk from './AccountingDesk.jsx';
@@ -155,6 +156,11 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
     .sort((a, b) => b.effective.localeCompare(a.effective));
   const salary = individualChanges.find(item => item.effective <= `${month}-01`);
   const hasMidMonthRaise = individualChanges.some(item => item.effective.startsWith(`${month}-`) && item.effective > `${month}-01`);
+  const [simulation, setSimulation] = useState({});
+  const salaryScope = JSON.stringify([company, person, month]);
+  const scenario = simulation.scope === salaryScope ? simulation : { scope: salaryScope, divisor: '30', contract: '' };
+  const registered = !hasMidMonthRaise && Number(salary?.amount) > 0 ? salary : null;
+  const contract = registered?.amount ?? scenario.contract;
   const allowNavigate = () => !dirty || window.confirm('Há alterações não salvas na apuração. Sair desta tela sem salvar?');
   function applyEmployeeParameters({ values: suggested, referenceDrafts: suggestedReferences }) {
     const monetary = Object.entries(suggested ?? {}).filter(([key]) => (values[key] ?? '') === '');
@@ -386,11 +392,7 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
     {view === 'edit' && canEdit && <form onSubmit={save} className="space-y-4">
       <div className="flex flex-wrap items-center gap-2 text-sm"><span className="font-semibold">{activeSelected ? `Apuração salva · revisão ${activeSelected.revision}` : 'Novo lançamento'}</span>
         {dirty && <span className="text-amber-700 dark:text-amber-300">Alterações não salvas</span>}
-        {salary && !hasMidMonthRaise && <button type="button" className="rounded-xl border border-blue-300 px-3 py-2 font-semibold text-blue-800 dark:text-blue-300"
-          onClick={() => { setValues(current => ({ ...current, base: Number(salary.amount).toFixed(2) })); setDirty(true); setStep(0); }}>
-          Preencher salário vigente · {money.format(salary.amount)}
-        </button>}
-        {hasMidMonthRaise && <span className="text-amber-700 dark:text-amber-300">Houve reajuste durante a competência. Confira o valor proporcional antes de lançar.</span>}</div>
+</div>
       <PayrollRubricSearch query={rubricQuery} onQuery={setRubricQuery} completion={rubricCompletion} onCompletion={setRubricCompletion} group={rubricGroup} onGroup={setRubricGroup}
         active={filterActive} count={matchingFields.length} renaming={renamingRubrics} renameError={rubricLabelsError} onRenaming={() => setRenamingRubrics(current => !current)} />
       {!filterActive && <nav aria-label="Grupos de rubricas" className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 sm:grid-cols-3 xl:grid-cols-6 p-1 dark:bg-slate-800">
@@ -421,6 +423,17 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
               setDirty(true);
               setStatus('');
             };
+            if (key === 'base') return <PayrollSalary key={key} label={displayLabel} contract={contract} registered={registered}
+              changed={hasMidMonthRaise} divisor={scenario.divisor} simulate={patch => setSimulation({ ...scenario, ...patch })}
+              reference={reference} updateReference={onReference} amount={values.base ?? ''} invalid={!validField(key, values.base ?? '')}
+              updateAmount={amount => {
+                setValues(current => ({ ...current, base: normalizeAmount(amount) }));
+                setDirty(true);
+                setStatus('');
+              }}>
+              {renamingRubrics && <PayrollRubricLabelEditor field={key} original={label} alias={aliases[key]}
+                save={saveRubricLabel} ready={rubricLabelsReady && !busy} />}
+            </PayrollSalary>;
             return <div key={key} className="space-y-1 rounded-lg border border-slate-200 p-2 dark:border-slate-700"
               onFocusCapture={() => setFocusedRubric(key)} onBlurCapture={event => {
                 if (!event.currentTarget.contains(event.relatedTarget)) setFocusedRubric(current => current === key ? '' : current);

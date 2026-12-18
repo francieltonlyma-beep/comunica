@@ -24,3 +24,13 @@ export function payrollSuggestion({ mode, unit, value, base, rate, extra }) {
   const cents = (quantity * multiplier + divisor / 2n) / divisor;
   return (cents / 100n).toString() + '.' + (cents % 100n).toString().padStart(2, '0');
 }
+
+export function salarySuggestion(contract, days, divisor) {
+  const salary = hundredths(contract);
+  const count = hundredths(days);
+  const period = hundredths(divisor);
+  if (!salary || salary > 1000000000n || count === null || !period ||
+      period > 3100n || count > period) return null;
+  const cents = (salary * count + period / 2n) / period;
+  return String(cents / 100n) + '.' + String(cents % 100n).padStart(2, '0');
+}
