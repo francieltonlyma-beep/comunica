@@ -20,7 +20,7 @@ const decisionLabel = decision => ({ accepted: 'Diferença aceita', corrected: '
 const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
   byte => byte.toString(16).padStart(2, '0')).join('');
 
-export default function PayrollBatchReview({ db, company, companyName, uid, month, employees, records, importing = false, onSaving, customFields, createRubric }) {
+export default function PayrollBatchReview({ db, company, companyName, uid, month, employees, records, importing = false, onSaving, customFields, createRubric, excluded = new Set() }) {
   const [original, setOriginal] = useState(null);
   const [fileName, setFileName] = useState('');
   const [book, setBook] = useState([]);
@@ -107,8 +107,8 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
       payrollLabelKey(item.label) === payrollLabelKey(cleanHeading(headings[col])));
     return line?.reference || 'Sem referência';
   }));
-  const entries = incomplete ? [] : buildBatch(rowsForReview, resolved, employees, records, month, overrides, displayHeadings, importing, previewFields, fromPdf && !activeMapping.some(namedParts) ? source?.lines : undefined);
-  const markKey = entry => JSON.stringify([fileKey, sheet, header, entry.index, entry.employee?.id, entry.revision, activeMapping]);
+  const entries = incomplete ? [] : buildBatch(rowsForReview, resolved, employees, records, month, overrides, displayHeadings, importing, previewFields, fromPdf && !activeMapping.some(namedParts) ? source?.lines : undefined, excluded);
+  const markKey = entry => JSON.stringify([fileKey, sheet, header, entry.index, entry.employee?.id, entry.revision, activeMapping, [...excluded].sort()]);
   async function registerNames() {
     if (busy || !createRubric || incomplete) return;
     setBusy(true);
@@ -130,7 +130,8 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
   const history = entry => marks.get(markKey(entry));
   const pending = entry => hasPendingBatchEntry(entry, history(entry)?.decision);
   const unmapped = unmappedBatchColumns(headings, data.slice(header + 1), activeMapping);
-  const compareVersion = entry => original && original.key !== fileKey ? compareBatchVersions(original.entries, entry, previewFields) : [];
+  const sameScope = original?.scope === JSON.stringify([...excluded].sort());
+  const compareVersion = entry => sameScope && original && original.key !== fileKey ? compareBatchVersions(original.entries, entry, previewFields) : [];
   const filtered = entries.filter(entry => (filter === 'all' || (filter === 'changed' ? compareVersion(entry).length : pending(entry))) &&
     payrollLabelKey(entry.name + ' ' + entry.code).includes(payrollLabelKey(search)));
   const closing = totals.map(([key, label]) => {
@@ -365,7 +366,7 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
     try {
       await setDoc(doc(db, ...path, 'payrollBatchReviews', crypto.randomUUID()), {
         decision, evidence: JSON.stringify({
-          differences: active.differences, issues: active.issues, totals: active.official,
+          excluded: [...excluded], differences: active.differences, issues: active.issues, totals: active.official,
           previousFile: original?.name, currentFile: fileName, versions: versionDiff,
         }),
         key, month, person: active.employee.id, note: note.trim(), updatedBy: uid, updatedAt: serverTimestamp(),
@@ -469,10 +470,11 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
       {!importing && <>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className={action} disabled={busy || !entries.some(entry => entry.employee && !entry.removed && !entry.wrongPeriod) || fileKey === original?.key} onClick={() => {
-          setOriginal({ entries, name: fileName, key: fileKey });
+          setOriginal({ entries, scope: JSON.stringify([...excluded].sort()), name: fileName, key: fileKey });
           setFilter('all');
           setStatus('Folha original guardada nesta sessão. Agora selecione o arquivo corrigido.');
         }}>Usar esta folha como original</button>
+        {original && !sameScope && <p>Seleção alterada. Guarde a folha original novamente para comparar versões.</p>}
         {original && <button type="button" className={action} onClick={() => { setOriginal(null); setFilter('pending'); }}>Limpar comparação de versões</button>}
       </div>
       {original && <p>Original: {original.name} · Atual: {fileName}</p>}
@@ -581,8 +583,8 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
         <button type="button" className={action} disabled={busy || !entries.some(pending)} onClick={exportPending}>Exportar pendências</button>
       </div>
       <p aria-live="polite">{entries.length} linhas · {entries.filter(pending).length} pendentes · {entries.filter(entry => history(entry)?.decision === 'accepted').length} aceitas</p>
-      {entries.length > 0 && <details className="rounded-lg border p-3"><summary className="cursor-pointer font-semibold">Totais do lote</summary>
-        {active.annotations?.map((line,i) => <p key={i}>{line}</p>)}
+      {entries.length > 0 && <details className="rounded-lg border p-3"><summary className="cursor-pointer font-semibold">Totais do lote · rubricas selecionadas</summary>
+        {active?.annotations?.map((line,i) => <p key={i}>{line}</p>)}
         <div className="overflow-auto"><table className="w-full text-left text-sm">
           <thead><tr>{['Total', 'Apuração vinculada', 'Folha recebida', 'Diferença'].map(label => <th scope="col" className="p-2" key={label}>{label}</th>)}</tr></thead>
           <tbody>{closing.map(item => <tr key={item.key} className="border-t"><th scope="row" className="p-2">{item.label}</th>
@@ -607,7 +609,7 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
           setNote('');
         }}><option value="">Escolher colaborador</option>{employees.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
         <div className="overflow-auto"><table className="w-full text-left text-sm">
-          <thead><tr>{['Total', 'Apuração salva', 'Informado', 'Rubricas lidas'].map(label => <th key={label} scope="col" className="p-2">{label}</th>)}</tr></thead>
+          <thead><tr>{['Total', 'Apuração selecionada', 'Recebido na seleção', 'Rubricas selecionadas'].map(label => <th key={label} scope="col" className="p-2">{label}</th>)}</tr></thead>
           <tbody>{totals.map(([key, label]) => <tr key={key} className="border-t"><th scope="row" className="p-2">{label}</th>
             <td>{active.saved ? money.format(active.saved[key]) : '—'}</td><td>{amount(active.official[key])}</td><td>{money.format(active.calculated[key])}</td></tr>)}</tbody>
         </table></div>

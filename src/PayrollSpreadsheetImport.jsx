@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { payrollDisplayLabel, payrollFields, validPayroll, emptyPayroll } from './payrollModel.js';
-import { comparePayroll, comparePayrollTotals, payrollLabelKey, payrollTotalFields } from './payrollImport.js';
+import { comparisonValues, excludedTotals, comparePayroll, comparePayrollTotals, payrollLabelKey, payrollTotalFields } from './payrollImport.js';
 import { suggestSpreadsheetRubrics } from './payrollBatch.js';
 import { payrollImportTemplate } from './payrollExcel.js';
 import { saveReportWorkbook } from './reportWorkbook.js';
@@ -10,7 +10,7 @@ import PurchaseSelect from './PurchaseSelect.jsx';
 
 const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 
-export default function PayrollSpreadsheetImport({ company, employee, employees, savedValues, month, format, customFields = [], onApply }) {
+export default function PayrollSpreadsheetImport({ company, employee, employees, savedValues, month, format, customFields = [], excluded = new Set(), onApply }) {
   const [sheets, setSheets] = useState([]);
   const [sheetIndex, setSheetIndex] = useState(0);
   const isPdf = format === 'pdf';
@@ -118,9 +118,11 @@ export default function PayrollSpreadsheetImport({ company, employee, employees,
   }
 
   const mapped = lines.filter(line => line.field);
-  const rubricComparison = comparePayroll(savedValues, mapped, !onlyDifferences, !isPdf, customFields);
-  const comparison = [...rubricComparison, ...comparePayrollTotals(savedValues, mapped)];
-  const writable = mapped.filter(line => writableFields.has(line.field));
+  const allRows = comparePayroll(savedValues, mapped, !onlyDifferences, !isPdf || mapped.some(line => !excluded.has(line.field) && payrollFields.some(([id,,group]) => id === line.field && group === 'payment')), customFields);
+  const rubricComparison = allRows.filter(row => !excluded.has(row.key));
+  const offsets = excludedTotals(Object.fromEntries(allRows.map(row => [row.key, (row.received ?? 0) / 100])), excluded);
+  const comparison = [...rubricComparison, ...comparePayrollTotals(comparisonValues(savedValues, excluded), mapped, offsets)];
+  const writable = mapped.filter(line => !excluded.has(line.field) && writableFields.has(line.field));
   const imported = Object.fromEntries(rubricComparison.filter(row => row.received !== null)
     .map(row => [row.key, (row.received / 100).toFixed(2)]));
   const invalid = !validPayroll({ ...emptyPayroll, ...imported });

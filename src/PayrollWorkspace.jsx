@@ -1,3 +1,4 @@
+import PayrollComparisonPicker from './PayrollComparisonPicker.jsx';
 import PayrollSuggestion from './PayrollSuggestion.jsx';
 import AccountingDesk from './AccountingDesk.jsx';
 import { useEffect, useRef, useState } from 'react';
@@ -124,6 +125,11 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
   const catalog = usePayrollCustomRubrics({ db, company, uid, enabled: Boolean(company && uid) });
   const customFields = catalog.fields;
   const allFields = [...payrollFields, ...customFields];
+  const [comparisonScope, setComparisonScope] = useState(null);
+  const scopeId = JSON.stringify([company, month]);
+  const excluded = comparisonScope?.id === scopeId ? comparisonScope.keys :
+    new Set(payrollFields.filter(([, , type]) => ['outside', 'payment'].includes(type)).map(([id]) => id));
+  const canCompare = allFields.some(([key]) => !excluded.has(key));
   const activeCustomFields = customFields.filter(([key]) => !catalog.archivedKeys.has(key));
   const formFields = allFields.filter(([key]) => !catalog.archivedKeys.has(key) ||
     Boolean(activeSelected?.values?.[key] || activeSelected?.references?.[key]));
@@ -339,8 +345,11 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
       {validMonth ? (employee ? 'Aguardando as apurações da competência.' : 'Selecione um colaborador para continuar.') : 'Informe uma competência válida.'}
     </p>}
     {teamView && (!recordsReady || !validMonth) && <p className="text-sm">Informe a competência e aguarde o carregamento das apurações.</p>}
-    {recordsReady && validMonth && <div hidden={view !== 'batch'}>
-      <PayrollBatchReview key={company + month} {...{ db, company, companyName, uid, month, records, customFields }} employees={payrollPeople} />
+    {recordsReady && validMonth && ['pdf','batch'].includes(view) &&
+      <PayrollComparisonPicker fields={allFields} excluded={excluded}
+        change={keys => setComparisonScope(keys ? { id: scopeId, keys } : null)} />}
+    {recordsReady && validMonth && <div hidden={view !== 'batch' || !canCompare}>
+      <PayrollBatchReview key={company + month} {...{ db, company, companyName, uid, month, records, customFields, excluded }} employees={payrollPeople} />
     </div>}
     {view === 'team-import' && recordsReady && validMonth &&
       <PayrollBatchReview key={company + month} {...{ db, company, companyName, uid, month, employees, records }}
@@ -351,10 +360,10 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
       onPoint={onOpenPoint ? date => { if (allowNavigate()) onOpenPoint(employee.id, date.slice(0, 7)); } : undefined}
       onSalaryMatrix={onOpenMatrix ? () => { if (allowNavigate()) onOpenMatrix(employee); } : undefined}
       onSalaryAdjustments={onOpenAdjustments ? () => { if (allowNavigate()) onOpenAdjustments(employee.id); } : undefined} />}
-    {canEdit && importing && <div>
+    {canEdit && importing && (view !== 'pdf' || canCompare) && <div>
       <PayrollSpreadsheetImport key={`${company}_${person}_${month}_${view === 'pdf' ? 'pdf' : 'spreadsheet'}`}
         company={company} month={month} employee={employee} employees={employees} format={view === 'pdf' ? 'pdf' : 'spreadsheet'}
-        savedValues={activeSelected?.values} customFields={activeCustomFields}
+        savedValues={activeSelected?.values} customFields={activeCustomFields} excluded={view === 'pdf' ? excluded : undefined}
         onApply={(imported, importedReferences) => {
           setValues(current => ({ ...current, ...imported }));
           setReferenceDrafts(current => ({ ...current, ...importedReferences }));

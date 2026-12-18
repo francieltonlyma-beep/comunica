@@ -126,14 +126,24 @@ export function comparePayroll(saved, mapped, includeEmpty = false, includePayme
   });
 }
 
-export function comparePayrollTotals(saved, mapped) {
+export function comparePayrollTotals(saved, mapped, offsets = {}) {
   const totals = saved && payrollTotals(saved);
   return payrollTotalFields.flatMap(([key, label]) => {
     const line = mapped.findLast(item => item.field === key);
     if (!line) return [];
-    const received = Math.round(Number(line.amounts[line.amountIndex].value) * 100);
+    const received = Math.round(Number(line.amounts[line.amountIndex].value) * 100) - Math.round((offsets[key] ?? 0) * 100);
     const previous = totals == null ? null : Math.round(totals[key] * 100);
     return [{ key, label, previous, received, difference: received - (previous ?? 0),
       status: previous == null ? 'Só na folha recebida' : previous === received ? 'Igual' : 'Valor divergente' }];
   });
+}
+
+export function comparisonValues(values, excluded) {
+  if (!values || !excluded?.size) return values;
+  return Object.fromEntries(Object.entries(values).filter(([key]) => !excluded.has(key)));
+}
+
+// Keep discrepancies in the supplied totals. Deduct only explicitly mapped, excluded amounts.
+export function excludedTotals(values, excluded) {
+  return payrollTotals(Object.fromEntries(Object.entries(values).filter(([key]) => excluded.has(key))));
 }
