@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mostRecentPayrollPresets, payrollClosedTime, payrollCompetenceEnd, payrollSchedulePatterns, preparePayrollParameterDraft, validatePayrollPreset } from '../src/payrollEmployeeParameters.js';
+import { emptyPayrollPresetEntries, mostRecentPayrollPresets, payrollClosedTime, payrollCompetenceEnd, payrollSchedulePatterns, preparePayrollParameterDraft, validatePayrollPreset } from '../src/payrollEmployeeParameters.js';
 import { emptyPayroll, payrollTotals } from '../src/payrollModel.js';
 
 const base = { field: 'transport', effective: '2026-11-01', unit: 'brl', value: '75', enabled: true };
@@ -41,4 +41,15 @@ test('jornada mostra escala publicada separada da batida fechada e não soma hor
   const totals = { planned: 720, worked: 700, justified: 30, balance: 10 };
   assert.equal(payrollClosedTime({ status: 'open', totals }), null);
   assert.deepEqual(payrollClosedTime({ status: 'closed', totals }), totals);
+});
+
+test('atalho só preenche valores e referências vazios, preservando zero e lançamentos manuais', () => {
+  const suggestions = { values: { purchases: '50', transport: '80', pharmacy: '20' },
+    referenceDrafts: { sunday: { unit: 'days', value: '2' }, commission: { unit: 'percent', value: '5' } } };
+  const values = { purchases: '0.00', transport: 0, pharmacy: '' };
+  const references = { sunday: { unit: 'days', value: '0' }, commission: { unit: 'percent', value: '' } };
+  assert.deepEqual(emptyPayrollPresetEntries(suggestions, values, references), {
+    values: { pharmacy: '20' }, referenceDrafts: { commission: { unit: 'percent', value: '5' } },
+  });
+  assert.equal(values.purchases, '0.00');
 });
