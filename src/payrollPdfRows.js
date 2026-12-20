@@ -29,6 +29,14 @@ function canonicalPdfRubric(label) {
   return exact(label) || exact(label.replace(referenceSuffix, '').trim()) || label;
 }
 
+export function payrollPdfTextWarning(pages) {
+  const missing = pages.flatMap((page, index) => page.hasText === false ? [index + 1] : []);
+  if (!missing.length) return '';
+  const alternative = 'Use um PDF com texto selecionável ou o Excel (.xlsx) da contabilidade.';
+  if (missing.length === pages.length) return `Nenhuma página tem texto selecionável. A conferência do PDF não foi realizada. ${alternative}`;
+  return `Leitura parcial do PDF. Páginas sem texto selecionável: ${missing.join(', ')}. A conferência cobre apenas as rubricas lidas. ${alternative}`;
+}
+
 export function readPdfTextRows(items) {
   const fragments = items.filter(item => item.str?.trim()).sort((a, b) =>
     b.transform[5] - a.transform[5] || a.transform[4] - b.transform[4]);

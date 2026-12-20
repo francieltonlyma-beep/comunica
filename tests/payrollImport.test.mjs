@@ -116,6 +116,15 @@ test('ignora páginas sem texto e linhas com duas tabelas lado a lado', async ()
   assert.deepEqual(suggestPdfPayrollLines(readPdfTextRows([item('Salário base 2.500,00   Salário base 3.300,00')])), []);
 });
 
+test('sinaliza PDFs sem texto e páginas não conferidas em um PDF misto', async () => {
+  const { payrollPdfTextWarning } = await import('../src/payrollPdfRows.js');
+  assert.equal(payrollPdfTextWarning([]), '');
+  assert.equal(payrollPdfTextWarning([{ hasText: true }]), '');
+  assert.match(payrollPdfTextWarning([{ hasText: false }]), /conferência do PDF não foi realizada.*Excel/);
+  const mixed = payrollPdfTextWarning([true, false, true, false].map(hasText => ({ hasText })));
+  assert.match(mixed, /Leitura parcial.*2, 4.*apenas as rubricas lidas.*Excel/);
+});
+
 test('conferência em lote separa colaboradores na mesma página e sinaliza páginas sem identificação', async () => {
   const { buildPdfBatchSheet } = await import('../src/payrollPdfRows.js');
   const { buildBatch, suggestBatchColumns } = await import('../src/payrollBatch.js');

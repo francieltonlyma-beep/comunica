@@ -4,7 +4,7 @@ import { collection, doc, onSnapshot, query, serverTimestamp, setDoc, where } fr
 import { buildBatch, compareBatchVersions, findBatchHeader, hasPendingBatchEntry, paymentColumnKeys, payrollBatchColumns, payrollBatchFieldLabel, payrollBatchFields, suggestBatchColumns, unmappedBatchColumns } from './payrollBatch.js';
 import { payrollLabelKey, payrollTotalFields } from './payrollImport.js';
 import PayrollBatchImport from './PayrollBatchImport.jsx';
-import { buildPdfBatchSheet, pdfFieldMatches } from './payrollPdfRows.js';
+import { buildPdfBatchSheet, payrollPdfTextWarning, pdfFieldMatches } from './payrollPdfRows.js';
 import { findPayrollTemplateSheet, mapPayrollTemplate, pdfTemplateHeadings, readPayrollTemplate } from './payrollTemplates.js';
 import { reportCurrency, reportTable, saveReportWorkbook } from './reportWorkbook.js';
 import { payrollDisplayLabel } from './payrollModel.js';
@@ -25,6 +25,7 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
   const [fileName, setFileName] = useState('');
   const [book, setBook] = useState([]);
   const [pdfPages, setPdfPages] = useState([]);
+  const pdfWarning = payrollPdfTextWarning(pdfPages);
   const [pdfHeadings, setPdfHeadings] = useState({});
   const [fileKey, setFileKey] = useState('');
   const [sheet, setSheet] = useState(0);
@@ -283,10 +284,15 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
   function loadPdf(pages, headings, template) {
     const settings = Object.fromEntries(Object.entries(headings).flatMap(([key, value]) =>
       value.trim() ? [[key, value.trim()]] : []));
+    if (pages.length && pages.every(page => !page.hasText)) {
+      setBook([]);
+      setStatus('');
+      return;
+    }
     const parsed = buildPdfBatchSheet(pages, employees, settings);
     if (parsed.data.length <= 1) {
       setBook([]);
-      setStatus('Nenhuma rubrica com valor foi identificada. Confira os títulos em “Configurar leitura do PDF” e use um PDF com texto selecionável.');
+      setStatus('Nenhuma rubrica com valor foi identificada. Confira os títulos em “Configurar leitura do PDF” ou use o Excel (.xlsx) da contabilidade.');
       return;
     }
     setBook([{ ...parsed, pdfHeadings: settings }]);
@@ -431,7 +437,8 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
       </div>
       {fileName && <p className="break-all text-sm">{fileName}</p>}
     </section>
-    {pdfPages.length > 0 && <details open={book.length === 0} className="rounded-lg border p-3">
+    {pdfWarning && <p role="alert" className="text-sm text-amber-800 dark:text-amber-300">{pdfWarning}</p>}
+    {pdfPages.some(page => page.hasText) && <details open={book.length === 0} className="rounded-lg border p-3">
       <summary className="cursor-pointer font-semibold">Configurar leitura do PDF</summary>
       <p className="my-2 text-sm">Se os títulos forem diferentes, digite-os como aparecem no PDF. Preencha a identificação apenas quando o nome vier depois de um rótulo na mesma linha.</p>
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -582,7 +589,7 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
         </select></label>
         <button type="button" className={action} disabled={busy || !entries.some(pending)} onClick={exportPending}>Exportar pendências</button>
       </div>
-      <p aria-live="polite">{entries.length} linhas · {entries.filter(pending).length} pendentes · {entries.filter(entry => history(entry)?.decision === 'accepted').length} aceitas</p>
+      <p aria-live="polite">{entries.length} linhas{pdfWarning ? ' nas páginas lidas' : ''} · {entries.filter(pending).length} pendentes · {entries.filter(entry => history(entry)?.decision === 'accepted').length} aceitas</p>
       {entries.length > 0 && <details className="rounded-lg border p-3"><summary className="cursor-pointer font-semibold">Totais do lote · rubricas selecionadas</summary>
         {active?.annotations?.map((line,i) => <p key={i}>{line}</p>)}
         <div className="overflow-auto"><table className="w-full text-left text-sm">
