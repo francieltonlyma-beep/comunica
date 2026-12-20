@@ -17,7 +17,7 @@ export async function readPayrollPdf(file) {
     for (let number = 1; number <= pdf.numPages; number += 1) {
       const page = await pdf.getPage(number);
       const { items } = await page.getTextContent();
-      pages.push({ title: `Página ${number}`, rows: readPdfTextRows(items) });
+      pages.push({ title: `Página ${number}`, hasText: items.some(item => item.str?.trim()), rows: readPdfTextRows(items) });
       page.cleanup();
     }
     return pages;

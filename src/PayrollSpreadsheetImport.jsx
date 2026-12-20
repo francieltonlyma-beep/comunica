@@ -5,7 +5,7 @@ import { suggestSpreadsheetRubrics } from './payrollBatch.js';
 import { payrollImportTemplate } from './payrollExcel.js';
 import { saveReportWorkbook } from './reportWorkbook.js';
 import { importedPayrollReferenceDrafts, payrollReferenceUnits, readPayrollReference } from './payrollReferences.js';
-import { pdfFieldMatches, suggestPdfPayrollLines } from './payrollPdfRows.js';
+import { payrollPdfTextWarning, pdfFieldMatches, suggestPdfPayrollLines } from './payrollPdfRows.js';
 import PurchaseSelect from './PurchaseSelect.jsx';
 
 const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -21,6 +21,7 @@ export default function PayrollSpreadsheetImport({ company, employee, employees,
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [pdfWarning, setPdfWarning] = useState('');
   const writableFields = new Set([...payrollFields, ...customFields].map(([key]) => key));
   const importFields = [...payrollFields, ...customFields, ...payrollTotalFields];
   const mappingOptions = [['', 'Ignorar linha'], ...importFields.map(([key, label, group]) => [key, payrollDisplayLabel(key, label, group)])];
@@ -55,7 +56,7 @@ export default function PayrollSpreadsheetImport({ company, employee, employees,
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
-    setLines([]); setSheets([]); setMessage(''); setQuery(''); setFileName('');
+    setLines([]); setSheets([]); setMessage(''); setPdfWarning(''); setQuery(''); setFileName('');
     const extension = isPdf ? /\.pdf$/i : /\.xlsx$/i;
     if (!extension.test(file.name) || file.size > 10 * 1024 * 1024) {
       setMessage(isPdf ? 'Escolha um PDF de até 10 MB.' : 'Escolha uma planilha .xlsx de até 10 MB.');
@@ -67,8 +68,14 @@ export default function PayrollSpreadsheetImport({ company, employee, employees,
       let available;
       if (isPdf) {
         const { readPayrollPdf } = await import('./payrollPdf.js');
-        available = (await readPayrollPdf(file)).map(page => ({
-          title: page.title, suggestions: suggestPdfPayrollLines(page.rows),
+        const pages = await readPayrollPdf(file);
+        setPdfWarning(payrollPdfTextWarning(pages));
+        if (pages.length && pages.every(page => !page.hasText)) {
+          setMessage('');
+          return;
+        }
+        available = pages.map(page => ({
+          title: page.title, hasText: page.hasText, suggestions: suggestPdfPayrollLines(page.rows),
         }));
         if (!available.some(page => page.suggestions.length)) {
           setMessage('Nenhuma rubrica com valor foi identificada. Use um PDF com texto selecionável ou importe um Excel (.xlsx).');
@@ -168,8 +175,11 @@ export default function PayrollSpreadsheetImport({ company, employee, employees,
         showSheet(sheets[index], index);
       }} className="ml-2 rounded-lg border bg-white p-2 text-slate-900 dark:bg-slate-800 dark:text-white">
         {isPdf && <option value={-1} disabled>Selecione a página</option>}
-        {sheets.map((sheet, index) => <option key={index} value={index}>{sheet.title || sheet.sheet || `Aba ${index + 1}`}</option>)}
+        {sheets.map((sheet, index) => <option key={index} value={index} disabled={sheet.hasText === false}>
+          {sheet.title || sheet.sheet || `Aba ${index + 1}`}{sheet.hasText === false ? ' · sem texto selecionável' : ''}
+        </option>)}
       </select></label>}
+      {pdfWarning && <p role="alert" className="text-amber-800 dark:text-amber-300">{pdfWarning}</p>}
       {message && <p role="status">{message}</p>}
       {lines.length > 0 && <>
         <section className="space-y-2">
