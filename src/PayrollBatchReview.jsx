@@ -8,7 +8,7 @@ import { buildPdfBatchSheet, payrollPdfTextWarning, pdfFieldMatches } from './pa
 import { findPayrollTemplateSheet, mapPayrollTemplate, pdfTemplateHeadings, readPayrollTemplate } from './payrollTemplates.js';
 import { reportCurrency, reportTable, saveReportWorkbook } from './reportWorkbook.js';
 import { payrollDisplayLabel } from './payrollModel.js';
-import { namedKey, namedParts, cleanHeading, resolveNames, namedTypes } from './payrollNamedColumns.js';
+import { namedKey, namedParts, cleanHeading, resolveNames, namedTypes, rubricNameKey } from './payrollNamedColumns.js';
 import PayrollPaymentBreakdown from './PayrollPaymentBreakdown.jsx';
 
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -20,7 +20,7 @@ const decisionLabel = decision => ({ accepted: 'Diferença aceita', corrected: '
 const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
   byte => byte.toString(16).padStart(2, '0')).join('');
 
-export default function PayrollBatchReview({ db, company, companyName, uid, month, employees, records, importing = false, onSaving, customFields, historicalCustomFields, createRubric, excluded = new Set() }) {
+export default function PayrollBatchReview({ db, company, companyName, uid, month, employees, records, importing = false, onSaving, customFields, historicalCustomFields, createRubric, catalogReady = true, excluded = new Set() }) {
   const [original, setOriginal] = useState(null);
   const [fileName, setFileName] = useState('');
   const [book, setBook] = useState([]);
@@ -178,14 +178,14 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
     setMapping(initial.map((key, index) => {
       const label = cleanHeading(rows[nextHeader]?.[index]);
       if (namedParts(key) || !label) return key;
-      const exact = payrollBatchFields(customFields).find(([,name]) => payrollLabelKey(name) === payrollLabelKey(label));
-      const type = exact?.[2] || typeOf(key);
-      if (!key && !exact) {
-        const suffix = /\(([CD])\)\s*$/i.exec(String(rows[nextHeader]?.[index]));
-        return suffix ? namedKey(suffix[1].toUpperCase() === 'C' ? 'earning' : 'deduction', label) : '';
-      }
-      if (!key && exact?.[0] === 'base') return '';
-      return namedTypes.includes(type) ? namedKey(type, label) : key;
+      const matches = payrollBatchFields(customFields).filter(([,name]) => rubricNameKey(name) === rubricNameKey(label));
+      const standard = matches.find(([id]) => !id.startsWith('custom_'));
+      const exact = standard || (new Set(matches.map(([, , group]) => group)).size === 1 ? matches[0] : undefined);
+      const suffix = /\(([CD])\)\s*$/i.exec(String(rows[nextHeader]?.[index]));
+      const type = !key && !exact && suffix ? (suffix[1].toUpperCase() === 'C' ? 'earning' : 'deduction') : exact?.[2] || typeOf(key);
+      if (!key && !exact && !suffix) return '';
+      if (!key && exact?.[0] === 'base' && rows[nextHeader].some(cell => /^13o? salario .*bruto/.test(payrollLabelKey(cell)))) return '';
+      return namedTypes.includes(type) ? namedKey(type, label) : key || exact?.[0] || '';
     }));
     setOverrides({});
     setMappingSearch('');
@@ -430,7 +430,7 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
           </option>)}
         </select></label>
         <label>{importing ? 'Planilha da equipe (.xlsx)' : 'PDF ou Excel da contabilidade'}
-          <input className="block max-w-full" type="file" accept={importing ? '.xlsx' : '.pdf,.xlsx,application/pdf'} disabled={busy} onChange={read} />
+          <input className="block max-w-full" type="file" accept={importing ? '.xlsx' : '.pdf,.xlsx,application/pdf'} disabled={busy || !catalogReady} onChange={read} />
         </label>
         {selectedTemplate && (book.length > 0 || pdfPages.length > 0) && <button type="button" className={action}
           disabled={busy} onClick={applyTemplate}>Aplicar ao arquivo aberto</button>}
@@ -597,7 +597,7 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
           <p>Confira os nomes antes de cadastrá-los. A folha será gravada em uma etapa separada.</p>
           <button type="button" disabled={busy || !createRubric} className={action} onClick={registerNames}>Cadastrar {additions.length} rubrica(s) e continuar</button>
         </section> : <PayrollBatchImport key={JSON.stringify([fileKey, sheet, header, activeMapping])}
-          {...{ db, company, uid, month, employees, records, entries, header, busy, customFields, historicalCustomFields, names }}
+          {...{ db, company, uid, month, employees, records, entries, header, customFields, historicalCustomFields, names }} busy={busy || !catalogReady}
           onSaving={saving => { setBusy(saving); onSaving(saving); }}
           onLink={(index, id) => setOverrides(current => ({ ...current, [index]: id }))} />
         : <>
