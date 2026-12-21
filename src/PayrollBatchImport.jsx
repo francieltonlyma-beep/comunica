@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { paymentColumnKeys, payrollBatchFieldLabel, payrollBatchFields, planPayrollImport } from './payrollBatch.js';
+import { payrollReviewFields, sortPayrollFields } from './payrollFieldFilters.js';
+import { formatPayrollReference } from './payrollReferences.js';
 import { payrollDisplayLabel } from './payrollModel.js';
 import { savePayrollRevision } from './payrollPersistence.js';
 import PayrollPaymentBreakdown from './PayrollPaymentBreakdown.jsx';
@@ -15,7 +17,9 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
   const [saved, setSaved] = useState({});
   const [failed, setFailed] = useState({});
   const [status, setStatus] = useState('');
-  const fields = payrollBatchFields(customFields);
+  const fields = sortPayrollFields(payrollBatchFields(customFields), Object.fromEntries(names ?? []));
+  const historicalFields = payrollBatchFields(historicalCustomFields ?? customFields);
+  const activeKeys = new Set(fields.map(([key]) => key));
   const planned = entries.map(entry => planPayrollImport(entry, records[`${entry.employee?.id}_${month}`], drafts[entry.index], customFields, historicalCustomFields));
   const waitingForRevision = entry => (saved[entry.employee?.id] ?? 0) > entry.revision;
   const isReady = entry => !entry.blocked && (entry.changes.length > 0 || entry.metadataChanged) && !waitingForRevision(entry);
@@ -106,8 +110,7 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
             ? entry.removed ? 'Criar nova apuração' : entry.revision ? 'Atualizar apuração' : 'Criar apuração'
             : applied ? 'Gravada' : 'Sem alterações');
           const draft = drafts[entry.index] ?? {};
-          const editable = fields.filter(([key]) => Object.hasOwn(entry.valuesFromFile, key) ||
-            entry.pendingFields.has(key) || Object.hasOwn(draft, key));
+          const editable = sortPayrollFields(payrollReviewFields(historicalFields, entry, draft), Object.fromEntries(names ?? []));
           const totals = entry.totalsDifferences;
           return <tr key={entry.index} className="border-t border-slate-200 align-top dark:border-slate-700">
             <td className="p-2">
@@ -132,7 +135,8 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
             <td className="p-2">{rowStatus}{failed[entry.index] && <p className="text-red-700 dark:text-red-300">{failed[entry.index]}</p>}</td>
             <td className="p-2">
               <details>
-                <summary className="cursor-pointer font-semibold text-blue-700 dark:text-blue-300">Conferir e corrigir rubricas</summary>
+                <summary className="cursor-pointer font-semibold text-blue-700 dark:text-blue-300">Conferir e corrigir rubricas · {editable.length}</summary>
+                {entry.unmappedValues?.length > 0 && <section className="mt-2 rounded-lg border border-amber-400 p-2 text-xs"><p className="font-semibold">Valores do Excel sem vínculo (não serão gravados)</p><ul>{entry.unmappedValues.map(item => <li key={item.index}>{item.label}: {item.value}</li>)}</ul><p>Volte a Revisar mapeamento para identificar estas colunas ou marcá-las como Ignorar.</p></section>}
                 {totals.length > 0 && <ul className="mt-2 space-y-1 text-amber-800 dark:text-amber-200">
                   {totals.map(total => <li key={total.key}>
                     {total.label} · Arquivo {display(total.received)} · Apuração {display(total.projected)} · Diferença {display(total.difference)}
@@ -143,15 +147,19 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
                   const previous = entry.removed ? undefined : records[`${entry.employee?.id}_${month}`]?.values?.[key];
                   const original = entry.valuesFromFile[key];
                   const unresolved = entry.pendingFields.has(key);
+                  const readonly = !activeKeys.has(key);
+                  const reference = entry.references?.[key];
                   return <label key={key} className="block min-w-0 space-y-1">
                     <span className="block font-medium">{names?.get(key) || payrollDisplayLabel(key, payrollBatchFieldLabel(key, label), group)}</span>
-                    <span className="block text-xs">Salvo {previous || 'em branco'} · Arquivo {original ?? (unresolved ? 'inválido' : 'em branco')}</span>
+                    <span className="block text-xs">Salvo {previous ?? 'em branco'} · Arquivo {original ?? (unresolved ? entry.invalidSourceValues?.[key] ?? 'inválido' : 'em branco')}</span>
                     <input className={`${control} block w-full`} inputMode="decimal" aria-label={`${label} para ${name}`}
-                      value={draft[key] ?? (unresolved ? '' : original ?? '')} disabled={busy || waitingForRevision(entry)} aria-invalid={unresolved}
+                      value={draft[key] ?? (unresolved ? '' : original ?? entry.values[key] ?? '')} disabled={readonly || busy || waitingForRevision(entry)} aria-invalid={unresolved}
                       onChange={event => {
                         const value = event.target.value;
                         editRubric(entry.index, key, value);
                       }} />
+                    {reference && <span className="block text-xs">Referência: {formatPayrollReference(reference)}{entry.referencesFromFile?.[key] ? ' · Excel' : ' · Salva'}</span>}
+                    {readonly && <span className="block text-xs">Rubrica arquivada · somente leitura</span>}
                     {unresolved && <span className="block text-xs text-amber-800 dark:text-amber-200">Pendente. Informe um valor válido para incluir esta rubrica.</span>}
                   </label>;
                 })}</div>

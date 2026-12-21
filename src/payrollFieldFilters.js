@@ -39,7 +39,8 @@ export const normalizePayrollFieldLabel = value => value.trim().replace(/\s+/g, 
 
 export function hasPayrollFieldEntry(key, values, references) {
   const value = values?.[key];
-  const reference = references?.[key]?.value;
+  const rawReference = references?.[key];
+  const reference = typeof rawReference === 'string' ? rawReference : rawReference?.value;
   return (value != null && String(value).trim() !== '') || (reference != null && String(reference).trim() !== '');
 }
 
@@ -56,4 +57,16 @@ export function findPayrollFields({ fields = payrollFields, query, completion = 
     const words = searchable.split(' ');
     return tokens.every(token => token.length === 1 ? words.includes(token) : searchable.includes(token));
   });
+}
+
+// Group filled/pending fields before optional blanks, with both groups alphabetized.
+export function sortPayrollFieldsByEntry(fields, values, references, aliases, pending = new Set()) {
+  return sortPayrollFields(fields, aliases).sort(([a], [b]) =>
+    Number(hasPayrollFieldEntry(b, values, references) || pending.has(b)) - Number(hasPayrollFieldEntry(a, values, references) || pending.has(a)));
+}
+
+export function payrollReviewFields(fields, entry, drafts = {}) {
+  const pending = entry.pendingFields ?? new Set();
+  return sortPayrollFieldsByEntry(fields.filter(([key]) => hasPayrollFieldEntry(key, entry.values, entry.references) ||
+    Object.hasOwn(entry.valuesFromFile ?? {}, key) || pending.has(key) || Object.hasOwn(drafts, key)), entry.values, entry.references, undefined, pending);
 }

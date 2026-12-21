@@ -160,7 +160,9 @@ export function buildBatch(rows, columns, employees, records, month, overrides, 
     const mappingErrors = [];
     const issues = [];
     const invalidFields = new Set();
-    columns.forEach((key, col) => {
+    const invalidSourceValues = {};
+    const unmappedValues = [];
+    Array.from({length: Math.max(row.length, columns.length)}, (_, col) => columns[col]).forEach((key, col) => {
       if (['name', 'code', 'period'].includes(key) || col === periodColumn || row[col] == null || row[col] === '') return;
       if (key === 'ignore') return;
       const label = String(headings[col] || `Coluna ${col + 1}`);
@@ -188,13 +190,14 @@ export function buildBatch(rows, columns, employees, records, month, overrides, 
       const parsed = parsePayrollAmount(row[col]);
       if (!rubrics.has(key) && !totalKeys.has(key)) {
         if (parsed !== '') issues.push(`Campo sem vínculo: ${headings[col] || `coluna ${col + 1}`}`);
+        if (importing && String(row[col]).trim()) unmappedValues.push({index:col,label,value:String(row[col])});
         return;
       }
       if (parsed === '') {
         if (excluded.has(key)) return;
         if (!/^[-–—]$/.test(String(row[col]).trim())) {
           issues.push(`Valor inválido em ${headings[col] || `coluna ${col + 1}`}`);
-          if (rubrics.has(key)) invalidFields.add(key);
+          if (rubrics.has(key)) { invalidFields.add(key); invalidSourceValues[key] = String(row[col]); }
         }
         return;
       }
@@ -261,7 +264,7 @@ export function buildBatch(rows, columns, employees, records, month, overrides, 
     });
     return [{ index, name, code, employee, removed, revision: linkedRecord?.revision ?? 0, comparison: [...comparison, ...officialComparison],
       differences: [...differences, ...officialComparison.filter(row => row.status !== 'Igual')], issues,
-      annotations, notes, references, mappingErrors, values, official, calculated, saved, invalidFields: [...invalidFields], wrongPeriod }];
+      annotations, notes, references, mappingErrors, values, official, calculated, saved, unmappedValues, invalidSourceValues, invalidFields: [...invalidFields], wrongPeriod }];
   });
   const counts = new Map();
   for (const entry of entries) {
@@ -324,6 +327,7 @@ export function planPayrollImport(entry, previous, edits = {}, customFields, his
     }
   }
   if (calculated.net < 0) warnings.push('Descontos excedem os proventos');
+  if (entry.unmappedValues?.length) warnings.push(`${entry.unmappedValues.length} campos do Excel sem vínculo não serão gravados: ${entry.unmappedValues.map(item => item.label).join(', ')}`);
   const oldNote = previous?.removed ? '' : previous?.note || '';
   const note = [oldNote, ...(entry.notes ?? []).filter(line => !oldNote.split('\n').includes(line))].filter(Boolean).join('\n');
   const priorReferences = previous?.removed ? {} : previous?.references ?? {};
@@ -339,7 +343,7 @@ export function planPayrollImport(entry, previous, edits = {}, customFields, his
   else if (!validPayroll(values)) blocked = 'Valor fora do limite de uma rubrica';
   else if (!(metadataChanged && (previous && !previous.removed || Object.keys(references).length)) && !Object.values(fields).some(value => value !== '') && (previous?.removed || !Object.keys(fields).length)) blocked = 'Nenhuma rubrica válida para gravar';
 
-  return { ...entry, note, references, metadataChanged, valuesFromFile: entry.values, values, net: calculated.net, changes, blocked, warnings, totalsDifferences, pendingFields };
+  return { ...entry, note, references, metadataChanged, valuesFromFile: entry.values, referencesFromFile: entry.references, values, net: calculated.net, changes, blocked, warnings, totalsDifferences, pendingFields };
 }
 
 export function hasPendingBatchEntry(entry, decision) {
