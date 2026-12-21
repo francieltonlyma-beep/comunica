@@ -197,3 +197,22 @@ test('legacy migration is atomic, preserves PIN, and cannot overwrite a changed 
   assert.equal(await service.migrateLegacy(absent),false);
   assert.equal(await service.verify(absent,'1234'),'invalid');
 });
+
+
+test('employee registration: identifiers are sequential, stable, unique and tenant restricted', async () => {
+  const {manageEmployeeIdentifiers} = require('../lib/employeeIdentifiers');
+  const companyId = 'identifier-fixture-'+Date.now();
+  const company = db.doc(`artifacts/comunica-salvador/public/data/companies/${companyId}`);
+  await company.set({code:'TEST'});
+  await Promise.all(['admin','member','one','two','three'].map(id=>company.collection('users').doc(id).set({isAdmin:id==='admin'})));
+  const save=(actor,employee,code)=>manageEmployeeIdentifiers(db,companyId,actor,employee,code);
+  await assert.rejects(()=>save('member','one','000123'),/not-authorized/);
+  const results=await Promise.all([save('admin','one','000123'),save('admin','two','123')]);
+  assert.deepEqual(results.map(r=>r.internalCode).sort(),['TEST-000001','TEST-000002']);
+  assert.equal(results[0].externalCode,'000123');
+  await assert.rejects(()=>save('admin','three','000123'),/duplicate-code/);
+  await assert.rejects(()=>save('admin','missing','42'),/not-authorized/);
+  const updated=await save('admin','one','00123');
+  assert.equal(updated.internalCode,results[0].internalCode);
+  assert.equal((await save('admin','three','')).internalCode,'TEST-000003');
+});

@@ -78,6 +78,16 @@ try {
       await setDoc(ref(db, 'users/' + id), { permissions, isAdmin: id === 'admin' });
     }
   });
+  await env.withSecurityRulesDisabled(async ctx => {
+    await setDoc(ref(ctx.firestore(), 'employeeIdentifiers/person'), {externalCode:'001', externalKey:'001', internalCode:'EMP-000001'});
+  });
+  await assertSucceeds(getDocs(collection(client('hr'), base + '/employeeIdentifiers')));
+  await assertSucceeds(getDoc(ref(client('person'), 'employeeIdentifiers/person')));
+  await assertFails(getDoc(ref(client('general'), 'employeeIdentifiers/person')));
+  await assertFails(getDocs(collection(client('person'), base + '/employeeIdentifiers')));
+  await assertFails(getDoc(ref(client('hr','other'), 'employeeIdentifiers/person')));
+  await assertFails(updateDoc(ref(client('hr'), 'employeeIdentifiers/person'), {internalCode:'EMP-999999'}));
+  await assertFails(setDoc(ref(client('admin'), 'employeeIdentifierCounters/sequence'), {last:999999}));
   await assertFails(save('general'));
   await assertSucceeds(save('hr'));
   await assertSucceeds(save('hr', 'a', 'b'));

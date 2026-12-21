@@ -96,6 +96,7 @@ const TimePilotWorkspace = lazy(() => import('./TimePilotWorkspace.jsx'));
 const DevelopmentWorkspace = lazy(() => import('./DevelopmentWorkspace.jsx'));
 const DpiWorkspace = lazy(() => import('./DpiWorkspace.jsx'));
 const PersonnelWorkspace = lazy(() => import('./PersonnelWorkspace.jsx'));
+const EmployeeIdentifierEditor = lazy(() => import('./EmployeeIdentifierEditor.jsx'));
 const EmployeeOffboarding = lazy(() => import('./EmployeeOffboarding.jsx'));
 const EmployeeHistoryPanel = lazy(() => import('./EmployeeOffboarding.jsx').then(module => ({default: module.EmployeeHistoryPanel})));
 const AssignedPersonnelTasks = lazy(() => import('./PersonnelWorkspace.jsx').then(module => ({default: module.AssignedPersonnelTasks})));
@@ -3446,8 +3447,10 @@ const getStatusEmTempoReal = (colaborador) => {
       selectedEmployee = companyUsers.find(u => normalizeLoginName(u.name) === normalizeLoginName(loginSearchText));
     }
 
-    if (!selectedEmployee) {
-      setLoginError('Colaborador não encontrado. Por favor, digite seu nome e clique em uma das opções sugeridas.');
+    const internalCode = loginSearchText.trim().toUpperCase();
+    const loginByCode = !selectedEmployee && /^[A-Z0-9-]{1,60}-[0-9]{6,9}$/.test(internalCode);
+    if (!selectedEmployee && !loginByCode) {
+      setLoginError('Colaborador não encontrado. Selecione seu nome ou informe o código interno completo.');
       return;
     }
 
@@ -3457,7 +3460,7 @@ const getStatusEmTempoReal = (colaborador) => {
     try {
       if (!isFirebaseAvailable || !functionsClient) throw new Error('Serviço de autenticação indisponível.');
       const authenticate = httpsCallable(functionsClient, 'authenticateWithPin');
-      const response = await authenticate({ appId, companyCode: company.code, userId: selectedEmployee.id, pin: loginPin });
+      const response = await authenticate({ appId, companyCode: company.code, ...(loginByCode ? {internalCode} : {userId: selectedEmployee.id}), pin: loginPin });
       const session = response.data;
       await authPersistenceReady;
       await setPersistence(auth, publicComputer ? inMemoryPersistence : browserLocalPersistence);
@@ -9725,7 +9728,7 @@ const notificationsToShow = [...notificationItems]
     </div>
     {loginCompanyIdentified && <div className="flex items-center gap-3 rounded-2xl border border-emerald-200/25 bg-emerald-300/10 p-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-emerald-300 text-[#07382f] shadow-lg shadow-emerald-950/20"><Building className="h-5 w-5" /></span><div className="min-w-0 flex-1"><span className="block text-[9px] font-extrabold uppercase tracking-wider text-emerald-200">Empresa identificada</span><strong className="mt-0.5 block truncate text-xs text-white">{activeCompany.name}</strong></div><CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-300" /></div>}
     <div className="relative">
-      <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-blue-100/75" htmlFor="login-employee-name">Qual é o seu nome?</label>
+      <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-blue-100/75" htmlFor="login-employee-name">Nome ou código interno</label>
       <div className="relative">
         <input
           type="text"
@@ -9738,7 +9741,7 @@ const notificationsToShow = [...notificationItems]
           aria-controls={loginSuggestionsOpen ? 'login-employee-options' : undefined}
           aria-activedescendant={loginActiveSuggestion ? `login-employee-option-${loginSuggestionIndex}` : undefined}
           onKeyDown={handleLoginSuggestionKeys}
-          placeholder="Digite para buscar seu nome..."
+          placeholder="Nome ou código interno completo"
           value={loginSearchText}
           onChange={(e) => {
             setLoginSearchText(e.target.value);
@@ -9776,7 +9779,7 @@ const notificationsToShow = [...notificationItems]
               ))}
             </div>
             {visibleLoginUsers.length === 0 && (
-              <div className="p-3 text-xs text-slate-500 italic text-center">{loginUsers.length ? 'Nenhum colaborador encontrado. Confira o nome digitado.' : 'Nenhum colaborador disponível para esta empresa. Contate o suporte.'}</div>
+              <div className="p-3 text-xs text-slate-500 italic text-center">{loginUsers.length ? 'Nenhum nome encontrado. Se estiver usando o código interno, continue com o PIN.' : 'Nenhum colaborador disponível para esta empresa. Contate o suporte.'}</div>
             )}
           </div>
         )}
@@ -13394,6 +13397,7 @@ const handleDownload = async (fileUrl, fileName) => {
                 </div>
               </div>
 
+              {dbUser && activeCompany?.id && !currentUser.isDeveloper && <Suspense fallback={<p>Carregando código de login…</p>}><EmployeeIdentifierEditor key={activeCompany.id + ':' + currentUser.id} db={db} company={activeCompany.id} employee={currentUser.id} readOnly /></Suspense>}
               {/* CAMPOS SEPARADOS DE CONTATO DE EMERGÊNCIA */}
               <div className="border-t border-slate-100 pt-4 flex flex-col gap-3">
                 <span className="text-[10px] font-bold text-slate-500 uppercase block tracking-wider">CONTATO DE EMERGÊNCIA</span>
@@ -14423,6 +14427,7 @@ const handleDownload = async (fileUrl, fileName) => {
                   <input type="date" value={userForm.hireDate || ''} onChange={(e) => setUserForm({ ...userForm, hireDate: e.target.value })} className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs focus:outline-none" />
                 </div>
               </div>
+              {editingUser && dbUser && activeCompany?.id && <Suspense fallback={<p>Carregando códigos…</p>}><EmployeeIdentifierEditor key={activeCompany.id + ':' + editingUser.id} db={db} company={activeCompany.id} employee={editingUser.id} /></Suspense>}
               {editingUser && (
                 <div className="grid gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
                   <p className="text-xs text-slate-600">Situação: <strong>{isInactiveEmployee(userForm, employeeStatusDay) ? 'Inativo' : 'Ativo'}</strong>. Para encerrar os acessos, use <strong>Desligamento e exportação</strong> na lista de colaboradores.</p>

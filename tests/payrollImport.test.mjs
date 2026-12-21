@@ -448,3 +448,16 @@ test('converte referências reconhecidas e pede a unidade quando o PDF traz só 
     { field: 'weeklyRest', referenceDraft: readPayrollReference('008:55') },
   ]), { inss: { unit: 'percent', value: '9' } });
 });
+
+test('vínculo por código externo distingue zeros e não associa código desconhecido pelo nome', async () => {
+  const {buildBatch, suggestBatchColumns, suggestSpreadsheetRubrics} = await import('../src/payrollBatch.js');
+  const people = [{id:'a', name:'Ana', accountingCode:'001'}, {id:'b', name:'Bia', accountingCode:'1'}];
+  const headings = ['Nome', 'Código externo', 'Salário-base'];
+  const columns = suggestBatchColumns(headings);
+  const entries = buildBatch([['Ana','001',1000], ['Bia','1',2000], ['Ana','9',3000]], columns, people, {}, '2026-10', {}, headings, true);
+  assert.equal(entries[0].employee.id, 'a');
+  assert.equal(entries[1].employee.id, 'b');
+  assert.equal(entries[2].employee, undefined);
+  const wrong = suggestSpreadsheetRubrics([headings, ['Ana','1',1000]], people[0], people, '2026-10');
+  assert.equal(wrong.lines.length, 0);
+});
