@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { payrollFields } from '../src/payrollModel.js';
-import { buildBatch } from '../src/payrollBatch.js';
+import { buildBatch, planPayrollImport } from '../src/payrollBatch.js';
 import { namedKey, resolveNames } from '../src/payrollNamedColumns.js';
 import { mapPayrollTemplate } from '../src/payrollTemplates.js';
 
@@ -35,4 +35,44 @@ test('referência e texto não somam e a comparação mostra diferenças de unid
   assert.equal(entry.references.sunday,'days:2');
   assert.ok(entry.issues.some(issue=>issue.includes('2 horas') && issue.includes('2 dias')));
   assert.deepEqual(entry.notes,['Texto: 500']);
+});
+
+
+test('prioriza salário-base padrão quando há rubrica personalizada com sufixo C', () => {
+  const legacy = 'custom_earning_' + 'a'.repeat(32);
+  const fields = [...payrollFields, [legacy, 'SALÁRIO BASE (C)', 'earning']];
+  const result = resolveNames([namedKey('earning','SALÁRIO BASE'), namedKey('ref','SALÁRIO BASE','days')],fields,true);
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.additions, []);
+  assert.deepEqual(result.resolved, ['base','ref:days:base']);
+  assert.deepEqual(resolveNames([legacy],fields,true).resolved,[legacy]);
+  assert.ok(resolveNames([namedKey('deduction','SALÁRIO BASE')],fields,true).errors.length);
+});
+
+test('não escolhe arbitrariamente entre duas rubricas personalizadas equivalentes', () => {
+  const a = 'custom_earning_' + 'a'.repeat(32);
+  const b = 'custom_earning_' + 'b'.repeat(32);
+  const fields = [...payrollFields, [a,'Adicional regional','earning'],[b,'Adicional regional (C)','earning']];
+  assert.equal(resolveNames([namedKey('earning','Adicional regional')],fields,true).errors.length,1);
+  assert.deepEqual(resolveNames([b],fields,true).resolved,[b]);
+});
+
+test('bloqueia novo salário duplicado na mesma competência sem apagar dados históricos', () => {
+  const legacy = 'custom_earning_' + 'a'.repeat(32);
+  const custom = [[legacy, 'SALÁRIO BASE (C)', 'earning']];
+  const prior = {values:{[legacy]:'2127.27'}, revision:1};
+  const people = [{id:'a',name:'Ana'}];
+  const records = {'a_2026-12':prior};
+  const [standard] = buildBatch([['Ana',2127.27]],['name','base'],people,records,'2026-12',{},['Nome','SALÁRIO BASE'],true,custom);
+  const blocked = planPayrollImport(standard,prior,{},custom);
+  assert.match(blocked.blocked,/Rubricas equivalentes/);
+  assert.equal(blocked.values[legacy],'2127.27');
+  // Also guard against legacy fields archived from the active catalog.
+  assert.match(planPayrollImport(standard,prior,{},[],custom).blocked,/Rubricas equivalentes/);
+  const [explicit] = buildBatch([['Ana',2200]],['name',legacy],people,records,'2026-12',{},['Nome','SALÁRIO BASE'],true,custom);
+  const valid = planPayrollImport(explicit,prior,{},custom);
+  assert.equal(valid.blocked,'');
+  assert.equal(valid.values[legacy],'2200.00');
+  assert.equal(valid.values.base,'');
+  assert.equal(planPayrollImport(standard,undefined,{},custom).blocked,'');
 });
