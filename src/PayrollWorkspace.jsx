@@ -16,7 +16,8 @@ import PayrollTaxEstimate from './PayrollTaxEstimate.jsx';
 import PayrollPaymentBreakdown from './PayrollPaymentBreakdown.jsx';
 import PayrollAccountingExport from './PayrollAccountingExport.jsx';
 import PayrollPresetShortcut from './PayrollPresetShortcut.jsx';
-import { emptyPayrollPresetEntries } from './payrollEmployeeParameters.js';
+import PayrollPriorCycle from './PayrollPriorCycle.jsx';
+import { emptyPayrollPresetEntries, payrollRecurringFields } from './payrollEmployeeParameters.js';
 import PayrollEmployeeParameters from './PayrollEmployeeParameters.jsx';
 import { duplicatePayrollDisplayNames, findPayrollFields, sortPayrollFields, payrollFieldGroupLabel, payrollFieldGroups as groups, payrollFieldUiGroup, payrollFieldLabel } from './payrollFieldFilters.js';
 import PayrollRubricSearch, { PayrollRubricLabelEditor } from './PayrollRubricSearch.jsx';
@@ -48,6 +49,9 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
   const [person, setPerson] = useState('');
   const [records, setRecords] = useState({});
   const [recordsCompany, setRecordsCompany] = useState('');
+  const [recordsConfirmed, setRecordsConfirmed] = useState('');
+  const [presetDraft, setPresetDraft] = useState(null);
+  const autoApplied = useRef('');
   const [exporting, setExporting] = useState(false);
   const [salaryChanges, setSalaryChanges] = useState([]);
   const [values, setValues] = useState({ ...emptyPayroll });
@@ -73,11 +77,12 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
   const selectionRef = useRef({ person, month, dirty });
   useEffect(() => { selectionRef.current = { person, month, dirty }; }, [person, month, dirty]);
 
-  useEffect(() => onSnapshot(collection(db, 'artifacts', 'comunica-salvador', 'public', 'data', 'companies', company, 'payrollCycles'),
+  useEffect(() => onSnapshot(collection(db, 'artifacts', 'comunica-salvador', 'public', 'data', 'companies', company, 'payrollCycles'), { includeMetadataChanges: true },
     snapshot => {
       const nextRecords = Object.fromEntries(snapshot.docs.map(item => [item.id, item.data()]));
       setRecords(nextRecords);
       setRecordsCompany(company);
+      setRecordsConfirmed(!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites ? company : '');
       const current = selectionRef.current;
       if (current.person && !current.dirty) {
         const saved = nextRecords[`${current.person}_${current.month}`];
@@ -89,7 +94,7 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
         setChangeReason('');
       }
     },
-    () => { setRecordsCompany(''); setStatus('Não foi possível consultar as apurações. Verifique a permissão de RH confidencial.'); }), [db, company]);
+    () => { setRecordsCompany(''); setRecordsConfirmed(''); setStatus('Não foi possível consultar as apurações. Verifique a permissão de RH confidencial.'); }), [db, company]);
   useEffect(() => onSnapshot(collection(db, 'artifacts', 'comunica-salvador', 'public', 'data', 'companies', company, 'salaryChanges'),
     snapshot => setSalaryChanges(snapshot.docs.map(item => item.data())),
     () => setStatus('Não foi possível consultar os salários vigentes.')), [db, company]);
@@ -100,6 +105,8 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
     const saved = records[`${nextPerson}_${nextMonth}`];
     const active = saved?.removed ? null : saved;
     if (nextMonth !== month) setBulkSelection({ scope: '', revisions: {} });
+    autoApplied.current = '';
+    setPresetDraft(null);
     setPerson(nextPerson);
     setMonth(nextMonth);
     setValues({ ...emptyPayroll, ...active?.values });
@@ -161,19 +168,21 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
   const registered = !hasMidMonthRaise && Number(salary?.amount) > 0 ? salary : null;
   const contract = registered?.amount ?? scenario.contract;
   const allowNavigate = () => !dirty || window.confirm('Há alterações não salvas na apuração. Sair desta tela sem salvar?');
-  function applyEmployeeParameters(suggested) {
+  function applyEmployeeParameters(suggested, automatic = false) {
     const entries = emptyPayrollPresetEntries(suggested, values, referenceDrafts);
     const count = Object.keys(entries.values).length + Object.keys(entries.referenceDrafts).length;
     if (count) {
+      selectionRef.current = { person, month, dirty: true };
       setValues(current => ({ ...current, ...entries.values }));
       setReferenceDrafts(current => ({ ...current, ...entries.referenceDrafts }));
       setDirty(true);
     }
+    if (automatic && !count) return;
     if (view !== 'edit') {
       setStep(0);
       setView('edit');
     }
-    setStatus(count ? `${count} campos vazios preenchidos. Revise e salve a apuração.`
+    setStatus(count ? `${count} campos vazios preenchidos${automatic ? ' automaticamente com padrões vigentes' : ''}. Revise e salve a apuração.`
       : 'Nenhum campo vazio para preencher. Os lançamentos existentes foram mantidos.');
   }
   const recordsReady = recordsCompany === company;
@@ -183,6 +192,7 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
   const historical = former.rows.filter(item => !activeIds.has(item.id) && records[`${item.id}_${month}`]);
   const payrollPeople = [...employees, ...historical];
   const employee = payrollPeople.find(item => item.id === person);
+  const employeeIndex = payrollPeople.findIndex(item => item.id === person);
   const formerSelected = Boolean(employee?.former);
   const canEdit = recordsReady && validMonth && Boolean(employee) && !formerSelected;
   const { aliases, save: saveRubricLabel, ready: rubricLabelsReady, error: rubricLabelsError } = usePayrollRubricLabels({ db, company, uid, enabled: view === 'edit' && canEdit });
@@ -194,6 +204,19 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
     ? formFields.filter(([key]) => key === focusedRubric || matchingFields.some(([match]) => match === key))
     : fields, aliases);
   const duplicateNames = duplicatePayrollDisplayNames(formFields, aliases);
+  function applyAutomatic(suggested) {
+    if (autoApplied.current === salaryScope || dirty || selected || recordsConfirmed !== company) return;
+    autoApplied.current = salaryScope;
+    applyEmployeeParameters(suggested, true);
+  }
+  function managePreset(key, reference) {
+    if (key) {
+      const [year, number] = month.split('-').map(Number);
+      const effective = new Date(Date.UTC(year, number, 1)).toISOString().slice(0, 10);
+      setPresetDraft({ field: key, unit: reference?.unit ?? 'brl', value: reference?.value ?? values[key] ?? '', effective, enabled: true });
+    } else setPresetDraft(null);
+    setView('parameters');
+  }
   const teamView = view === 'team-import' || view === 'batch';
   const importing = view === 'spreadsheet' || view === 'pdf';
 
@@ -340,7 +363,7 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
     </div>
     <nav aria-label="Ações da folha" className="grid grid-cols-2 gap-2 lg:grid-cols-6">
       {views.map(([key, label]) => <button key={key} type="button" aria-pressed={view === key}
-        onClick={() => setView(key)} disabled={busy}
+        onClick={() => { setPresetDraft(null); setView(key); }} disabled={busy}
         className={view === key
           ? 'rounded-lg border border-blue-800 bg-blue-800 px-3 py-2 text-sm font-semibold text-white'
           : secondaryButton}>{label}</button>)}
@@ -362,7 +385,7 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
         createRubric={catalog.ready ? catalog.create : null} customFields={activeCustomFields} importing onSaving={setBusy} />}
     {view === 'parameters' && canEdit && <PayrollEmployeeParameters key={`${company}:${person}:${month}`}
       {...{ db, company, uid, employee, month, today, salary, hasMidMonthRaise }}
-      salaryPlan={getSalaryPlan?.(employee)} onApply={applyEmployeeParameters}
+      salaryPlan={getSalaryPlan?.(employee)} initialPreset={presetDraft} onApply={applyEmployeeParameters}
       onPoint={onOpenPoint ? date => { if (allowNavigate()) onOpenPoint(employee.id, date.slice(0, 7)); } : undefined}
       onSalaryMatrix={onOpenMatrix ? () => { if (allowNavigate()) onOpenMatrix(employee); } : undefined}
       onSalaryAdjustments={onOpenAdjustments ? () => { if (allowNavigate()) onOpenAdjustments(employee.id); } : undefined} />}
@@ -389,13 +412,28 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
       return catalog.edit(key, input);
     }} />}
     {view === 'edit' && canEdit && <form onSubmit={save} className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2 text-sm"><span className="font-semibold">{activeSelected ? `Apuração salva · revisão ${activeSelected.revision}` : 'Novo lançamento'}</span>
-        {dirty && <span className="text-amber-700 dark:text-amber-300">Alterações não salvas</span>}
-</div>
+      <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-300 bg-blue-50 p-3 shadow-sm dark:border-blue-800 dark:bg-slate-900" aria-label="Colaborador em preenchimento">
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-semibold text-blue-800 dark:text-blue-300">Lançando rubricas · {month.split('-').reverse().join('/')}</p>
+          <h4 className="break-words font-bold text-lg">{employee.name}</h4>
+          <p className="text-xs">{activeSelected ? `Apuração salva · revisão ${activeSelected.revision}` : 'Novo lançamento'}
+            {dirty && <span className="ml-2 font-semibold text-amber-700 dark:text-amber-300">Alterações não salvas</span>}</p>
+        </div>
+        <div className="flex gap-1">
+          <button type="button" className={secondaryButton} aria-label="Colaborador anterior" disabled={busy || employeeIndex <= 0}
+            onClick={() => choose(payrollPeople[employeeIndex - 1].id, month)}>← Anterior</button>
+          <button type="button" className={secondaryButton} aria-label="Próximo colaborador" disabled={busy || employeeIndex >= payrollPeople.length - 1}
+            onClick={() => choose(payrollPeople[employeeIndex + 1].id, month)}>Próximo →</button>
+        </div>
+      </header>
       <PayrollRubricSearch query={rubricQuery} onQuery={query => { setFocusedRubric(''); setRubricQuery(query); }} completion={rubricCompletion} onCompletion={setRubricCompletion} group={rubricGroup} onGroup={setRubricGroup}
         active={filterActive} count={matchingFields.length} renaming={renamingRubrics} renameError={rubricLabelsError} onRenaming={() => setRenamingRubrics(current => !current)} />
       <PayrollPresetShortcut key={salaryScope} {...{ db, company, person, month, values, referenceDrafts, busy }}
-        onApply={applyEmployeeParameters} onManage={() => setView('parameters')} />
+        onApply={applyEmployeeParameters} onManage={() => managePreset()}
+         autoEligible={!selected && !dirty && recordsConfirmed === company} onAutoApply={applyAutomatic} />
+       {recordsConfirmed === company && catalog.ready && <PayrollPriorCycle key={'prior:' + salaryScope} {...{ records, person, month, values, referenceDrafts, busy }}
+         fields={sortPayrollFields(allFields.filter(([key]) => !catalog.archivedKeys.has(key)), aliases).map(([key, label, kind]) => [key, payrollFieldLabel(key, label, aliases), kind])}
+         onApply={applyEmployeeParameters} />}
       {!filterActive && <nav aria-label="Grupos de rubricas" className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 sm:grid-cols-3 xl:grid-cols-6 p-1 dark:bg-slate-800">
         {groups.map(([, title], index) => <button key={title} type="button" aria-pressed={step === index} onClick={() => setStep(index)}
           className={`rounded-lg px-1 py-2 text-xs font-semibold sm:text-sm ${step === index ? 'bg-blue-800 text-white' : 'text-slate-700 dark:text-slate-200'}`}>{title}</button>)}
@@ -484,6 +522,9 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
                   }} className={`${fieldClass} tabular-nums`} />
                 {references[key] && <p className="text-xs">Referência: {formatPayrollReference(references[key])}</p>}
               </>}
+              {payrollRecurringFields.includes(key) && (!editingReference || reference.unit !== 'money') && <button type="button" disabled={busy}
+                className="text-xs font-semibold text-blue-800 underline dark:text-blue-300"
+                onClick={() => managePreset(key, editingReference ? reference : null)}>Definir como recorrente</button>}
               {renamingRubrics && !key.startsWith('custom_') && <PayrollRubricLabelEditor key={`${company}:${uid}:${key}`} field={key}
                 original={label} alias={aliases[key]} save={saveRubricLabel} ready={rubricLabelsReady && !busy} />}
             </div>;
@@ -581,4 +622,5 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
       </details>}
   </section>;
 }
+
 

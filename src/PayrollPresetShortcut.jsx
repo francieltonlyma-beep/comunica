@@ -1,15 +1,22 @@
+import { useEffect } from 'react';
 import { emptyPayrollPresetEntries, payrollCompetenceEnd, preparePayrollParameterDraft } from './payrollEmployeeParameters.js';
 import { usePayrollPresets } from './usePayrollPresets.js';
 
-export default function PayrollPresetShortcut({ db, company, person, month, values, referenceDrafts, busy, onApply, onManage }) {
+export default function PayrollPresetShortcut({ db, company, person, month, values, referenceDrafts, busy, onApply, onManage, onAutoApply, autoEligible }) {
   const { saved } = usePayrollPresets({ db, company, person });
   const prepared = preparePayrollParameterDraft(saved?.value ?? [], payrollCompetenceEnd(month), null);
+  useEffect(() => {
+    if (autoEligible && !busy && saved?.value) {
+      onAutoApply(preparePayrollParameterDraft(saved.value, payrollCompetenceEnd(month), null));
+    }
+  }, [autoEligible, busy, saved, month, onAutoApply]);
   const entries = emptyPayrollPresetEntries(prepared, values, referenceDrafts);
   const available = Object.keys(entries.values).length + Object.keys(entries.referenceDrafts).length;
   const total = Object.keys(prepared.values).length + Object.keys(prepared.referenceDrafts).length;
   return <section className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 p-3 dark:border-slate-700" aria-label="Preenchimento padrão">
     <div>
       <h4 className="text-sm font-bold">Preenchimento padrão</h4>
+      <p className="text-xs">Padrões vigentes são sugeridos automaticamente em novas apurações; valores já lançados são preservados.</p>
       <p className="text-xs" aria-live="polite">{saved?.error ? 'Não foi possível consultar os padrões.' : !saved
         ? 'Consultando os padrões do funcionário…' : available
           ? `${available} campo(s) vazio(s) podem receber os padrões vigentes.`
@@ -23,3 +30,4 @@ export default function PayrollPresetShortcut({ db, company, person, month, valu
     </div>
   </section>;
 }
+
