@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { duplicatePayrollDisplayNames, sortPayrollFields, findPayrollFields, hasPayrollFieldEntry, isPayrollFieldKey, normalizePayrollFieldLabel, payrollFieldGroups, payrollFieldLabel } from '../src/payrollFieldFilters.js';
+import { duplicatePayrollDisplayNames, sortPayrollFields, sortPayrollFieldsByEntry, payrollReviewFields, findPayrollFields, hasPayrollFieldEntry, isPayrollFieldKey, normalizePayrollFieldLabel, payrollFieldGroups, payrollFieldLabel } from '../src/payrollFieldFilters.js';
 import { payrollDisplayLabel, payrollTotals } from '../src/payrollModel.js';
 
 test('busca entre grupos e rubricas opcionais por termo, identificador e natureza', () => {
@@ -43,4 +43,15 @@ test('exibe rubricas em ordem de exibição e sinaliza nomes iguais sem perder c
   assert.deepEqual([...duplicatePayrollDisplayNames(fields, aliases)].sort(), ['custom_1', 'purchases']);
   assert.deepEqual(findPayrollFields({ fields, query: 'salario contratual' }).map(([key]) => key), ['base']);
   assert.deepEqual(findPayrollFields({ fields, query: 'vale compras', aliases }).map(([key]) => key), ['purchases']);
+});
+
+
+test('mostra preenchidas de todos os grupos em ordem alfabética e opcionais depois', () => {
+  const fields = [['base','Salário-base','earning'],['inss','INSS','deduction'],['fgts','FGTS','employer'],['holiday','Feriado','earning'],['paymentBank','Pagamento','payment']];
+  const values = {base:'2100',inss:'0',paymentBank:'1800'};
+  const references = {fgts:'days:2'};
+  const filled = findPayrollFields({fields, completion:'filled', values, references});
+  assert.deepEqual(sortPayrollFieldsByEntry(filled,values,references).map(([key])=>key),['fgts','inss','paymentBank','base']);
+  assert.deepEqual(sortPayrollFieldsByEntry(fields,values,references).map(([key])=>key),['fgts','inss','paymentBank','base','holiday']);
+  assert.deepEqual(payrollReviewFields(fields,{values,references,valuesFromFile:{base:'2100'},pendingFields:new Set(['holiday'])}).map(([key])=>key),['holiday','fgts','inss','paymentBank','base']);
 });
