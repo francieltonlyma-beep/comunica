@@ -27,14 +27,14 @@ export default function PayrollEmployeeParameters(props) {
 }
 
 function EmployeeParameters({
-  db, company, uid, employee, month, today, salary, hasMidMonthRaise, salaryPlan, onApply, onPoint, onSalaryMatrix, onSalaryAdjustments,
+  db, company, uid, employee, month, today, salary, hasMidMonthRaise, salaryPlan, initialPreset, onApply, onPoint, onSalaryMatrix, onSalaryAdjustments,
 }) {
   const person = employee.id;
   const end = payrollCompetenceEnd(month);
   const [dates, setDates] = useState(null);
   const [time, setTime] = useState(null);
   const { saved, paramsPath } = usePayrollPresets({ db, company, person });
-  const [draft, setDraft] = useState(() => emptyPreset(today));
+  const [draft, setDraft] = useState(() => initialPreset ?? emptyPreset(today));
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
 
@@ -115,6 +115,7 @@ function EmployeeParameters({
     <section className={panel}>
       <div className="flex flex-wrap items-start justify-between gap-2"><div>
         <h4 className="font-bold">Proventos e descontos recorrentes</h4>
+        {initialPreset && <p className="text-sm font-medium text-blue-800 dark:text-blue-300">Rubrica selecionada no lançamento: confirme o valor, a unidade e a vigência abaixo antes de salvar.</p>}
         <p className="text-sm">Vigência considerada no fim da competência. Tempo, quantidade e percentual são referências, não valores de pagamento.</p>
         <p className="text-sm">Confirme o salário integral ou proporcional em Lançar rubricas. Este botão preenche apenas os recorrentes.</p>
       </div>
@@ -154,3 +155,4 @@ function EmployeeParameters({
     </section>
   </section>;
 }
+
