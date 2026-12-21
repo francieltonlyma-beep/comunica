@@ -1222,6 +1222,15 @@ service cloud.firestore {
       }
       // Minimal roster labels for historical payroll and confidential offboarding only.
       // The dossier itself is server-only: stale membership or tokens cannot read it directly.
+      // Employee identifiers: server-only writes; payroll/RH reads; employees may read only their own code.
+      match /employeeIdentifiers/{employee} {
+        allow get: if personnelAccess(true) || (member(company) && request.auth.uid == employee);
+        allow list: if personnelAccess(true);
+        allow create, update, delete: if false;
+      }
+      match /employeeIdentifierCounters/{counter} {
+        allow read, write: if false;
+      }
       match /employeeHistoryDirectory/{employee} {
         allow read: if personnelAccess(true);
       }

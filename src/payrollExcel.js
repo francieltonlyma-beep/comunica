@@ -11,7 +11,11 @@ export const accountingPayrollFields = payrollFields.filter(([, , group]) => gro
 
 export const accountingPayrollCatalog = (customFields = []) => [...accountingPayrollFields, ...customFields];
 
-export function payrollWorkbook(month, employees, records, { companyName, accountingOnly = false, accountingFields, customFields = [] } = {}) {
+export function payrollWorkbook(month, employees, records, { companyName, accountingOnly = false, accountingFields, customFields = [], includeExternalCodes = false } = {}) {
+  const externalIdentity = accountingOnly && includeExternalCodes;
+  const identityHeader = externalIdentity ? 'Código externo' : 'ID do colaborador';
+  const code = employee => String(employee.accountingCode ?? '');
+  const identityValue = employee => externalIdentity ? code(employee) : employee.id;
   const period = month.split('-').reverse().join('/');
   const chosen = accountingOnly && Array.isArray(accountingFields) ? new Set(accountingFields) : null;
   const accountingCatalog = accountingPayrollCatalog(customFields);
@@ -33,7 +37,7 @@ export function payrollWorkbook(month, employees, records, { companyName, accoun
   const referenceRows = saved.flatMap(({ employee, record }) => exportedFields.flatMap(([key, label, group]) => {
     const reference = decodePayrollReference(record.references?.[key]);
     return reference ? [[employee.name, label, payrollNature(key, group), Number(reference.value),
-      payrollReferenceUnits[reference.unit], month, employee.id]] : [];
+      payrollReferenceUnits[reference.unit], month, identityValue(employee)]] : [];
   }));
 
   return [
@@ -44,9 +48,9 @@ export function payrollWorkbook(month, employees, records, { companyName, accoun
         ] },
       ] }),
       reportTable({ name: 'Identificação', title: 'Identificação dos colaboradores', context,
-        headers: ['Colaborador', 'ID do colaborador', 'Competência'],
+        headers: ['Colaborador', identityHeader, 'Competência'],
         widths: [39, 42, 16],
-        rows: saved.map(({ employee }) => [employee.name, employee.id, month]),
+        rows: saved.map(({ employee }) => [employee.name, identityValue(employee), month]),
       }),
     ] : [
     reportOverview({ title: 'Apuração mensal da folha', context, groups: [
@@ -63,12 +67,12 @@ export function payrollWorkbook(month, employees, records, { companyName, accoun
     ] }),
     reportTable({ name: 'Resumo', title: 'Resumo por colaborador', context,
       headers: ['Colaborador', 'Bruto (C)', 'Descontos (D)', accountingOnly ? 'Líquido estimado' : payrollBalanceLabels.payrollNet,
-        ...(!accountingOnly ? [payrollBalanceLabels.outsideBalance, payrollBalanceLabels.combined] : []), 'Encargos e provisões', 'Custo estimado'],
-      widths: [39, 17, 17, 22, ...(!accountingOnly ? [19, 22] : []), 22, 19],
+        ...(!accountingOnly ? [payrollBalanceLabels.outsideBalance, payrollBalanceLabels.combined] : []), 'Encargos e provisões', 'Custo estimado', ...(includeExternalCodes ? ['Código externo'] : [])],
+      widths: [39, 17, 17, 22, ...(!accountingOnly ? [19, 22] : []), 22, 19, ...(includeExternalCodes ? [24] : [])],
       emphasis: accountingOnly ? [3] : [3, 4, 5],
       rows: saved.map(({ employee, totals, balances }) => [
         employee.name, money(totals.gross), money(totals.deductions), money(totals.net),
-        ...(!accountingOnly ? [money(balances.outsideBalance), money(balances.combined)] : []), money(totals.employer), money(totals.totalCost),
+        ...(!accountingOnly ? [money(balances.outsideBalance), money(balances.combined)] : []), money(totals.employer), money(totals.totalCost), ...(includeExternalCodes ? [code(employee)] : []),
       ]),
     }),
     ]),
@@ -90,26 +94,26 @@ export function payrollWorkbook(month, employees, records, { companyName, accoun
       ])),
     })] : []),
     reportTable({ name: 'Rubricas', title: 'Rubricas lançadas', context,
-      headers: ['Colaborador', 'Grupo', 'Rubrica', 'Valor', 'Competência', 'ID do colaborador', 'Natureza (C/D)'],
+      headers: ['Colaborador', 'Grupo', 'Rubrica', 'Valor', 'Competência', identityHeader, 'Natureza (C/D)'],
       widths: [39, 24, 44, 19, 16, 42, 18],
       rows: saved.flatMap(({ employee, record }) =>
         exportedFields.filter(([key, , group]) => group !== 'payment' && record.values?.[key] != null && record.values[key] !== '').map(([key, label, group]) => [
-          employee.name, groupLabels[group], label, money(record.values[key]), month, employee.id, payrollNature(key, group),
+          employee.name, groupLabels[group], label, money(record.values[key]), month, identityValue(employee), payrollNature(key, group),
         ])),
     }),
     ...(!accountingOnly ? [reportTable({ name: 'Conferência', title: 'Revisões e observações', context,
-      headers: ['Colaborador', 'Revisão', 'Observações', 'Competência', 'ID do colaborador'],
+      headers: ['Colaborador', 'Revisão', 'Observações', 'Competência', identityHeader],
       widths: [39, 12, 56, 16, 42], wrap: [2],
-      rows: saved.map(({ employee, record }) => [employee.name, record.revision, record.note || '', month, employee.id]),
+      rows: saved.map(({ employee, record }) => [employee.name, record.revision, record.note || '', month, identityValue(employee)]),
     })] : []),
     ...(referenceRows.length ? [reportTable({ name: 'Referências', title: 'Referências das rubricas do contracheque', context,
-      headers: ['Colaborador', 'Rubrica', 'Natureza (C/D)', 'Referência', 'Unidade', 'Competência', 'ID do colaborador'],
+      headers: ['Colaborador', 'Rubrica', 'Natureza (C/D)', 'Referência', 'Unidade', 'Competência', identityHeader],
       widths: [39, 44, 18, 16, 15, 16, 42], rows: referenceRows,
     })] : []),
     reportTable({ name: 'Dados para importação', title: 'Rubricas por colaborador para importação em lote', context,
-      headers: ['Colaborador', 'ID do colaborador', 'Competência', ...exportedFields.map(([, label]) => label)],
+      headers: ['Colaborador', identityHeader, 'Competência', ...exportedFields.map(([, label]) => label)],
       widths: [39, 42, 16, ...exportedFields.map(() => 24)],
-      rows: saved.map(({ employee, record }) => [employee.name, employee.id, month,
+      rows: saved.map(({ employee, record }) => [employee.name, identityValue(employee), month,
         ...exportedFields.map(([key]) => money(record.values?.[key]))]),
     }),
   ];

@@ -3,7 +3,7 @@ import { comparisonValues, excludedTotals, comparePayroll, parsePayrollAmount, p
 import { emptyPayroll, payrollFields, payrollPaymentFields, payrollPaymentTotals, payrollRevisionChanges, payrollTotals, validPayroll } from './payrollModel.js';
 
 export const batchColumns = [
-  ['name', 'Nome do colaborador'], ['code', 'Matrícula'], ['period', 'Competência'],
+  ['name', 'Nome do colaborador'], ['code', 'Matrícula / código externo'], ['period', 'Competência'],
   ...payrollTotalFields.map(([key, label]) => [key, label]),
   ...payrollFields.map(([key, label]) => [key, label]),
 ];
@@ -36,7 +36,7 @@ const headers = new Map([
   ['nome', 'name'], ['nome do colaborador', 'name'], ['nome do empregado', 'name'], ['nome do funcionario', 'name'],
   ['colaborador', 'name'], ['funcionario', 'name'], ['empregado', 'name'],
   ['competencia', 'period'],
-  ['matricula', 'code'], ['chapa', 'code'], ['id do colaborador', 'code'],
+  ['matricula', 'code'], ['chapa', 'code'], ['id do colaborador', 'code'], ['codigo externo', 'code'], ['codigo externo do colaborador', 'code'], ['codigo do colaborador', 'code'],
   ['bruto', 'gross'], ['total proventos', 'gross'], ['total de proventos', 'gross'], ['total vencimentos', 'gross'],
   ['descontos', 'deductions'], ['total descontos', 'deductions'], ['total de descontos', 'deductions'],
   ['salario bruto do mes', 'gross'], ['salario liq folha', 'net'],
@@ -70,6 +70,19 @@ export const paymentColumnKeys = new Set(payrollPaymentFields.map(([key]) => key
 const nameKey = payrollLabelKey;
 const codeKey = value => String(value ?? '').trim().replace(/^0+(?=\d)/, '');
 const unique = matches => matches.length === 1 ? matches[0] : undefined;
+const exactCode = value => String(value ?? '').trim().toUpperCase();
+const externalHeading = heading => /^codigo externo(?: do colaborador)?$/.test(payrollLabelKey(heading));
+function employeeByCode(employees, raw, externalOnly = false, technicalOnly = false) {
+  const exact = exactCode(raw);
+  if (!exact) return undefined;
+  if (technicalOnly) return unique(employees.filter(person => String(person.id) === String(raw).trim()));
+  // External identifiers are text: 001 and 1 are distinct, even in Excel.
+  const external = employees.filter(person => exactCode(person.accountingCode) === exact);
+  if (external.length || externalOnly) return unique(external);
+  const normalized = codeKey(raw);
+  return unique(employees.filter(person =>
+    [person.matricula, person.registrationNumber, person.employeeNumber, person.id].some(value => codeKey(value) === normalized)));
+}
 const cents = value => Math.round(Number(value) * 100);
 
 // O importador individual também aceita abas com identidade do colaborador.
@@ -85,11 +98,10 @@ export function suggestSpreadsheetRubrics(rows, employee, employees, month) {
   const labelColumn = headings.findIndex(heading => /^(rubrica|descricao|evento)$/.test(nameKey(heading)));
   const valueColumn = headings.findIndex(heading => /^(valor|valor r)$/.test(nameKey(heading)));
   const matchingRows = rows.slice(header + 1).filter(row => {
-    const code = codeKey(row[codeColumn]);
+    const code = String(row[codeColumn] ?? '').trim();
     const name = nameKey(row[nameColumn]);
     const match = code
-      ? unique(employees.filter(person =>
-        [person.matricula, person.registrationNumber, person.employeeNumber, person.id].some(value => codeKey(value) === code)))
+      ? employeeByCode(employees, code, externalHeading(headings[codeColumn]), payrollLabelKey(headings[codeColumn]) === 'id do colaborador')
       : name && unique(employees.filter(person => nameKey(person.name) === name));
     const period = row[monthColumn];
     const monthMatches = monthColumn < 0 || [month, month.split('-').reverse().join('/')].includes(String(period ?? '').trim());
@@ -122,17 +134,17 @@ export function buildBatch(rows, columns, employees, records, month, overrides, 
   const entries = rows.flatMap((row, index) => {
     const identity = key => row[columns.indexOf(key)];
     const name = String(identity('name') ?? '').trim();
-    const code = codeKey(identity('code'));
+    const code = String(identity('code') ?? '').trim();
+    const externalOnly = externalHeading(headings[columns.indexOf('code')]);
     const hasRubric = importing && columns.some((key, column) => rubrics.has(key) && row[column] != null && row[column] !== '');
     const repeatedHeader = importing && columns.some((key, col) => (key === 'name' || key === 'code') &&
       nameKey(row[col]) && nameKey(row[col]) === nameKey(headings[col]));
     if (repeatedHeader || (!name && !code && !hasRubric) || /^(total|subtotal|totais|total geral)$/.test(nameKey(name))) return [];
-    const byCode = code && unique(employees.filter(person =>
-      [person.matricula, person.registrationNumber, person.employeeNumber, person.id].some(value => codeKey(value) === code)));
+    const byCode = code && employeeByCode(employees, code, externalOnly, payrollLabelKey(headings[columns.indexOf('code')]) === 'id do colaborador');
     const byName = name && unique(employees.filter(person => nameKey(person.name) === nameKey(name)));
     const conflicting = byCode && name && nameKey(byCode.name) !== nameKey(name);
     const employee = Object.hasOwn(overrides, index) ? employees.find(person => person.id === overrides[index])
-      : conflicting || (importing && code && !byCode) ? undefined : byCode || byName;
+      : conflicting || ((importing || externalOnly) && code && !byCode) ? undefined : byCode || byName;
     const period = row[periodColumn];
     const periodText = period instanceof Date && Number.isFinite(period.valueOf()) ? period.toISOString().slice(0, 7) : String(period ?? '').trim();
     const wrongPeriod = periodColumn >= 0 && ![month, month.split('-').reverse().join('/')].includes(periodText);

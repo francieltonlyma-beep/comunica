@@ -20,6 +20,7 @@ import {getStorage} from "firebase-admin/storage";
 import {privateCredentials, credentialKey, hashPin} from "./privateCredentials";
 import {publicDirectoryProfile} from './userDirectory';
 import {registerEmployee} from './employeeRegistration';
+import {manageEmployeeIdentifiers} from './employeeIdentifiers';
 import {archiveEmployeeCard, employeeHistoryDossier, removeEmployeeAccess} from './employeeRemoval';
 import {SUPPORT_UID, verifyPlatformSupport} from './platformSupport';
 import {registerPlatformPushToken, getSupportNotificationTokens} from './platformSupportPush';
@@ -765,6 +766,19 @@ export const authorizeActivityAttachmentRead = onCall({invoker: 'public', maxIns
   return {token, storagePath, name: String(attachment.name || 'anexo')};
 });
 
+export const saveEmployeeIdentifiers = onCall({invoker: 'public'}, async request => {
+  if (!request.auth || request.auth.token.isDeveloper === true) throw new HttpsError('permission-denied', 'Acesso de RH necessário.');
+  try {
+    return await manageEmployeeIdentifiers(getFirestore(), String(request.auth.token.companyId || ''), request.auth.uid,
+      String(request.data?.employeeId || ''), request.data?.externalCode);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '';
+    if (message === 'duplicate-code') throw new HttpsError('already-exists', 'Código externo já cadastrado.');
+    if (message === 'invalid-code') throw new HttpsError('invalid-argument', 'Código externo inválido.');
+    throw new HttpsError('permission-denied', 'Não foi possível salvar os códigos.');
+  }
+});
+
 export const getLoginDirectory = onCall({invoker: "public"}, async (request) => {
   const appId = String(request.data?.appId || "");
   const company = await getCompanyByCode(appId, String(request.data?.companyCode || ""));
@@ -780,9 +794,16 @@ export const getLoginDirectory = onCall({invoker: "public"}, async (request) => 
 export const authenticateWithPin = onCall({invoker: "public"}, async (request) => {
   const appId = String(request.data?.appId || "");
   const company = await getCompanyByCode(appId, String(request.data?.companyCode || ""));
-  const userId = String(request.data?.userId || "");
+  let userId = String(request.data?.userId || "");
+  const internalCode = String(request.data?.internalCode || "").trim().toUpperCase();
+  const tenant = getFirestore().doc(`artifacts/${appId}/public/data/companies/${company.id}`);
+  if (!userId && /^[A-Z0-9-]{1,60}-[0-9]{6,9}$/.test(internalCode)) {
+    const matches = await tenant.collection('employeeIdentifiers').where('internalCode', '==', internalCode).limit(2).get();
+    if (matches.size !== 1) throw new HttpsError("permission-denied", "PIN inválido.");
+    userId = matches.docs[0].id;
+  }
   if (!/^[a-zA-Z0-9_-]+$/.test(userId)) throw new HttpsError("invalid-argument", "Selecione um colaborador.");
-  const userDocument = await getFirestore().doc(`artifacts/${appId}/public/data/companies/${company.id}/users/${userId}`).get();
+  const userDocument = await tenant.collection('users').doc(userId).get();
   if (!userDocument.exists) throw new HttpsError("not-found", "Colaborador não encontrado.");
   const user = {...userDocument.data(), id: userDocument.id} as UserRecord;
   if (user.id === SUPPORT_UID || user.isDeveloper || user.terminationDate || !await validatePrivatePin(appId, company.id, user.id, request.data?.pin)) throw new HttpsError("permission-denied", "PIN inválido.");

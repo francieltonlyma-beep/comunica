@@ -130,3 +130,16 @@ test('rubricas personalizadas integram o catálogo contábil e respeitam a sele�
   assert(!full.some(item => item.sheet === 'Rateio'));
   assert(internal.some(item => item.sheet === 'Rateio'));
 });
+
+test('exportação contábil identifica o funcionário pelo código externo textual e preserva zeros', async () => {
+  const coded = [{...employees[0], accountingCode: '000123'}, employees[1]];
+  const workbook = payrollWorkbook('2026-10', coded, records, {accountingOnly: true, includeExternalCodes: true, accountingFields: ['base']});
+  const reopened = await readExcel(await writeExcel(workbook, reportExcelOptions).toBuffer());
+  assert.deepEqual(reopened[1].data[6], ['Ana', '000123', '2026-10']);
+  assert.equal(reopened.at(-1).data[5][1], 'Código externo');
+  assert.equal(reopened.at(-1).data[6][1], '000123');
+  const header = findBatchHeader(reopened.at(-1).data);
+  const columns = suggestBatchColumns(reopened.at(-1).data[header]);
+  const items = buildBatch(reopened.at(-1).data.slice(header + 1), columns, coded, {}, '2026-10', {}, reopened.at(-1).data[header], true);
+  assert.equal(items[0].employee.id, 'one');
+});

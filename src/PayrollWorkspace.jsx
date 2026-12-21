@@ -16,6 +16,8 @@ import PayrollTaxEstimate from './PayrollTaxEstimate.jsx';
 import PayrollPaymentBreakdown from './PayrollPaymentBreakdown.jsx';
 import PayrollAccountingExport from './PayrollAccountingExport.jsx';
 import PayrollPresetShortcut from './PayrollPresetShortcut.jsx';
+import EmployeeIdentifierEditor from './EmployeeIdentifierEditor.jsx';
+import {useEmployeeIdentifiers} from './useEmployeeIdentifiers.js';
 import PayrollPriorCycle from './PayrollPriorCycle.jsx';
 import { emptyPayrollPresetEntries, payrollRecurringFields } from './payrollEmployeeParameters.js';
 import PayrollEmployeeParameters from './PayrollEmployeeParameters.jsx';
@@ -190,7 +192,9 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
   const former = useEmployeeHistory({ db, company, uid });
   const activeIds = new Set(employees.map(item => item.id));
   const historical = former.rows.filter(item => !activeIds.has(item.id) && records[`${item.id}_${month}`]);
-  const payrollPeople = [...employees, ...historical];
+  const identifiers = useEmployeeIdentifiers(db, company);
+  const codedEmployees = employees.map(item => ({...item, accountingCode: identifiers.records[item.id]?.externalCode ?? ''}));
+  const payrollPeople = [...codedEmployees, ...historical.map(item => ({...item, accountingCode: identifiers.records[item.id]?.externalCode ?? ''}))];
   const employee = payrollPeople.find(item => item.id === person);
   const employeeIndex = payrollPeople.findIndex(item => item.id === person);
   const formerSelected = Boolean(employee?.former);
@@ -273,11 +277,13 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
   }
 
   async function exportExcel(accountingOnly = false, accountingFields) {
-    if (!recordsReady || !former.ready || former.error || !catalog.ready || !savedCount || exporting || busy) return;
+    if (!recordsReady || !former.ready || former.error || !catalog.ready || !savedCount || exporting || busy || !identifiers.ready) return;
+    const missingCodes = payrollPeople.filter(item => records[`${item.id}_${month}`] && !records[`${item.id}_${month}`].removed && !item.accountingCode);
+    if (accountingOnly && missingCodes.length && !window.confirm(`${missingCodes.length} colaborador(es) sem código externo. O Excel terá esses códigos em branco. Exportar mesmo assim?`)) return;
     setExporting(true);
     try {
       const filename = accountingOnly ? 'comunica-folha-contabilidade' : 'comunica-apuracao-folha';
-      await saveReportWorkbook(payrollWorkbook(month, payrollPeople, records, { companyName, accountingOnly, accountingFields, customFields }), `${filename}-${month}.xlsx`);
+      await saveReportWorkbook(payrollWorkbook(month, payrollPeople, records, { companyName, accountingOnly, accountingFields, customFields, includeExternalCodes: true }), `${filename}-${month}.xlsx`);
       setStatus(`Excel gerado com ${savedCount} apurações salvas de ${month.split('-').reverse().join('/')}.`);
     } catch { setStatus('Não foi possível gerar o Excel. Tente novamente.'); }
     finally { setExporting(false); }
@@ -345,10 +351,10 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{savedCount} de {payrollPeople.length} apurações salvas na competência</p>
       </div>
       <div className="flex flex-wrap gap-2">
-        <button type="button" onClick={() => exportExcel()} disabled={!validMonth || !former.ready || former.error || !catalog.ready || !savedCount || exporting || busy} className={secondaryButton}>
+        <button type="button" onClick={() => exportExcel()} disabled={!validMonth || !former.ready || former.error || !catalog.ready || !identifiers.ready || !savedCount || exporting || busy} className={secondaryButton}>
           {exporting ? 'Gerando Excel…' : 'Exportar apurações'}
         </button>
-        <PayrollAccountingExport customFields={customFields} disabled={!validMonth || !former.ready || former.error || !catalog.ready || !savedCount || exporting || busy} onExport={fields => exportExcel(true, fields)} />
+        <PayrollAccountingExport customFields={customFields} disabled={!validMonth || !former.ready || former.error || !catalog.ready || !identifiers.ready || !savedCount || exporting || busy} onExport={fields => exportExcel(true, fields)} />
       </div>
     </header>
     {validMonth && recordsReady && former.ready && !former.error && <AccountingDesk key={company+month} db={db} company={company} uid={uid} month={month} savedCount={savedCount} records={records}/>}
@@ -357,8 +363,8 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
         <input type="month" value={month} onChange={e => choose(person, e.target.value)} disabled={busy} className={`${fieldClass} mt-1`} />
       </label>
       {!teamView && <div className="text-sm"><p className="mb-1 font-semibold">Colaborador</p>
-        <PurchaseSelect label="Colaborador da folha" searchPlaceholder="Buscar por nome" value={person} onChange={id => choose(id, month)}
-          disabled={busy} placeholder="Selecione um colaborador" options={payrollPeople.map(p => [p.id, p.former ? p.name + ' (Desligado)' : p.name])} />
+        <PurchaseSelect label="Colaborador da folha" searchPlaceholder="Buscar por nome ou código externo" value={person} onChange={id => choose(id, month)}
+          disabled={busy} placeholder="Selecione um colaborador" options={payrollPeople.map(p => [p.id, p.name + (p.accountingCode ? ' · ' + p.accountingCode : '') + (p.former ? ' (Desligado)' : '')])} />
       </div>}
     </div>
     <nav aria-label="Ações da folha" className="grid grid-cols-2 gap-2 lg:grid-cols-6">
@@ -368,6 +374,9 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
           ? 'rounded-lg border border-blue-800 bg-blue-800 px-3 py-2 text-sm font-semibold text-white'
           : secondaryButton}>{label}</button>)}
     </nav>
+    {identifiers.error && <p role="alert">Não foi possível consultar os códigos externos. A exportação e a importação estão indisponíveis até a consulta ser confirmada.</p>}
+    {employee && !teamView && <p className="text-sm">Código externo: <strong>{employee.accountingCode || 'Não informado'}</strong></p>}
+    {canEdit && !teamView && ['edit','parameters'].includes(view) && <EmployeeIdentifierEditor key={company + ':' + person} db={db} company={company} employee={person} />}
     {former.error && <p role="alert" className="text-sm">Não foi possível consultar os desligados. A exportação foi bloqueada para evitar uma folha incompleta.</p>}
     {formerSelected && !teamView && <p className="text-sm">Colaborador desligado. Consulta e exportação do histórico estão disponíveis; novos lançamentos não são permitidos.</p>}
     {!formerSelected && !teamView && !canEdit && <p className="rounded-lg bg-slate-50 p-3 text-sm dark:bg-slate-800">
@@ -377,11 +386,11 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
     {recordsReady && validMonth && ['pdf','batch'].includes(view) &&
       <PayrollComparisonPicker fields={allFields} excluded={excluded}
         change={keys => setComparisonScope(keys ? { id: scopeId, keys } : null)} />}
-    {recordsReady && validMonth && <div hidden={view !== 'batch' || !canCompare}>
+    {recordsReady && validMonth && identifiers.ready && <div hidden={view !== 'batch' || !canCompare}>
       <PayrollBatchReview key={company + month} {...{ db, company, companyName, uid, month, records, customFields, excluded }} employees={payrollPeople} />
     </div>}
-    {view === 'team-import' && recordsReady && validMonth &&
-      <PayrollBatchReview key={company + month} {...{ db, company, companyName, uid, month, employees, records }}
+    {view === 'team-import' && recordsReady && validMonth && identifiers.ready &&
+      <PayrollBatchReview key={company + month} {...{ db, company, companyName, uid, month, records }} employees={codedEmployees}
         createRubric={catalog.ready ? catalog.create : null} customFields={activeCustomFields} importing onSaving={setBusy} />}
     {view === 'parameters' && canEdit && <PayrollEmployeeParameters key={`${company}:${person}:${month}`}
       {...{ db, company, uid, employee, month, today, salary, hasMidMonthRaise }}
@@ -389,9 +398,9 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
       onPoint={onOpenPoint ? date => { if (allowNavigate()) onOpenPoint(employee.id, date.slice(0, 7)); } : undefined}
       onSalaryMatrix={onOpenMatrix ? () => { if (allowNavigate()) onOpenMatrix(employee); } : undefined}
       onSalaryAdjustments={onOpenAdjustments ? () => { if (allowNavigate()) onOpenAdjustments(employee.id); } : undefined} />}
-    {canEdit && importing && (view !== 'pdf' || canCompare) && <div>
+    {canEdit && importing && identifiers.ready && (view !== 'pdf' || canCompare) && <div>
       <PayrollSpreadsheetImport key={`${company}_${person}_${month}_${view === 'pdf' ? 'pdf' : 'spreadsheet'}`}
-        company={company} month={month} employee={employee} employees={employees} format={view === 'pdf' ? 'pdf' : 'spreadsheet'}
+        company={company} month={month} employee={employee} employees={codedEmployees} format={view === 'pdf' ? 'pdf' : 'spreadsheet'}
         savedValues={activeSelected?.values} customFields={activeCustomFields} excluded={view === 'pdf' ? excluded : undefined}
         onApply={(imported, importedReferences) => {
           setValues(current => ({ ...current, ...imported }));
@@ -416,6 +425,7 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
         <div className="min-w-0 flex-1">
           <p className="text-xs font-semibold text-blue-800 dark:text-blue-300">Lançando rubricas · {month.split('-').reverse().join('/')}</p>
           <h4 className="break-words font-bold text-lg">{employee.name}</h4>
+          <p className="text-xs">Código externo: {employee.accountingCode || "Não informado"}</p>
           <p className="text-xs">{activeSelected ? `Apuração salva · revisão ${activeSelected.revision}` : 'Novo lançamento'}
             {dirty && <span className="ml-2 font-semibold text-amber-700 dark:text-amber-300">Alterações não salvas</span>}</p>
         </div>
