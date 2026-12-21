@@ -8,7 +8,7 @@ const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL
 const display = cents => cents == null ? 'Em branco' : money.format(cents / 100);
 const control = 'rounded-lg border border-slate-400 bg-transparent p-2 dark:bg-slate-900';
 
-export default function PayrollBatchImport({ db, company, uid, month, employees, records, entries, header, busy, onSaving, onLink, customFields, names }) {
+export default function PayrollBatchImport({ db, company, uid, month, employees, records, entries, header, busy, onSaving, onLink, customFields, historicalCustomFields, names }) {
   const [excluded, setExcluded] = useState({});
   const [drafts, setDrafts] = useState({});
   const [confirming, setConfirming] = useState(false);
@@ -16,7 +16,7 @@ export default function PayrollBatchImport({ db, company, uid, month, employees,
   const [failed, setFailed] = useState({});
   const [status, setStatus] = useState('');
   const fields = payrollBatchFields(customFields);
-  const planned = entries.map(entry => planPayrollImport(entry, records[`${entry.employee?.id}_${month}`], drafts[entry.index], customFields));
+  const planned = entries.map(entry => planPayrollImport(entry, records[`${entry.employee?.id}_${month}`], drafts[entry.index], customFields, historicalCustomFields));
   const waitingForRevision = entry => (saved[entry.employee?.id] ?? 0) > entry.revision;
   const isReady = entry => !entry.blocked && (entry.changes.length > 0 || entry.metadataChanged) && !waitingForRevision(entry);
   const selected = planned.filter(entry => isReady(entry) && !excluded[entry.index]);
