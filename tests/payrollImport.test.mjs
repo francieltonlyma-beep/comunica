@@ -461,3 +461,21 @@ test('vínculo por código externo distingue zeros e não associa código descon
   const wrong = suggestSpreadsheetRubrics([headings, ['Ana','1',1000]], people[0], people, '2026-10');
   assert.equal(wrong.lines.length, 0);
 });
+
+
+test('prévia preserva campos monetários, referências e valores do arquivo ainda sem vínculo ou inválidos', async () => {
+  const {buildBatch,planPayrollImport} = await import('../src/payrollBatch.js');
+  const {payrollReviewFields} = await import('../src/payrollFieldFilters.js');
+  const {payrollFields} = await import('../src/payrollModel.js');
+  const previous = {values:{inss:'120'},references:{fgts:'days:3'},revision:1};
+  const [row] = buildBatch([['Ana',2100,2,'valor inválido',50,80]], ['name','base','ref:days:sunday','holiday','ignore'],
+    [{id:'a',name:'Ana'}], {'a_2026-12':previous}, '2026-12', {}, ['Nome','Salário','Domingos','Feriado','Ignorado','Prêmio sem vínculo'], true);
+  const plan = planPayrollImport(row,previous);
+  assert.deepEqual(plan.unmappedValues,[{index:5,label:'Prêmio sem vínculo',value:'80'}]);
+  assert.equal(plan.invalidSourceValues.holiday,'valor inválido');
+  assert.ok(plan.warnings.some(w=>w.includes('Prêmio sem vínculo')));
+  assert.equal(plan.referencesFromFile.sunday,'days:2');
+  const displayed = payrollReviewFields(payrollFields,plan).map(([key])=>key);
+  for (const key of ['base','inss','fgts','sunday','holiday']) assert.ok(displayed.includes(key));
+  assert.ok(!displayed.includes('absence'));
+});
