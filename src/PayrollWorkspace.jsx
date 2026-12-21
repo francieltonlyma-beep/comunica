@@ -391,7 +391,7 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
     </div>}
     {view === 'team-import' && recordsReady && validMonth && identifiers.ready &&
       <PayrollBatchReview key={company + month} {...{ db, company, companyName, uid, month, records }} employees={codedEmployees}
-        createRubric={catalog.ready ? catalog.create : null} customFields={activeCustomFields} importing onSaving={setBusy} />}
+        createRubric={catalog.ready ? catalog.create : null} customFields={activeCustomFields} historicalCustomFields={customFields} importing onSaving={setBusy} />}
     {view === 'parameters' && canEdit && <PayrollEmployeeParameters key={`${company}:${person}:${month}`}
       {...{ db, company, uid, employee, month, today, salary, hasMidMonthRaise }}
       salaryPlan={getSalaryPlan?.(employee)} initialPreset={presetDraft} onApply={applyEmployeeParameters}

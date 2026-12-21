@@ -2,7 +2,7 @@ import { getFunctions, httpsCallable } from 'firebase/functions';
 import { useEffect, useRef, useState } from 'react';
 import { collection, doc, onSnapshot, runTransaction, serverTimestamp } from 'firebase/firestore';
 import { normalizePayrollFieldLabel } from './payrollFieldFilters.js';
-import { payrollLabelKey } from './payrollImport.js';
+import { rubricNameKey } from './payrollNamedColumns.js';
 import { payrollFields } from './payrollModel.js';
 
 const maxCustomRubrics = 50;
@@ -16,10 +16,10 @@ const customKey = /^custom_(earning|deduction|employer)_[0-9a-f]{32}$/;
 export function normalizeCustomRubricInput(input, fields) {
   const label = normalizePayrollFieldLabel(typeof input.label === 'string' ? input.label : '');
   const { group } = input;
-  const labelKey = payrollLabelKey(label);
+  const labelKey = rubricNameKey(label);
   if (!labelKey || label.length > 80) throw new Error('custom-rubric-label');
   if (!Object.hasOwn(payrollCustomRubricGroups, group)) throw new Error('custom-rubric-group');
-  if ([...payrollFields, ...fields].some(([, name]) => payrollLabelKey(name) === labelKey)) {
+  if ([...payrollFields, ...fields].some(([, name]) => rubricNameKey(name) === labelKey)) {
     throw new Error('custom-rubric-duplicate');
   }
   if (fields.length >= maxCustomRubrics) throw new Error('custom-rubric-limit');

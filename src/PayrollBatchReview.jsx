@@ -20,7 +20,7 @@ const decisionLabel = decision => ({ accepted: 'Diferença aceita', corrected: '
 const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
   byte => byte.toString(16).padStart(2, '0')).join('');
 
-export default function PayrollBatchReview({ db, company, companyName, uid, month, employees, records, importing = false, onSaving, customFields, createRubric, excluded = new Set() }) {
+export default function PayrollBatchReview({ db, company, companyName, uid, month, employees, records, importing = false, onSaving, customFields, historicalCustomFields, createRubric, excluded = new Set() }) {
   const [original, setOriginal] = useState(null);
   const [fileName, setFileName] = useState('');
   const [book, setBook] = useState([]);
@@ -504,7 +504,7 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
       </details>}
       {incomplete && <p role="alert">{errors.join(' · ') || 'Complete as colunas pendentes para continuar.'}</p>}
       <details open ref={mappingRef} className="rounded-lg border p-3"><summary className="cursor-pointer font-semibold">Revisar mapeamento · {signatures.length} {fromPdf ? 'campos vinculados' : 'colunas vinculadas'}</summary>
-        <p className="my-2 text-sm">Cada rubrica começa com o nome lido no arquivo. Escolha o tipo. Para comparar nomes diferentes, use o mesmo nome nos dois arquivos. Referências e observações não entram na soma.</p>
+        <p className="my-2 text-sm">Escolha o tipo e vincule uma rubrica existente ou use o nome do arquivo. Quando há nomes equivalentes, a rubrica padrão tem prioridade; você pode trocar o vínculo. Referências e observações não entram na soma.</p>
         <datalist id={importing ? 'empresa-rubricas' : 'contabilidade-rubricas'}>
           {payrollBatchFields(customFields).map(([id,name]) => <option key={id} value={name} />)}
         </datalist>
@@ -528,6 +528,13 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
               setOverrides({});
               setNote('');
             };
+            const linkable = ['earning','deduction','employer','ref'].includes(type);
+            const compatibleFields = linkable ? payrollBatchFields(customFields).filter(([id,,group]) =>
+              (type === 'ref' ? ['earning','deduction','employer'].includes(group) : type === group) &&
+              (type === 'ref' && !unit || allowed(type === 'ref' ? 'ref:' + unit + ':' + id : id, source?.columns?.[index]))) : [];
+            const explicitField = !spec && compatibleFields.some(([id]) => id === oldField) ? oldField : '';
+            const inferredField = resolved[index]?.startsWith('ref:') ? resolved[index].split(':')[2] : resolved[index];
+            const inferredLabel = compatibleFields.find(([id]) => id === inferredField)?.[1];
             const sample = data.find((row,i) => i > header && row[index] != null && row[index] !== '')?.[index];
             return <div key={index} className="min-w-0 rounded-lg border p-2">
               <span className="block break-words text-sm font-semibold">{label}</span>
@@ -547,10 +554,22 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
                   onChange={e => change(namedKey(type, e.target.value, unit))} />
               </label>}
               {type === 'ref' && <select className={control + ' w-full'} disabled={busy} aria-label={'Unidade de ' + label}
-                value={unit} onChange={e => change(namedKey(type, name, e.target.value))}>
+                value={unit} onChange={e => change(explicitField ? 'ref:' + e.target.value + ':' + explicitField : namedKey(type, name, e.target.value))}>
                 <option disabled value="">Escolha a unidade</option>
                 {Object.entries(payrollReferenceUnits).map(([id,title]) => <option key={id} value={id}>{title}</option>)}
               </select>}
+              {linkable && <label className="block text-xs">Vincular rubrica existente
+                <select className={control + ' w-full text-sm'} disabled={busy || (type === 'ref' && !unit)}
+                  aria-label={'Rubrica existente de ' + label} value={explicitField}
+                  onChange={event => change(event.target.value
+                    ? type === 'ref' ? 'ref:' + unit + ':' + event.target.value : event.target.value
+                    : namedKey(type, name, unit))}>
+                  <option value="">{inferredLabel ? 'Automático: ' + inferredLabel : 'Automático pelo nome'}</option>
+                  {compatibleFields.map(([id, title]) => <option key={id} value={id}>
+                    {id.startsWith('custom_') ? payrollBatchFieldLabel(id, title) : title + ' · Padrão'}
+                  </option>)}
+                </select>
+              </label>}
               {type && !namedTypes.includes(type) && type !== 'ignore' && <select className={control + ' w-full'} disabled={busy}
                 aria-label={'Campo de ' + label} value={activeMapping[index] || ''} onChange={e => change(e.target.value)}>
                 <option disabled value="">Escolha o campo</option>
@@ -578,7 +597,7 @@ export default function PayrollBatchReview({ db, company, companyName, uid, mont
           <p>Confira os nomes antes de cadastrá-los. A folha será gravada em uma etapa separada.</p>
           <button type="button" disabled={busy || !createRubric} className={action} onClick={registerNames}>Cadastrar {additions.length} rubrica(s) e continuar</button>
         </section> : <PayrollBatchImport key={JSON.stringify([fileKey, sheet, header, activeMapping])}
-          {...{ db, company, uid, month, employees, records, entries, header, busy, customFields, names }}
+          {...{ db, company, uid, month, employees, records, entries, header, busy, customFields, historicalCustomFields, names }}
           onSaving={saving => { setBusy(saving); onSaving(saving); }}
           onLink={(index, id) => setOverrides(current => ({ ...current, [index]: id }))} />
         : <>

@@ -1,3 +1,4 @@
+import { rubricNameKey } from './payrollNamedColumns.js';
 import { buildPayrollReferences, formatPayrollReference, readPayrollReference } from './payrollReferences.js';
 import { comparisonValues, excludedTotals, comparePayroll, parsePayrollAmount, payrollLabelKey, payrollTotalFields, suggestPayrollField, suggestPayrollLines } from './payrollImport.js';
 import { emptyPayroll, payrollFields, payrollPaymentFields, payrollPaymentTotals, payrollRevisionChanges, payrollTotals, validPayroll } from './payrollModel.js';
@@ -274,7 +275,7 @@ export function buildBatch(rows, columns, employees, records, month, overrides, 
   return entries;
 }
 
-export function planPayrollImport(entry, previous, edits = {}, customFields) {
+export function planPayrollImport(entry, previous, edits = {}, customFields, historicalCustomFields = customFields) {
   const custom = definedCustomFields(customFields);
   const fieldLabels = new Map(payrollBatchFields(custom).map(([key, label]) => [key, payrollBatchFieldLabel(key, label)]));
   const pendingFields = new Set((entry.invalidFields ?? []).filter(key => fieldLabels.has(key)));
@@ -298,6 +299,15 @@ export function planPayrollImport(entry, previous, edits = {}, customFields) {
 
   const priorValues = previous?.removed ? null : previous?.values;
   const values = { ...emptyPayroll, ...priorValues, ...fields };
+  // A new import must not double a salary or another equivalent rubric already
+  // present in the same period under a legacy/custom identifier.
+  const allFields = payrollBatchFields(historicalCustomFields);
+  const equivalentAmounts = allFields.filter(([key, label, group]) => Object.hasOwn(fields, key) &&
+    ['earning', 'deduction', 'employer'].includes(group) && Number(values[key]) !== 0 &&
+    allFields.some(([other, title, otherGroup]) => other !== key && otherGroup === group &&
+      rubricNameKey(title) === rubricNameKey(label) && Number(values[other] || 0) !== 0));
+  const duplicateAmounts = equivalentAmounts.filter(([key]) => Number(priorValues?.[key] || 0) === 0);
+  const existingEquivalentAmounts = equivalentAmounts.filter(([key]) => Number(priorValues?.[key] || 0) !== 0);
   const calculated = payrollTotals(values);
   const changes = payrollRevisionChanges(priorValues ?? emptyPayroll, values, custom);
   const totalsDifferences = payrollTotalFields.flatMap(([key, label]) => {
@@ -306,6 +316,7 @@ export function planPayrollImport(entry, previous, edits = {}, customFields) {
     return received == null || received === projected ? [] : [{ key, label, received, projected, difference: projected - received }];
   });
   const warnings = [...pendingFields].map(key => fieldLabels.get(key) + ': valor pendente de revisão');
+  for (const [, label] of existingEquivalentAmounts) warnings.push(label + ': já existe outra rubrica equivalente com valor nesta competência. Confira os totais.');
   for (const total of totalsDifferences) warnings.push(`${total.label}: divergência com o arquivo`);
   if (Object.keys(fields).some(key => paymentColumnKeys.has(key))) {
     for (const part of payrollPaymentTotals(values).sections) {
@@ -322,6 +333,7 @@ export function planPayrollImport(entry, previous, edits = {}, customFields) {
   if (entry.wrongPeriod) blocked = 'Competência da linha diferente ou ausente';
   else if (!entry.employee) blocked = 'Vínculo do colaborador pendente';
   else if (entry.duplicateEmployee) blocked = 'Colaborador em mais de uma linha';
+  else if (duplicateAmounts.length) blocked = 'Rubricas equivalentes com valores na mesma competência: ' + duplicateAmounts.map(([,label]) => label).join(', ') + '. Revise o vínculo ou corrija a apuração existente antes de gravar.';
   else if (entry.mappingErrors?.length) blocked = entry.mappingErrors.join(' · ');
   else if (note.length > 1500) blocked = 'Observações excedem 1.500 caracteres';
   else if (!validPayroll(values)) blocked = 'Valor fora do limite de uma rubrica';
