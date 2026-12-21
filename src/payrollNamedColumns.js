@@ -13,7 +13,7 @@ export function namedParts(key) {
   return null;
 }
 
-const normalize = name => payrollLabelKey(cleanHeading(name).replace(/^(?!13\s)\d+\s+(?=[a-zÀ-ÿ])/i, ''))
+export const rubricNameKey = name => payrollLabelKey(cleanHeading(name).replace(/^(?!13\s)\d+\s+(?=[a-zÀ-ÿ])/i, ''))
   .replace(/^13o? /, '13 ');
 const equivalents = new Map([
   ['13 salario valor bruto', 'thirteenthPay'], ['13 salario integral', 'thirteenthPay'],
@@ -30,7 +30,7 @@ export function resolveNames(mapping, fields, importing) {
     if (!spec) return key;
     const { type, label, unit } = spec;
     const name = cleanHeading(label);
-    const token = normalize(name);
+    const token = rubricNameKey(name);
     const fail = message => {
       errors.push('Coluna ' + (index + 1) + ' · ' + message);
       return '';
@@ -39,14 +39,16 @@ export function resolveNames(mapping, fields, importing) {
     if (type === 'note' || type === 'description') return type;
     if (type === 'ref' && !Object.hasOwn(payrollReferenceUnits, unit)) return fail('Escolha a unidade da referência.');
     const all = [...fields, ...additions];
-    const matches = all.filter(([, title]) => normalize(title) === token);
+    const matches = all.filter(([, title]) => rubricNameKey(title) === token);
     const candidates = matches.length ? matches : all.filter(([id]) => id === equivalents.get(token));
     const compatible = candidates.filter(([, , group]) => type === 'ref'
       ? ['earning', 'deduction', 'employer'].includes(group) : type === group);
-    if (compatible.length > 1 || (importing && candidates.length && !compatible.length)) {
-      return fail(name + ' · Confira o nome e o tipo. Há conflito com o cadastro.');
+    const standard = compatible.filter(([id]) => !id.startsWith('custom_'));
+    const preferred = standard.length === 1 ? standard[0] : compatible.length === 1 ? compatible[0] : null;
+    if ((compatible.length > 1 && !preferred) || (importing && candidates.length && !compatible.length)) {
+      return fail(name + ' · Há mais de uma rubrica compatível ou o tipo é diferente do cadastro. Selecione a rubrica existente ou ajuste o tipo.');
     }
-    let id = compatible[0]?.[0];
+    let id = preferred?.[0];
     if (!id) {
       const group = type === 'ref' ? 'earning' : type;
       // Identificador temporário apenas para cálculo da prévia. Nunca gravar na folha.
