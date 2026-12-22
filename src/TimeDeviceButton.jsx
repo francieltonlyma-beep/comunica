@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
-import { Fingerprint } from 'lucide-react';
+import { Fingerprint, ScanFace } from 'lucide-react';
 import { httpsCallable } from 'firebase/functions';
 import { getPunchPosition } from './timePunchLocation.js';
 
@@ -46,7 +46,7 @@ export default function TimeDeviceButton({ functionsClient, company, busy, save,
       });
       const { data } = await call({ company, action: 'finish', response,
         ...(position && { position }), ...(registration && { recordRegistration: true }) });
-      return data.locationError || onPunch(data.punchType);
+      return data.locationError || (data.recordId ? onPunch(data) : 'Chave cadastrada, sem nova batida.');
     }, '');
   }
 
@@ -54,6 +54,10 @@ export default function TimeDeviceButton({ functionsClient, company, busy, save,
     <button type="button" className={`${primary} mx-auto block min-h-16 w-full max-w-sm rounded-2xl text-lg shadow-md`}
       disabled={busy || !available} onClick={prepare}>{busy ? 'Processando…' : 'Bater ponto'}</button>
     {available === false && <p className="text-xs text-slate-600">O desbloqueio do aparelho está indisponível neste navegador. Use um navegador compatível ou registre por contingência.</p>}
+    {available && <div className="flex items-center justify-center gap-2 text-xs text-slate-600">
+      <ScanFace size={18} aria-hidden="true" className="shrink-0 text-blue-600" />
+      <p>Rosto, digital ou código do aparelho, conforme sua configuração. Nenhuma foto é enviada.</p>
+    </div>}
     {available && <button type="button" className="text-xs underline" disabled={busy} onClick={() => {
       if (!window.confirm('Desvincular sua chave de ponto neste endereço? No próximo registro, você vai cadastrar outra.')) return;
       void save(() => call({ company, action: 'revoke' }), 'Chave desvinculada do ponto.');
@@ -64,7 +68,7 @@ export default function TimeDeviceButton({ functionsClient, company, busy, save,
       {children}
       <p className="my-3 text-sm text-slate-600">{preparation?.mode === 'register'
         ? 'No primeiro uso, cadastre a chave de ponto apenas em seu aparelho pessoal, usando o desbloqueio do próprio dispositivo.'
-        : 'Confirme com a digital, o rosto ou o código de desbloqueio do aparelho.'} O Comunica recebe a confirmação do aparelho, não sua imagem facial ou digital. A batida também verifica sua localização.</p>
+        : 'Se o aparelho oferecer reconhecimento facial para autenticação, use seu rosto. Ele também pode solicitar digital ou código de desbloqueio.'} O Comunica recebe a confirmação do aparelho, não sua imagem facial ou digital. A batida também verifica sua localização.</p>
       <div className="grid gap-2">
         <button type="button" className={primary} disabled={busy || !preparation} onClick={verify}>{preparation ? 'Confirmar no aparelho' : 'Preparando verificação…'}</button>
         <button type="button" className="min-h-11 rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold" onClick={() => dialog.current?.close()}>Cancelar</button>
