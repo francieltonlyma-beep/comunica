@@ -9555,7 +9555,7 @@ const notificationsToShow = [...notificationItems]
       onAssessment={() => handleGenerateCareerAssessment(application)} onAcknowledge={() => acknowledgeCareerUpdate(application)}
       onExtend={() => handleExtendCareerRetention(application)}
       onInterviewReview={currentUser.isAdmin || currentUser.isDeveloper || effectiveAccessProfile.canEdit !== false ? assessment => saveInterviewReview(application, assessment) : undefined}
-      internalReview={inProfile && dbUser && canOpenCareers ? <CareerReviewSharing canShare={canEditCareerInterview} key={activeCompany.id + ':' + application.id} functionsClient={functionsClient} companyId={activeCompany.id} applicationId={application.id} employees={employeesList.filter(employee => employee.id !== currentUser.id && !isInactiveEmployee(employee, todayStr))} expired={applicationRetentionMs(application) <= careerNow} /> : null}
+      internalReview={inProfile && dbUser && canOpenCareers ? <CareerReviewSharing canShare={canEditCareerInterview} key={activeCompany.id + ':' + application.id} functionsClient={functionsClient} companyId={activeCompany.id} applicationId={application.id} employees={employeesList.filter(employee => employee.id !== currentUser?.id && !isInactiveEmployee(employee, todayStr))} expired={applicationRetentionMs(application) <= careerNow} /> : null}
       stageAge={careerStageAge(application, careerNow)}
       onStageChange={canEditCareerInterview ? (original, status, stageNote) => saveCareerStage(original, {status}, {stageNote}) : undefined}
       onAdmission={canPrepareAdmission ? () => prepareHiredAdmission(application) : undefined}
