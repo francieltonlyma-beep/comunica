@@ -111,3 +111,19 @@ test('declaração no meio do turno divide a duração sem duplicar horas', () =
   assert.equal(day.justified, 120);
   assert.equal(day.balance, 0);
 });
+
+test('marca de contingência preserva horas originais e é sinalizada para revisão', () => {
+  const [day] = buildPointDays({
+    ...monthSettings,
+    schedules: [dayShift('2026-11-10')],
+    rows: [
+      mark('2026-11-10T08:00', 'entry', { verification: 'contingency', contingencyReason: 'device' }),
+      mark('2026-11-10T17:00', 'exit', { verification: 'webauthn' }),
+    ],
+  });
+  assert.equal(day.worked, 540);
+  assert.equal(day.confirmed, 2);
+  assert.equal(day.differenceReady, true);
+  assert.deepEqual(day.issues, ['contingency']);
+  assert.equal(day.records.find(row => row.punchType === 'entry').verification, 'contingency');
+});

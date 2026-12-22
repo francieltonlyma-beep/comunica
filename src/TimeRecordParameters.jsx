@@ -21,7 +21,7 @@ export default function TimeRecordParameters({ policy, busy, onSave }) {
       </label>
     </div>
     <label className="flex items-start gap-2"><input className="mt-1" type="checkbox" checked={deviceVerification} onChange={event => setDevice(event.target.checked)} />
-      <span>Exigir biometria ou desbloqueio do aparelho<small className="block">O aparelho solicita digital, rosto ou código de desbloqueio, conforme a configuração do colaborador.</small></span>
+      <span>Usar verificação pelo aparelho na batida padrão<small className="block">O aparelho solicita digital, rosto ou código de desbloqueio, conforme sua configuração. O Comunica não recebe fotos nem modelos biométricos. O registro por contingência permanece disponível e sinalizado ao RH.</small></span>
     </label>
     <button disabled={busy || !changed} className="rounded-lg bg-blue-700 px-4 py-2 font-semibold text-white disabled:opacity-50">Salvar parâmetros</button>
   </form>;

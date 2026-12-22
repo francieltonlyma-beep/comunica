@@ -48,3 +48,51 @@ test('accepts company profiles created with legacy or current department fields'
   deepEqual(punchAreaDepartments({ dept: 'a', department: 'b', depts: ['a', 'c'], departments: ['b', 'd', 'x/y', ''] }), ['a', 'b', 'c', 'd']);
   deepEqual(punchAreaDepartments({}), []);
 });
+
+test('contingency records original server-time punch once and cannot be represented as verified', async () => {
+  const { timeDevice } = require('../lib/timeDevice.js');
+  const { rejects, equal, ok } = require('node:assert/strict');
+  const root = 'artifacts/comunica-salvador/public/data/companies/demo';
+  const documents = new Map([
+    [root, {}], [root + '/users/person', {}], [root + '/timePilot/config', {enabled: true}],
+    [root + '/timePilot/parameters', {deviceVerification: true}],
+  ]);
+  const ref = path => ({
+    path, id: path.split('/').at(-1),
+    doc: id => ref(path + '/' + id), collection: name => ref(path + '/' + name),
+    where: () => ref(path), orderBy: () => ({...ref(path), query: true}),
+  });
+  const snapshot = reference => ({
+    exists: documents.has(reference.path), get: key => documents.get(reference.path)?.[key],
+    data: () => documents.get(reference.path), docs: [],
+  });
+  const tx = {
+    getAll: async (...refs) => refs.map(snapshot),
+    get: async reference => snapshot(reference),
+    set: (reference, data) => documents.set(reference.path, data),
+    create: (reference, data) => {
+      ok(!documents.has(reference.path));
+      documents.set(reference.path, data);
+    },
+  };
+  const db = { doc: ref, collection: ref, runTransaction: fn => fn(tx) };
+  const request = {
+    auth: { uid: 'person', token: { companyId: 'demo' } },
+    rawRequest: { get: () => 'https://comunica-info.web.app' },
+    data: { company: 'demo', action: 'contingency', reason: 'device', requestId: 'a'.repeat(20),
+      verification: 'webauthn', position: { latitude: 42, longitude: 42 } },
+  };
+  await rejects(timeDevice(db, {...request, data: {...request.data, action: 'record'}}), /Confirme a biometria/);
+  await rejects(timeDevice(db, {...request, data: {...request.data, reason: 'arbitrary text'}}), /motivo da contingência/);
+  await rejects(timeDevice(db, {...request, data: {...request.data, company: 'foreign'}}), /conta da empresa/);
+  const result = await timeDevice(db, request);
+  equal(result.contingency, true);
+  equal(result.punchType, 'entry');
+  const row = documents.get(root + '/timePilotUsers/person/records/' + request.data.requestId);
+  equal(row.verification, 'contingency');
+  equal(row.contingencyReason, 'device');
+  ok(row.createdAt && row.occurredAt);
+  equal(row.position, undefined);
+  equal(row.status, undefined);
+  deepEqual(await timeDevice(db, request), result);
+});
