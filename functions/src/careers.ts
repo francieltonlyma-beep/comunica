@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {getFirestore, FieldPath, FieldValue, Timestamp} from 'firebase-admin/firestore';
 import {getStorage} from 'firebase-admin/storage';
 import {getAuth} from 'firebase-admin/auth';
@@ -297,6 +298,7 @@ export async function deleteCandidateAccount(identity?: CandidateIdentity) {
   });
   batch.delete(getFirestore().collection('_candidateProfiles').doc(candidate.uid));
   await batch.commit();
+  await Promise.all(applications.docs.map(document => deleteInternalReviews(document.ref.parent.parent?.id || '', document.id)));
   await getAuth().deleteUser(candidate.uid);
   return {deleted: true};
 }
@@ -344,6 +346,7 @@ export async function purgeExpiredApplications(identity: CandidateIdentity | und
     batch.delete(getFirestore().collection('_candidateUploadLimits').doc(`${companyId}_${vacancyId}_${candidateUid}`));
   });
   await batch.commit();
+  await Promise.all(expired.docs.map(document => deleteInternalReviews(companyId, document.id)));
   return {deleted: expired.size, hasMore: expired.size === 100};
 }
 
@@ -414,6 +417,139 @@ export async function uploadCandidateResume(identity: CandidateIdentity | undefi
   return {uploaded: true, fileName};
 }
 
+
+const internalReviewCollection = (companyId: string) => tenant(companyId).collection('careerInternalEvaluations');
+const reviewKey = (applicationId: string, reviewerId: string) => createHash('sha256').update(JSON.stringify([applicationId, reviewerId])).digest('hex');
+const activeCareerEmployee = (profile: FirebaseFirestore.DocumentData | undefined) =>
+  Boolean(profile && profile.disabled !== true && profile.active !== false &&
+    !(profile.terminationDate && profile.terminationDate <= careerDateInBrazil()));
+const careerReviewAvailable = (data: FirebaseFirestore.DocumentData | undefined) =>
+  Boolean(data && (Number(data.retentionUntil) || (data.createdAt?.toMillis?.() || Date.now()) + RETENTION_MS) > Date.now());
+
+async function verifyCareerReviewMember(identity: CandidateIdentity | undefined, companyId: string) {
+  const token = (identity as CandidateIdentity & {token?: Record<string, unknown>})?.token || {};
+  if (!identity?.uid || token.companyId !== companyId || token.isDeveloper === true || identity.uid === SUPPORT_UID)
+    throw new HttpsError('permission-denied', 'Acesso restrito ao colaborador da empresa.');
+  const [company, profile] = await Promise.all([tenant(companyId).get(), tenant(companyId).collection('users').doc(identity.uid).get()]);
+  if (!company.exists || company.data()?.codeBlocked === true || Number(company.data()?.demoExpiresAt || Infinity) <= Date.now() || !activeCareerEmployee(profile.data()))
+    throw new HttpsError('permission-denied', 'Vínculo inativo.');
+  return identity.uid;
+}
+
+async function verifyCareerReviewManager(identity: CandidateIdentity | undefined, companyId: string, edit: boolean) {
+  const manager = await verifyCompanyRecruiter(identity, companyId);
+  if (manager.uid === SUPPORT_UID) return manager.uid;
+  await verifyCareerReviewMember(identity, companyId);
+  const profile = (await tenant(companyId).collection('users').doc(manager.uid).get()).data() || {};
+  if (profile.isAdmin !== true && (profile.permissions?.tabs?.careers === false || (edit && profile.permissions?.canEdit === false)))
+    throw new HttpsError('permission-denied', 'Sem permissão para esta ação.');
+  return manager.uid;
+}
+
+export function validateCareerInternalReview(input: Record<string, unknown>) {
+  const opinion = cleanText(input.opinion, 30);
+  const nextAction = cleanText(input.nextAction, 30);
+  const observation = cleanText(input.observation, 2001);
+  const scheduledFor = cleanText(input.scheduledFor, 20);
+  if (!['interested', 'not_interested', 'uncertain'].includes(opinion) ||
+    !['none', 'test', 'interview', 'other'].includes(nextAction) || !observation || observation.length > 2000 ||
+    (['test', 'interview'].includes(nextAction) && !scheduledFor) ||
+    (scheduledFor && (!['test', 'interview'].includes(nextAction) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(scheduledFor) || !Number.isFinite(Date.parse(scheduledFor + '-03:00')))))
+    throw new HttpsError('invalid-argument', 'Informe o parecer, observação e, quando necessário, data e hora.');
+  return {opinion, nextAction, observation, scheduledFor};
+}
+
+// Server-only collection: no direct access to applications or evaluations is
+// granted to reviewers. Every operation checks the authenticated tenant.
+export async function careerInternalReview(identity: CandidateIdentity | undefined, input: Record<string, unknown>) {
+  const companyId = cleanText(input.companyId, 100);
+  if (!validId(companyId)) throw new HttpsError('invalid-argument', 'Empresa inválida.');
+  const action = input.action;
+  const applicationId = cleanText(input.applicationId, 220);
+  const reviews = internalReviewCollection(companyId);
+  const applications = tenant(companyId).collection('applications');
+  if (action === 'share' || action === 'listApplication' || action === 'revoke') {
+    const uid = await verifyCareerReviewManager(identity, companyId, action !== 'listApplication');
+    if (!validId(applicationId)) throw new HttpsError('invalid-argument', 'Candidatura inválida.');
+    const appRef = applications.doc(applicationId);
+    if (action === 'listApplication') {
+      if (!(await appRef.get()).exists) throw new HttpsError('not-found', 'Candidatura não encontrada.');
+      const result = await reviews.where('applicationId', '==', applicationId).get();
+      return {reviews: result.docs.map(doc => ({...doc.data(), id: doc.id}))};
+    }
+    if (action === 'share') {
+      const reviewerIds = Array.isArray(input.reviewerIds) ? [...new Set(input.reviewerIds.map(v => cleanText(v, 240)))] : [];
+      if (!reviewerIds.length || reviewerIds.length > 20 || reviewerIds.some(id => !validId(id) || id === uid || id === SUPPORT_UID))
+        throw new HttpsError('invalid-argument', 'Selecione de 1 a 20 outros colaboradores.');
+      await getFirestore().runTransaction(async tx => {
+        const app = await tx.get(appRef);
+        if (!careerReviewAvailable(app.data())) throw new HttpsError('failed-precondition', 'Currículo indisponível ou vencido.');
+        const refs = reviewerIds.map(id => reviews.doc(reviewKey(applicationId, id)));
+        const profiles = await Promise.all(reviewerIds.map(id => tx.get(tenant(companyId).collection('users').doc(id))));
+        const existing = await Promise.all(refs.map(ref => tx.get(ref)));
+        if (profiles.some(profile => !activeCareerEmployee(profile.data()))) throw new HttpsError('failed-precondition', 'Um dos colaboradores está inativo.');
+        const now = Date.now();
+        for (let i = 0; i < refs.length; i++) {
+          if (existing[i].exists && existing[i].data()?.revoked !== true) continue;
+          tx.set(refs[i], {applicationId, reviewerId: reviewerIds[i], reviewerName: cleanText(profiles[i].data()?.name, 200),
+            sharedBy: uid, sharedAt: now, revoked: false, history: existing[i].data()?.history || []});
+        }
+      });
+      return {ok: true};
+    }
+    const reviewId = cleanText(input.reviewId, 100);
+    if (!validId(reviewId)) throw new HttpsError('invalid-argument', 'Avaliação inválida.');
+    await getFirestore().runTransaction(async tx => {
+      const ref = reviews.doc(reviewId);
+      const review = (await tx.get(ref)).data();
+      if (!review || review.applicationId !== applicationId) throw new HttpsError('not-found', 'Avaliação não encontrada.');
+      tx.update(ref, {revoked: true});
+    });
+    return {ok: true};
+  }
+  const uid = await verifyCareerReviewMember(identity, companyId);
+  if (action === 'listAssigned') {
+    const docs = await reviews.where('reviewerId', '==', uid).get();
+    const result = await Promise.all(docs.docs.filter(doc => doc.data().revoked !== true).map(async doc => {
+      const review = doc.data();
+      const app = (await applications.doc(review.applicationId).get()).data();
+      return careerReviewAvailable(app) && app
+        ? {...review, id: doc.id, candidateName: app.name || 'Candidato', vacancyTitle: app.vacancyTitle || 'Banco de talentos'}
+        : null;
+    }));
+    return {reviews: result.filter(Boolean)};
+  }
+  if (action !== 'respond' && action !== 'download') throw new HttpsError('invalid-argument', 'Ação inválida.');
+  const reviewId = cleanText(input.reviewId, 100);
+  if (!validId(reviewId)) throw new HttpsError('invalid-argument', 'Avaliação inválida.');
+  const ref = reviews.doc(reviewId);
+  if (action === 'respond') {
+    const response = validateCareerInternalReview(input);
+    await getFirestore().runTransaction(async tx => {
+      const review = (await tx.get(ref)).data();
+      if (!review || review.reviewerId !== uid || review.revoked === true) throw new HttpsError('permission-denied', 'Avaliação não compartilhada com você.');
+      const app = (await tx.get(applications.doc(review.applicationId))).data();
+      if (!careerReviewAvailable(app)) throw new HttpsError('failed-precondition', 'Currículo indisponível ou vencido.');
+      const history = Array.isArray(review.history) ? review.history : [];
+      if (history.length >= 50) throw new HttpsError('resource-exhausted', 'Limite de 50 pareceres por avaliação atingido.');
+      tx.update(ref, {history: [...history, {...response, recordedAt: Date.now()}]});
+    });
+    return {ok: true};
+  }
+  const review = (await ref.get()).data();
+  if (!review || review.reviewerId !== uid || review.revoked === true) throw new HttpsError('permission-denied', 'Currículo não compartilhado com você.');
+  const app = (await applications.doc(review.applicationId).get()).data();
+  if (!careerReviewAvailable(app) || !app) throw new HttpsError('failed-precondition', 'Currículo indisponível ou vencido.');
+  return readCareerResume(companyId, app);
+}
+
+async function deleteInternalReviews(companyId: string, applicationId: string) {
+  const docs = await internalReviewCollection(companyId).where('applicationId', '==', applicationId).get();
+  const writer = getFirestore().bulkWriter();
+  const deletions = docs.docs.map(doc => writer.delete(doc.ref));
+  await Promise.all([writer.close(), ...deletions]);
+}
+
 export async function downloadCandidateResume(identity: CandidateIdentity | undefined, input: Record<string, unknown>) {
   if (!identity?.uid) throw new HttpsError('unauthenticated', 'Entre novamente.');
   const companyId = cleanText(input.companyId, 100);
@@ -427,6 +563,10 @@ export async function downloadCandidateResume(identity: CandidateIdentity | unde
   const profileData = adminProfile.data() || {};
   const isCompanyRecruiter = token.companyId === companyId && adminProfile.exists && ((token.isAdmin === true && profileData.isAdmin === true) || isHumanResourcesProfile(profileData));
   if (!isCompanyRecruiter && data.candidateUid !== identity.uid) throw new HttpsError('permission-denied', 'Acesso não autorizado ao currículo.');
+  return readCareerResume(companyId, data);
+}
+
+async function readCareerResume(companyId: string, data: FirebaseFirestore.DocumentData) {
   const path = cleanText(data.resumePath, 500);
   if (!path.startsWith(`career-resumes/${companyId}/${data.vacancyId}/${data.candidateUid}/`)) {
     throw new HttpsError('failed-precondition', 'Arquivo indisponível.');

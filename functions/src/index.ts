@@ -25,7 +25,7 @@ import {archiveEmployeeCard, employeeHistoryDossier, removeEmployeeAccess} from 
 import {SUPPORT_UID, verifyPlatformSupport} from './platformSupport';
 import {registerPlatformPushToken, getSupportNotificationTokens} from './platformSupportPush';
 import {listAccessibleDocuments} from './documents';
-import {listPublicVacancies, saveCandidateProfile, getCandidateApplication, getCandidateProfile, withdrawCandidateApplication, deleteCandidateAccount, extendApplicationRetention, purgeExpiredApplications, initializeApplicationRetention, submitApplication, uploadCandidateResume, downloadCandidateResume, refreshCandidateFit, isHumanResourcesProfile} from './careers';
+import {listPublicVacancies, saveCandidateProfile, getCandidateApplication, getCandidateProfile, withdrawCandidateApplication, deleteCandidateAccount, extendApplicationRetention, purgeExpiredApplications, initializeApplicationRetention, submitApplication, uploadCandidateResume, downloadCandidateResume, refreshCandidateFit, isHumanResourcesProfile, careerInternalReview} from './careers';
 import {randomUUID} from 'node:crypto';
 import {getPublicCompany, submitPublicReport, getPublicReportStatus, listPrivateReports, updatePrivateReport, deletePrivateReport, deleteConfirmedTestReport} from './whistleblowing';
 import {managePlatformLab} from './platformLab';
@@ -126,6 +126,9 @@ export const uploadCareerResume = onCall({invoker: 'public', maxInstances: 2}, a
 
 export const downloadCareerResume = onCall({invoker: 'public', maxInstances: 2}, async request =>
   downloadCandidateResume(careerIdentity(request.auth), request.data || {}));
+
+export const manageCareerInternalReview = onCall({invoker: 'public', maxInstances: 5}, async request =>
+  careerInternalReview(careerIdentity(request.auth), request.data || {}));
 
 export const refreshCareerFit = onCall({invoker: 'public', maxInstances: 2}, async request =>
   refreshCandidateFit(careerIdentity(request.auth), request.data || {}));
