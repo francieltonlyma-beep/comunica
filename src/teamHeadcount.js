@@ -1,5 +1,12 @@
 import { isCareerVacancyOpen } from '../functions/src/careerVacancyAvailability.mjs';
-import { getRoleDepts, resolveEmployeeRole } from './roleCatalog.js';
+import { getRoleDepts, isActiveRole, resolveEmployeeRole } from './roleCatalog.js';
+
+// Keep employees employed in other HR views; exclude known inactive role links
+// only from the position planning view. Unresolved links remain visible.
+export function employeeInRoleHeadcount(employee, roles) {
+  const role = resolveEmployeeRole(employee, roles);
+  return !role || isActiveRole(role);
+}
 
 export function teamHeadcount({ activeEmployees, departmentsList, rolesList, vacanciesList, getUserDepts, employeeStatusDay, mgmtSectorFilter }) {
   const headcountKey = (roleId, departmentId) => `${roleId}:${departmentId}`;
@@ -7,7 +14,7 @@ export function teamHeadcount({ activeEmployees, departmentsList, rolesList, vac
   const openVacanciesByPlacement = new Map();
   for (const employee of activeEmployees) {
     const role = resolveEmployeeRole(employee, rolesList);
-    if (!role) continue;
+    if (!isActiveRole(role)) continue;
     for (const departmentId of new Set(getUserDepts(employee))) {
       const key = headcountKey(role.id, departmentId);
       const occupants = occupantsByRoleAndSector.get(key) || [];
@@ -25,7 +32,7 @@ export function teamHeadcount({ activeEmployees, departmentsList, rolesList, vac
   const headcountRows = departmentsList
     .filter(department => mgmtSectorFilter === 'all' || department.id === mgmtSectorFilter)
     .flatMap(department => rolesList
-      .filter(role => !role.mergedIntoRoleId && getRoleDepts(role).includes(department.id))
+      .filter(role => isActiveRole(role) && getRoleDepts(role).includes(department.id))
       .map(role => {
         const key = headcountKey(role.id || role.name, department.id);
         const occupants = occupantsByRoleAndSector.get(key) || [];

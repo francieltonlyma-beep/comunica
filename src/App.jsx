@@ -6,7 +6,7 @@ import { PeopleFlow, PeopleSearch, HiredList } from './PeopleFlow.jsx';
 import './TeamManagement.css';
 import TeamHeadcount from './TeamHeadcount.jsx';
 import TeamOverview from './TeamOverview.jsx';
-import { teamHeadcount } from './teamHeadcount.js';
+import { teamHeadcount, employeeInRoleHeadcount } from './teamHeadcount.js';
 import TeamManagementNavigation from './TeamManagementNavigation.jsx';
 import { coverageDayFocus } from './scheduleDayFocus.js';
 import { confirmedDailyPresence } from './scheduleDailyPresence.js';
@@ -34,7 +34,7 @@ import { pointDepartments } from './timePunchLocation.js';
 import ConversationInvites from './ConversationInvites.jsx';
 import React, { Suspense, lazy, useState, useMemo, useEffect, useEffectEvent, useRef, useCallback } from 'react';
 const ScheduleConfigurationAudit = lazy(() => import('./ScheduleConfigurationAudit.jsx'));
-import { employeeRoleOptions, getRoleDepts, getRoleDeletionUsers, getRoleUsers, matchingRoles, mergeRoleFields, resolveEmployeeRole, roleNameKey, roleSalaryRemovalBlocked } from './roleCatalog.js';
+import { employeeRoleOptions, getRoleDepts, getRoleDeletionUsers, getRoleUsers, isActiveRole, matchingRoles, mergeRoleFields, resolveEmployeeRole, roleNameKey, roleSalaryRemovalBlocked } from './roleCatalog.js';
 import { useCompanyEmployees } from './useCompanyEmployees.js';
 import { useDialogFocus } from './useDialogFocus.js';
 import { loginErrorMessage } from './loginError';
@@ -1432,6 +1432,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
   const [newRoleDescription, setNewRoleDescription] = useState('');
   const [roleSearch, setRoleSearch] = useState('');
   const [roleSectorFilter, setRoleSectorFilter] = useState('');
+  const [roleStatusFilter, setRoleStatusFilter] = useState('all');
   const [editingRoleId, setEditingRoleId] = useState(null);
   const roleSaveInFlight = useRef(false);
   const [savingRole, setSavingRole] = useState(false);
@@ -4052,6 +4053,10 @@ const getStatusEmTempoReal = (colaborador) => {
     }
     const selectedRole = rolesList.find(role => role.id === newVacancy.roleId);
     const changedPlacement = !newVacancy.editId || newVacancy.sectorId !== newVacancy.originalSectorId || newVacancy.roleId !== newVacancy.originalRoleId;
+    if (changedPlacement && newVacancy.roleId && !isActiveRole(selectedRole)) {
+      triggerNotification('Reative o cargo antes de vincular uma nova vaga.', 'error');
+      return;
+    }
     if (changedPlacement && newVacancy.sectorId && (!departmentsList.some(department => department.id === newVacancy.sectorId)
       || (newVacancy.roleId && !getRoleDepts(selectedRole).includes(newVacancy.sectorId)))) {
       triggerNotification('Selecione um setor vinculado ao cargo para esta vaga.', 'error');
@@ -6259,6 +6264,30 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
     }
   };
 
+  const handleRoleActiveChange = async (role) => {
+    if (!currentUser?.isAdmin || !role || role.mergedIntoRoleId || roleSaveInFlight.current) return;
+    const active = !isActiveRole(role);
+    if (!window.confirm(active ? `Reativar "${role.name}" e voltar a considerá-lo no quadro?` : `Inativar "${role.name}"? O cargo e seus vínculos serão preservados, mas não entrarão no quadro de cargos ativos.`)) return;
+    roleSaveInFlight.current = true;
+    setSavingRole(true);
+    try {
+      const ref = doc(getTenantCollection('roles'), role.id);
+      await runTransaction(db, async transaction => {
+        const latest = (await transaction.get(ref)).data();
+        if (!latest || latest.mergedIntoRoleId || isActiveRole(latest) !== isActiveRole(role)) throw new Error('O cargo foi alterado. Atualize a lista e tente novamente.');
+        transaction.update(ref, { active });
+      });
+      setRolesList(previous => previous.map(item => item.id === role.id ? { ...item, active } : item));
+      void recordAuditEvent({ action: 'record.updated', collectionName: 'roles', documentId: role.id, fields: ['active'] });
+      triggerNotification(active ? 'Cargo reativado e incluído no quadro.' : 'Cargo inativado e retirado do quadro.');
+    } catch (error) {
+      triggerNotification(error?.code ? 'Não foi possível alterar a situação do cargo.' : error?.message || 'Não foi possível alterar a situação do cargo.', 'error');
+    } finally {
+      roleSaveInFlight.current = false;
+      setSavingRole(false);
+    }
+  };
+
   const handleDeleteRole = async (role) => {
     if (!currentUser?.isAdmin || roleSaveInFlight.current) return;
     roleSaveInFlight.current = true;
@@ -8377,14 +8406,15 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
   const visibleRoles = activeTab === 'management' && mgmtSubTab === 'roles'
     ? rolesList.map((role, idx) => ({ role, idx, roleDepartments: getRoleDepts(role) }))
       .filter(({ role, roleDepartments }) => normalizedText(role.name).includes(roleSearchTerm)
-        && (!roleSectorFilter || roleDepartments.includes(roleSectorFilter)))
+        && (!roleSectorFilter || roleDepartments.includes(roleSectorFilter))
+        && (roleStatusFilter === 'all' || (roleStatusFilter === 'active' ? isActiveRole(role) : !isActiveRole(role) && !role.mergedIntoRoleId)))
       .sort((a, b) => a.role.name.localeCompare(b.role.name, 'pt-BR', { sensitivity: 'base', numeric: true }))
     : [];
   const { headcountRows, headcountMetrics } = activeTab === 'management' && managementView === 'headcount'
     ? teamHeadcount({activeEmployees, departmentsList, rolesList, vacanciesList, getUserDepts, employeeStatusDay, mgmtSectorFilter})
     : EMPTY_HEADCOUNT;
-  const headcountVisibleEmployees = activeEmployees.filter(user =>
-    mgmtSectorFilter === 'all' || getUserDepts(user).includes(mgmtSectorFilter));
+  const headcountVisibleEmployees = activeEmployees.filter(user => employeeInRoleHeadcount(user, rolesList) &&
+    (mgmtSectorFilter === 'all' || getUserDepts(user).includes(mgmtSectorFilter)));
   const uniqueRoles = [...new Set(employeesList.map(u => u.role).filter(Boolean))];
   const roleCounts = uniqueRoles.map(role => ({ name: role, count: employeesList.filter(u => u.role === role).length }));
   const uniqueProdGroups = [...new Set(employeesList.map(u => u.prodGroup).filter(Boolean))];
@@ -11113,7 +11143,7 @@ const notificationsToShow = [...notificationItems]
               <DayTools key={JSON.stringify([activeCompany?.id,currentUser.id])} demo={isDemoWorkspace}
                 tour={()=>setActiveTutorial('platform')}
                 setup={currentUser.isAdmin && canOpenModule('management') ? [
-                  ['Setores',departmentsList.length,'sectors'],['Cargos',rolesList.length,'roles'],
+                  ['Setores',departmentsList.length,'sectors'],['Cargos',rolesList.filter(isActiveRole).length,'roles'],
                   ['Colaboradores',employeesList.filter(person=>person.id!==currentUser.id && !person.isDeveloper).length,'employees'],
                 ].map(([name,count,tab])=>[name,count,()=>{setMgmtSubTab(tab);setActiveTab('management');}]).concat(
                   canOpenModule('scale') && canConfigureScheduleRules ? [['Regras de cobertura',scheduleScopedCoverageRequirements.length,()=>{setActiveTab('scale');openBulkSchedule();}]]:[]) : []}
@@ -12748,7 +12778,7 @@ const handleDownload = async (fileUrl, fileName) => {
                   <div className="lg:col-span-2 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col gap-4">
                     <div className="border-b border-slate-100 pb-3">
                       <h3 className="font-extrabold text-slate-800 text-base">Cargos Existentes</h3>
-                      <p className="text-slate-500 text-xs">Cargos atualmente configurados por setor de trabalho na Comunica.</p>
+                      <p className="text-slate-500 text-xs">Cargos ativos e inativos por setor. Inativos ficam fora do quadro sem excluir seus vínculos.</p>
                     </div>
 
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -12775,10 +12805,14 @@ const handleDownload = async (fileUrl, fileName) => {
                         ))}
                       </select>
                     </div>
+                    <select aria-label="Filtrar situação dos cargos" value={roleStatusFilter} onChange={event => setRoleStatusFilter(event.target.value)}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700 focus:ring-1 focus:ring-blue-500">
+                      <option value="all">Todas as situações</option><option value="active">Ativos</option><option value="inactive">Inativos</option>
+                    </select>
                     <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
-                      <p role="status">{visibleRoles.length} de {rolesList.length} cargos</p>
-                      {(roleSearch || roleSectorFilter) && (
-                        <button type="button" onClick={() => { setRoleSearch(''); setRoleSectorFilter(''); }} className="font-bold text-blue-700 hover:underline">
+                      <p role="status">{visibleRoles.length} de {rolesList.length} cargos · {rolesList.filter(isActiveRole).length} ativos</p>
+                      {(roleSearch || roleSectorFilter || roleStatusFilter !== 'all') && (
+                        <button type="button" onClick={() => { setRoleSearch(''); setRoleSectorFilter(''); setRoleStatusFilter('all'); }} className="font-bold text-blue-700 hover:underline">
                           Limpar filtros
                         </button>
                       )}
@@ -12840,7 +12874,7 @@ const handleDownload = async (fileUrl, fileName) => {
                             ) : (
                               <>
                                 <div className="flex flex-col">
-                                  <span className="font-extrabold text-slate-800">{role.name}</span>
+                                  <span className="font-extrabold text-slate-800">{role.name} <span className={`ml-1 rounded px-1.5 py-0.5 text-[10px] font-bold ${isActiveRole(role) ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'}`}>{role.mergedIntoRoleId ? 'Unificado' : isActiveRole(role) ? 'Ativo' : 'Inativo'}</span></span>
                                   {confidentialPersonnel && <button type="button" className="self-start py-1 text-xs font-semibold text-blue-700 underline"
                                     onClick={() => openTeamSalary(role.id)}>Plano salarial</button>}
                                   <div className="flex flex-wrap items-center gap-1.5 mt-1">
@@ -12871,7 +12905,12 @@ const handleDownload = async (fileUrl, fileName) => {
                                   >
                                     <Edit2 className="h-3.5 w-3.5" />
                                   </button>
-                                  {mergeTarget && <button
+                                  {!role.mergedIntoRoleId && <button type="button" disabled={savingRole}
+                                     onClick={() => handleRoleActiveChange(role)}
+                                     className="rounded-lg border border-slate-200 bg-white px-2 py-1 font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-50">
+                                     {isActiveRole(role) ? 'Inativar' : 'Reativar'}
+                                   </button>}
+                                   {mergeTarget && <button
                                     type="button"
                                     disabled={savingRole}
                                     onClick={() => handleMergeRole(role, mergeTarget)}
@@ -12950,7 +12989,7 @@ const handleDownload = async (fileUrl, fileName) => {
                         .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')).map((dept) => {
                         const isEditing = editingSectorId === dept.id;
                         const connectedUsers = activeSectorCounts.find(sector => sector.id === dept.id)?.count || 0;
-                        const connectedRoles = rolesList.filter(r => getRoleDepts(r).includes(dept.id)).length;
+                        const connectedRoles = rolesList.filter(r => isActiveRole(r) && getRoleDepts(r).includes(dept.id)).length;
 
                         return (
                           <div
@@ -14647,7 +14686,7 @@ const handleDownload = async (fileUrl, fileName) => {
         />
       )}
       {showVacancyModal && canOpenCareers && newVacancy.companyId === activeCompany?.id && (
-        <div className="fixed inset-0 z-[999] flex items-center justify-center bg-slate-950/60 p-4"><div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-2xl"><div className="flex items-center justify-between bg-slate-900 px-6 py-4 text-white"><div><h3 className="text-sm font-extrabold">{newVacancy.editId ? 'Editar vaga publicada' : 'Publicar vaga'}</h3><p className="mt-0.5 text-[10px] text-slate-300">{newVacancy.editId ? 'As mudanças serão exibidas no mesmo link e registradas no histórico.' : 'Preencha os dados e monte um questionário de forma visual.'}</p></div><button type="button" onClick={() => setShowVacancyModal(false)} aria-label="Fechar" className="rounded p-1 hover:bg-slate-800"><X className="h-5 w-5" /></button></div><form onSubmit={handleSaveVacancy} className="flex flex-col gap-5 p-6"><section><div className="mb-3 flex items-center gap-2"><span className="grid h-6 w-6 place-items-center rounded-full bg-blue-700 text-[10px] font-extrabold text-white">1</span><h4 className="text-sm font-extrabold text-slate-800">Sobre a vaga</h4></div><div className="grid grid-cols-1 gap-3 sm:grid-cols-2"><label className="text-xs font-bold text-slate-700 sm:col-span-2">Cargo já cadastrado<select value={newVacancy.roleId} onChange={event => { const roleId = event.target.value; const selectedRole = rolesList.find(role => role.id === roleId); setNewVacancy(previous => ({ ...previous, roleId, sectorId: selectedRole && !getRoleDepts(selectedRole).includes(previous.sectorId) ? '' : previous.sectorId, title: selectedRole?.name || previous.title, description: selectedRole?.description || previous.description })); }} className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs"><option value="">Criar uma vaga personalizada</option>{rolesList.slice().sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')).map(role => <option key={role.id} value={role.id}>{role.name}</option>)}</select><span className="mt-1 block text-[10px] font-medium text-slate-400">Ao selecionar, o título e o descritivo das atividades serão preenchidos automaticamente e poderão ser ajustados.</span></label><label className="text-xs font-bold text-slate-700 sm:col-span-2">Título da vaga<input required maxLength={120} value={newVacancy.title} onChange={event => setNewVacancy(previous => ({ ...previous, title: event.target.value }))} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-xs" placeholder="Ex.: Auxiliar de produção" /></label><label className="text-xs font-bold text-slate-700 sm:col-span-2">Descrição da vaga<textarea required rows={5} maxLength={4000} value={newVacancy.description} onChange={event => setNewVacancy(previous => ({ ...previous, description: event.target.value }))} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-xs" placeholder="Descreva as atividades e responsabilidades da vaga." /></label><label className="text-xs font-bold text-slate-700 sm:col-span-2">Setor deste processo<select value={newVacancy.sectorId}
+        <div className="fixed inset-0 z-[999] flex items-center justify-center bg-slate-950/60 p-4"><div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-2xl"><div className="flex items-center justify-between bg-slate-900 px-6 py-4 text-white"><div><h3 className="text-sm font-extrabold">{newVacancy.editId ? 'Editar vaga publicada' : 'Publicar vaga'}</h3><p className="mt-0.5 text-[10px] text-slate-300">{newVacancy.editId ? 'As mudanças serão exibidas no mesmo link e registradas no histórico.' : 'Preencha os dados e monte um questionário de forma visual.'}</p></div><button type="button" onClick={() => setShowVacancyModal(false)} aria-label="Fechar" className="rounded p-1 hover:bg-slate-800"><X className="h-5 w-5" /></button></div><form onSubmit={handleSaveVacancy} className="flex flex-col gap-5 p-6"><section><div className="mb-3 flex items-center gap-2"><span className="grid h-6 w-6 place-items-center rounded-full bg-blue-700 text-[10px] font-extrabold text-white">1</span><h4 className="text-sm font-extrabold text-slate-800">Sobre a vaga</h4></div><div className="grid grid-cols-1 gap-3 sm:grid-cols-2"><label className="text-xs font-bold text-slate-700 sm:col-span-2">Cargo já cadastrado<select value={newVacancy.roleId} onChange={event => { const roleId = event.target.value; const selectedRole = rolesList.find(role => role.id === roleId); setNewVacancy(previous => ({ ...previous, roleId, sectorId: selectedRole && !getRoleDepts(selectedRole).includes(previous.sectorId) ? '' : previous.sectorId, title: selectedRole?.name || previous.title, description: selectedRole?.description || previous.description })); }} className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs"><option value="">Criar uma vaga personalizada</option>{rolesList.filter(role => isActiveRole(role) || role.id === newVacancy.originalRoleId).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')).map(role => <option key={role.id} value={role.id}>{role.name}{isActiveRole(role) ? '' : ' (inativo)'}</option>)}</select><span className="mt-1 block text-[10px] font-medium text-slate-400">Ao selecionar, o título e o descritivo das atividades serão preenchidos automaticamente e poderão ser ajustados.</span></label><label className="text-xs font-bold text-slate-700 sm:col-span-2">Título da vaga<input required maxLength={120} value={newVacancy.title} onChange={event => setNewVacancy(previous => ({ ...previous, title: event.target.value }))} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-xs" placeholder="Ex.: Auxiliar de produção" /></label><label className="text-xs font-bold text-slate-700 sm:col-span-2">Descrição da vaga<textarea required rows={5} maxLength={4000} value={newVacancy.description} onChange={event => setNewVacancy(previous => ({ ...previous, description: event.target.value }))} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-xs" placeholder="Descreva as atividades e responsabilidades da vaga." /></label><label className="text-xs font-bold text-slate-700 sm:col-span-2">Setor deste processo<select value={newVacancy.sectorId}
           onChange={event => setNewVacancy(previous => ({...previous, sectorId: event.target.value}))}
           className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs">
           <option value="">Sem setor específico</option>
