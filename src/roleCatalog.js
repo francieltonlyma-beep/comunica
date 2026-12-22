@@ -3,6 +3,8 @@ import { isInactiveEmployee } from './personnelModel.js';
 
 export const roleNameKey = (name) => String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('pt-BR');
 
+export const isActiveRole = role => Boolean(role && !role.mergedIntoRoleId && role.active !== false);
+
 export function getRoleDepts(role) {
   const departments = Array.isArray(role?.depts) ? role.depts.filter(Boolean) : [];
   return [...new Set(departments.length ? departments : [role?.dept].filter(Boolean))];
@@ -21,7 +23,7 @@ export function matchingRoles(roles, name, departments = []) {
 export function employeeRoleOptions(roles, departments, currentName) {
   const keys = new Set(roles.map(role => roleNameKey(role.name)).filter(Boolean));
   return [...keys].map(key => {
-    const matches = matchingRoles(roles, key, departments);
+    const matches = matchingRoles(roles, key, departments).filter(role => isActiveRole(role) || role.name === currentName);
     return matches.find(role => role.name === currentName) || matches[0];
   }).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
 }

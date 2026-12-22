@@ -14,7 +14,7 @@ export default function TeamHeadcount({
 
       <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
         <div><label htmlFor="headcount-sector-filter" className="block text-[10px] font-bold uppercase tracking-wide text-slate-500">Setor analisado</label><select id="headcount-sector-filter" value={mgmtSectorFilter} onChange={event => setMgmtSectorFilter(event.target.value)} className="mt-1.5 min-w-56 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700"><option value="all">Todos os setores</option>{departmentsList.map(department => <option key={department.id} value={department.id}>{department.name}</option>)}</select></div>
-        <p className="max-w-xl text-[10px] leading-4 text-slate-500">Sem um quadro previsto, o cargo fica como <strong>não planejado</strong> e não entra no cálculo de vagas ou excedentes. Um colaborador vinculado a mais de um setor conta em cada vínculo correspondente.</p>
+        <p className="max-w-xl text-[10px] leading-4 text-slate-500">Sem um quadro previsto, o cargo fica como <strong>não planejado</strong> e não entra no cálculo de vagas ou excedentes. Cargos inativos não entram no quadro nem no total de pessoas desta visão. Os vínculos são preservados. Um colaborador vinculado a mais de um setor conta em cada vínculo correspondente.</p>
       </div>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -55,7 +55,7 @@ export default function TeamHeadcount({
                   <td data-label="Ações" className="px-5 py-3 text-right"><button type="button" disabled={!isDirty || savingHeadcountKey === row.key} onClick={() => handleSaveHeadcount(row)} className="rounded-lg bg-slate-900 px-3 py-2 text-[10px] font-bold text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400">{savingHeadcountKey === row.key ? 'Salvando…' : 'Salvar'}</button></td>
                 </tr>;
               })}
-              {!headcountRows.length && <tr><td colSpan="8" className="px-5 py-12 text-center"><strong className="block text-xs text-slate-700">Nenhum cargo vinculado a este setor</strong><span className="mt-1 block text-[10px] text-slate-500">Cadastre um cargo e associe-o ao setor para planejar o quadro.</span><button type="button" onClick={openRoleCatalog} className="mt-3 rounded-lg border border-slate-200 px-3 py-2 text-[10px] font-bold text-blue-700 hover:bg-blue-50">Abrir cargos</button></td></tr>}
+              {!headcountRows.length && <tr><td colSpan="8" className="px-5 py-12 text-center"><strong className="block text-xs text-slate-700">Nenhum cargo ativo vinculado a este setor</strong><span className="mt-1 block text-[10px] text-slate-500">Cadastre um cargo e associe-o ao setor para planejar o quadro.</span><button type="button" onClick={openRoleCatalog} className="mt-3 rounded-lg border border-slate-200 px-3 py-2 text-[10px] font-bold text-blue-700 hover:bg-blue-50">Abrir cargos</button></td></tr>}
             </tbody>
           </table>
         </div>
