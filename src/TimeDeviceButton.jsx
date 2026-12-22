@@ -53,7 +53,7 @@ export default function TimeDeviceButton({ functionsClient, company, busy, save,
   return <div className="mt-6 space-y-2">
     <button type="button" className={`${primary} mx-auto block min-h-16 w-full max-w-sm rounded-2xl text-lg shadow-md`}
       disabled={busy || !available} onClick={prepare}>{busy ? 'Processando…' : 'Bater ponto'}</button>
-    {available === false && <p className="text-xs text-slate-600">O desbloqueio do aparelho está indisponível neste navegador. Use um navegador compatível ou solicite a batida manual.</p>}
+    {available === false && <p className="text-xs text-slate-600">O desbloqueio do aparelho está indisponível neste navegador. Use um navegador compatível ou registre por contingência.</p>}
     {available && <button type="button" className="text-xs underline" disabled={busy} onClick={() => {
       if (!window.confirm('Desvincular sua chave de ponto neste endereço? No próximo registro, você vai cadastrar outra.')) return;
       void save(() => call({ company, action: 'revoke' }), 'Chave desvinculada do ponto.');
@@ -63,8 +63,8 @@ export default function TimeDeviceButton({ functionsClient, company, busy, save,
       <h2 id="punch-device-title" className="text-xl font-extrabold">Confirmar batida?</h2>
       {children}
       <p className="my-3 text-sm text-slate-600">{preparation?.mode === 'register'
-        ? 'No primeiro uso, cadastre a chave de ponto com o desbloqueio do seu aparelho.'
-        : 'Confirme com a digital, o rosto ou o código de desbloqueio do aparelho.'} A batida também verifica sua localização.</p>
+        ? 'No primeiro uso, cadastre a chave de ponto apenas em seu aparelho pessoal, usando o desbloqueio do próprio dispositivo.'
+        : 'Confirme com a digital, o rosto ou o código de desbloqueio do aparelho.'} O Comunica recebe a confirmação do aparelho, não sua imagem facial ou digital. A batida também verifica sua localização.</p>
       <div className="grid gap-2">
         <button type="button" className={primary} disabled={busy || !preparation} onClick={verify}>{preparation ? 'Confirmar no aparelho' : 'Preparando verificação…'}</button>
         <button type="button" className="min-h-11 rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold" onClick={() => dialog.current?.close()}>Cancelar</button>

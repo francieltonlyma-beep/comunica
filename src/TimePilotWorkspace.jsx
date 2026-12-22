@@ -17,7 +17,7 @@ import { isMissedWork, MEDICAL_ATTENDANCE_LABELS } from './employeeAttendance.js
 import { calendarRecordsForDay, shiftCalendarDate } from './scheduleCalendarModel.js';
 import { pointReviewLabels, summarizePointReview } from './pointOperationalReview.js';
 import { openPointOperationalReport, pointHours as hours } from './pointOperationalReport.js';
-import { buildPointDays, pointIssues, pointLabels as punchTypes, summarizePointDays } from './timePilotReview.js';
+import { buildPointDays, pointIssues, pointLabels as punchTypes, summarizePointDays, pointVerificationLabel } from './timePilotReview.js';
 
 const defaultPolicy = { adjustmentDays: 0, reasonLength: 4, deviceVerification: true };
 const zone = 'America/Sao_Paulo';
@@ -78,7 +78,7 @@ function confirmedToday(rows, today) {
 
 function receipt(row) {
   download(`comunica-batida-piloto-${row.id}.txt`,
-    `Comunica Gestão — comprovante de teste\nBatida: ${datetime.format(row.occurredAt.toDate())} (Brasília)\nIdentificador: ${row.id}\nUso exclusivo para validação do piloto.\n${reportSignature}\n`,
+    `Comunica Gestão — comprovante de teste\nBatida: ${datetime.format(row.occurredAt.toDate())} (Brasília)\nIdentificador: ${row.id}\nVerificação: ${pointVerificationLabel(row) || 'Não indicada'}\nUso exclusivo para validação do piloto.\n${reportSignature}\n`,
     'text/plain;charset=utf-8');
 }
 
@@ -93,6 +93,8 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
   const [policy, setPolicy] = useState(null);
   const [selfTab, setSelfTab] = useState(guide === 'history' ? 'history' : guide === 'manual' ? 'adjustment' : 'today');
   const punchDialog = useRef(null);
+  const contingencyDialog = useRef(null);
+  const [contingencyReason, setContingencyReason] = useState('');
   const [employee, setEmployee] = useState(initialEmployee || '');
   const [filter, setFilter] = useState('all');
   const [month, setMonth] = useState(() => /^\d{4}-(0[1-9]|1[0-2])$/.test(initialMonth || '') ? initialMonth : calendar.format(new Date()).slice(0, 7));
@@ -301,8 +303,8 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
       setMessage(typeof result === 'string' ? result : success);
       return true;
     } catch (error) {
-      if (error.message === 'pointLocation') { setMessage('Localização indisponível. Ative a permissão do aparelho ou solicite uma batida manual.'); return false; }
-      if (error.name === 'NotAllowedError' || error.code === 'ERROR_CEREMONY_ABORTED') { setMessage('Verificação cancelada ou indisponível.'); return false; }
+      if (error.message === 'pointLocation') { setMessage('Localização indisponível. Ative a permissão ou registre por contingência.'); return false; }
+      if (error.name === 'NotAllowedError' || error.code === 'ERROR_CEREMONY_ABORTED') { setMessage('Verificação cancelada ou indisponível. Você pode registrar por contingência.'); return false; }
       if (error.code?.startsWith('functions/')) { setMessage(error.message); return false; }
       if (error.message === 'closureChanged') { setMessage('O fechamento mudou enquanto você estava nesta tela. Confira o estado atual e tente novamente.'); return false; }
       if (error.message === 'stale') { setMessage('Os parâmetros mudaram. Revise os valores atuais.'); return false; }
@@ -321,6 +323,19 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
     return label ? 'Batida de teste registrada — ' + label + '.' : 'Batida de teste registrada.';
   }
 
+  function registerContingency() {
+    if (locked.current || !contingencyReason) return;
+    contingencyDialog.current?.close();
+    void save(async () => {
+      pendingPunch.current ??= doc(recordsFor(uid)).id;
+      const call = httpsCallable(functionsClient, 'timeDeviceVerification');
+      const { data } = await call({ company, action: 'contingency', requestId: pendingPunch.current, reason: contingencyReason });
+      pendingPunch.current = null;
+      setContingencyReason('');
+      return showPunch(data.punchType) + (data.contingency ? ' Registro de contingência, sem verificação.' : '');
+    }, '');
+  }
+
   function registerPunch() {
     if (locked.current) return;
     punchDialog.current?.close();
@@ -330,7 +345,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
       const call = httpsCallable(functionsClient, 'timeDeviceVerification');
       const { data } = await call({ company, action: 'record', requestId: pendingPunch.current, position });
       pendingPunch.current = null;
-      return showPunch(data.punchType);
+      return showPunch(data.punchType) + (data.contingency ? ' Registro de contingência, sem verificação.' : '');
     }, 'Batida de teste registrada.');
   }
 
@@ -472,7 +487,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
   function exportMonth() {
     const marks = days.flatMap(date => date.records.filter(row => row.kind === 'punch' || row.status === 'approved')
       .map(row => [date.date, datetime.format(row.occurredAt.toDate()), punchTypes[row.punchType || row.inferredType] || 'A classificar',
-        row.kind === 'punch' ? 'Batida original' : 'Ajuste aprovado', row.verification === 'webauthn' ? 'Aparelho' : '—', row.id]));
+        row.kind === 'punch' ? 'Batida original' : 'Ajuste aprovado', pointVerificationLabel(row) || '—', row.id]));
     const csv = [['Jornada', 'Data e hora (Brasília)', 'Tipo', 'Origem', 'Verificação', 'Identificador'], ...marks];
     download(`comunica-espelho-piloto-${month}.csv`, ['\uFEFF', brandedCsvRows(csv).map(row => row.map(csvCell).join(';')).join('\r\n')], 'text/csv;charset=utf-8');
   }
@@ -606,8 +621,23 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
                   <button className={`${primary} mx-auto mt-6 block min-h-16 w-full max-w-sm rounded-2xl text-lg shadow-md`} data-guide-punch disabled={saving} onClick={() => punchDialog.current?.showModal()} type="button">{saving ? 'Processando…' : 'Bater ponto'}</button>
                   <dialog ref={punchDialog} aria-labelledby="punch-confirm-title" className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-sm rounded-3xl border border-slate-200 bg-white p-6 text-slate-900 shadow-2xl backdrop:bg-slate-950/60"><div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-700 text-white"><Clock size={28} aria-hidden="true" /></div><h2 id="punch-confirm-title" className="text-xl font-extrabold">Confirmar batida?</h2><PointClock /><p className="my-3 text-sm text-slate-600">O Comunica verificará se você está no local autorizado e registrará o horário do servidor.</p><div className="grid gap-2"><button type="button" className={`${primary} min-h-12`} disabled={saving} onClick={registerPunch}>Confirmar registro</button><button type="button" className={button} onClick={() => punchDialog.current?.close()}>Cancelar</button></div></dialog>
                 </>)}
-              <p className="mt-2 text-xs text-slate-600">A batida pelo aparelho só é registrada dentro da área autorizada.</p>
+              <p className="mt-2 text-xs text-slate-600">A batida verificada usa a área autorizada. Se não puder verificar o aparelho ou a localização, registre o horário por contingência.</p>
               <div className="mt-3 flex flex-wrap justify-center gap-2">
+                <button type="button" className={button} disabled={saving || !policy} onClick={() => { setContingencyReason(''); contingencyDialog.current?.showModal(); }}>Registrar por contingência</button>
+                <dialog ref={contingencyDialog} aria-labelledby="punch-contingency-title" className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-sm rounded-3xl border border-slate-200 bg-white p-6 text-left text-slate-900 shadow-2xl backdrop:bg-slate-950/60">
+                  <h2 id="punch-contingency-title" className="text-xl font-bold">Registrar sem verificação</h2>
+                  <PointClock />
+                  <p className="my-3 text-sm">A batida original será registrada no horário do servidor, sem aprovação prévia. O RH verá a sinalização de contingência. Nenhuma foto ou coordenada será coletada nesta opção.</p>
+                  <form className="grid gap-3" onSubmit={event => { event.preventDefault(); registerContingency(); }}>
+                    <label className="grid gap-1 text-sm font-medium">Motivo
+                      <select required className={field} value={contingencyReason} onChange={event => setContingencyReason(event.target.value)}>
+                        <option value="">Selecione</option><option value="device">Biometria ou aparelho indisponível</option><option value="location">Localização indisponível ou fora da área</option><option value="other">Outra dificuldade de verificação</option>
+                      </select>
+                    </label>
+                    <button type="submit" className={primary} disabled={saving || !contingencyReason}>Confirmar registro de contingência</button>
+                    <button type="button" className={button} onClick={() => contingencyDialog.current?.close()}>Cancelar</button>
+                  </form>
+                </dialog>
                 <button type="button" className={button} disabled={saving} onClick={() => startAdjustment(calendar.format(new Date()), null, true)}>Solicitar batida manual</button>
                 <button type="button" className={button} onClick={() => setSelfTab('history')}>Ver espelho do mês</button>
               </div>
@@ -615,7 +645,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
                 <h3 className="font-bold">Registros de hoje</h3>
                 {month !== currentMonth ? <button type="button" className={`${button} mt-2 w-full`} onClick={() => setMonth(currentMonth)}>Ver mês atual</button> : !confirmedMonth ? <p className="mt-2 text-sm text-slate-600">Aguardando confirmação dos registros.</p> : <ol className="mt-3 space-y-2 border-l-2 border-blue-200 pl-4">
                   {todayPunches.map(row => <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 p-3 text-sm">
-                    <div><strong className="mr-2 tabular-nums">{clock.format(row.occurredAt.toDate())}</strong>{punchTypes[row.punchType] || 'Batida registrada'}</div>
+                    <div><strong className="mr-2 tabular-nums">{clock.format(row.occurredAt.toDate())}</strong>{punchTypes[row.punchType] || 'Batida registrada'}{pointVerificationLabel(row) && <small className="block">{pointVerificationLabel(row)}</small>}</div>
                     <button type="button" className={button} onClick={() => receipt(row)}>Comprovante de teste</button>
                   </li>)}
                   {!todayPunches.length && <li className="text-sm text-slate-600">Nenhuma batida de hoje.</li>}
@@ -835,7 +865,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
                   <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
                     <div className="min-w-0">
                       <p className="font-semibold">{time.format(row.occurredAt.toDate())}{calendar.format(row.at) !== date.date ? ' (+1 dia)' : ''}</p>
-                      {row.verification === 'webauthn' && <small>Verificada pelo aparelho</small>}
+                      {pointVerificationLabel(row) && <small>{pointVerificationLabel(row)}</small>}
                       <p className="break-words text-sm text-slate-600">{row.kind === 'punch' ? (punchTypes[row.punchType || row.inferredType] || 'Batida original') : `Ajuste · ${punchTypes[row.punchType || row.inferredType] || 'Sem tipo informado'} · ${states[row.status]} · ${row.reason}`}</p>
                       {row.reviewReason && <p className="break-words text-sm text-slate-600">Motivo da decisão · {row.reviewReason}</p>}
                     </div>

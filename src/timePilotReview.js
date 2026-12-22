@@ -18,7 +18,14 @@ export const pointIssues = {
   sequence: 'Sequência de batidas para conferir',
   absence: 'Batida em dia com falta registrada',
   leave: 'Batida durante afastamento integral',
+  contingency: 'Registro de contingência para conferência',
 };
+export function pointVerificationLabel(row) {
+  if (row.verification === 'webauthn') return 'Verificada pelo aparelho';
+  if (row.verification !== 'contingency') return '';
+  const reasons = { device: 'aparelho', location: 'localização', other: 'outra dificuldade' };
+  return 'Contingência · ' + (reasons[row.contingencyReason] || 'sem verificação');
+}
 const minute = 60000;
 const at = (date, time = '00:00') => Date.parse(date + 'T' + time + ':00-03:00');
 const includesDate = (row, date) => (row.startDate || row.date) <= date && date <= (row.endDate || row.date || row.startDate);
@@ -165,6 +172,7 @@ export function buildPointDays({ month, today, now = at(today), rows, schedules,
     const types = new Set(marks.map(row => row.punchType || row.inferredType));
     const missingMarks = expected.filter(mark => !types.has(mark.type));
     const issues = [];
+    if (marks.some(row => row.verification === 'contingency')) issues.push('contingency');
     if (confirmedMonth && scheduleReady && past) {
       if (!marks.length && expected.length) issues.push('missing');
       if (missingMarks.some(mark => mark.type === 'entry')) issues.push('entry');

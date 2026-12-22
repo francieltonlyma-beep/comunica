@@ -8,6 +8,7 @@ import {confirmPunchLocation, readPunchAreas} from './timePunchLocation.js';
 
 const origins = new Set(['https://comunica-info.web.app', 'https://comunica-info.firebaseapp.com']);
 const lifetime = 120000;
+const contingencyReasons = new Set(['device', 'location', 'other']);
 
 export async function timeDevice(db: Firestore, request: CallableRequest) {
   const {auth, data} = request;
@@ -18,7 +19,11 @@ export async function timeDevice(db: Firestore, request: CallableRequest) {
       typeof company !== 'string' || !company || company.includes('/') || company !== data?.company) {
     throw new HttpsError('permission-denied', 'Acesse com sua conta da empresa.');
   }
-  const normalPunch = data.action === 'record';
+  const contingency = data?.action === 'contingency';
+  const normalPunch = data?.action === 'record' || contingency;
+  if (contingency && !contingencyReasons.has(data.reason)) {
+    throw new HttpsError('invalid-argument', 'Informe o motivo da contingência.');
+  }
   if (!normalPunch && !origins.has(origin)) throw new HttpsError('failed-precondition', 'Abra o ponto no endereço oficial do Comunica.');
   const rpID = normalPunch ? '' : new URL(origin).hostname;
   const tenant = db.doc('artifacts/comunica-salvador/public/data/companies/' + company);
@@ -45,14 +50,17 @@ export async function timeDevice(db: Firestore, request: CallableRequest) {
       if (!verified) {
         const previous = await tx.get(record);
         if (previous.exists) {
-          if (previous.get('kind') === 'punch') return {recordId: record.id, punchType: previous.get('punchType')};
+          if (previous.get('kind') === 'punch') return {recordId: record.id, punchType: previous.get('punchType'),
+            ...(previous.get('verification') === 'contingency' ? {contingency: true} : {})};
           throw new HttpsError('already-exists', 'Já existe um registro com esse identificador.');
         }
-        if (requiresDevice) {
+        if (requiresDevice && !contingency) {
           throw new HttpsError('failed-precondition', 'Confirme a biometria ou o desbloqueio do aparelho para bater o ponto. Atualize o Comunica se essa opção não aparecer.');
         }
       }
-      confirmPunchLocation(data.position, await readPunchAreas(tx, tenant, uid!, profile.data() || {}));
+      // The alternative is explicitly identified, never represented as verified.
+      // Keep the actual server time and original punch even when verification is unavailable.
+      if (!contingency) confirmPunchLocation(data.position, await readPunchAreas(tx, tenant, uid!, profile.data() || {}));
       const now = new Date();
       const {previousStart} = punchDays(now);
       const history = await tx.get(records.where('occurredAt', '>=', previousStart).orderBy('occurredAt'));
@@ -66,9 +74,11 @@ export async function timeDevice(db: Firestore, request: CallableRequest) {
         .docs.map(item => item.data()) : [];
       const punchType = automaticPunchType(now, marks, schedules);
       tx.set(user, {lastPunchId: record.id}, {merge: true});
-      tx.create(record, {kind: 'punch', punchType, ...(verified ? {verification: 'webauthn'} : {}),
+      tx.create(record, {kind: 'punch', punchType, ...(verified ? {verification: 'webauthn'} : contingency ? {
+          verification: 'contingency', contingencyReason: data.reason,
+        } : {}),
         createdAt: FieldValue.serverTimestamp(), occurredAt: FieldValue.serverTimestamp()});
-      return {recordId: record.id, punchType};
+      return {recordId: record.id, punchType, ...(contingency ? {contingency: true} : {})};
     }
 
     if (normalPunch) return writePunch(false);

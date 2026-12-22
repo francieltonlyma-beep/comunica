@@ -1,5 +1,5 @@
 import { reportSignature } from './reportBrand.js';
-import { pointIssues, pointLabels } from './timePilotReview.js';
+import { pointIssues, pointLabels, pointVerificationLabel } from './timePilotReview.js';
 import { pointReviewLabels } from './pointOperationalReview.js';
 
 const stamp = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
@@ -21,7 +21,7 @@ export function pointOperationalReport({ companyName, employeeName, month, statu
     const schedule = day.planned.map(mark => (pointLabels[mark.type] || '') + ' ' + clock.format(mark.at));
     const marks = [...day.records].reverse().map(row => {
       const kind = row.kind === 'punch' ? 'Original' : ({ approved: 'Ajuste aprovado', pending: 'Ajuste pendente', rejected: 'Ajuste recusado' }[row.status] || 'Ajuste');
-      return stamp.format(row.at) + ' · ' + (pointLabels[row.punchType || row.inferredType] || 'Sem tipo') + ' · ' + kind;
+      return stamp.format(row.at) + ' · ' + (pointLabels[row.punchType || row.inferredType] || 'Sem tipo') + ' · ' + kind + (pointVerificationLabel(row) ? ' · ' + pointVerificationLabel(row) : '');
     });
     const notes = [...day.issues.map(key => pointIssues[key]), ...day.review.flags.map(key => pointReviewLabels[key])];
     if (!day.past) notes.push('Em andamento ou futura');
