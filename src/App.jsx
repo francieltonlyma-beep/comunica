@@ -82,6 +82,7 @@ import { CareerVacancyDetailEditor, CareerVacancyLibrary, CareerVacancyPublished
 import CareerStageTiming from './CareerStageTiming.jsx';
 import { employeeTransferImpact, hiredEmployeeId, roleChangeImpact } from './hrWorkflow.js';
 import CareerCandidateCard from './CareerCandidateCard.jsx';
+import { CareerReviewSharing, AssignedCareerReviews } from './CareerInternalReviews.jsx';
 import CareerInterviewEditor from './CareerInterviewEditor.jsx';
 import { careerInterviewNotice, careerInterviewVersion, careerInterviewsByDate, careerInterviewWhen, careerPortalUrl } from './careerInterview.js';
 import CareerVacancyHistory from './CareerVacancyHistory.jsx';
@@ -9584,6 +9585,7 @@ const notificationsToShow = [...notificationItems]
       onAssessment={() => handleGenerateCareerAssessment(application)} onAcknowledge={() => acknowledgeCareerUpdate(application)}
       onExtend={() => handleExtendCareerRetention(application)}
       onInterviewReview={currentUser.isAdmin || currentUser.isDeveloper || effectiveAccessProfile.canEdit !== false ? assessment => saveInterviewReview(application, assessment) : undefined}
+      internalReview={inProfile && dbUser && canOpenCareers ? <CareerReviewSharing canShare={canEditCareerInterview} key={activeCompany.id + ':' + application.id} functionsClient={functionsClient} companyId={activeCompany.id} applicationId={application.id} employees={employeesList.filter(employee => employee.id !== currentUser?.id && !isInactiveEmployee(employee, todayStr))} expired={applicationRetentionMs(application) <= careerNow} /> : null}
       stageAge={careerStageAge(application, careerNow)}
       onStageChange={canEditCareerInterview ? (original, status, stageNote) => saveCareerStage(original, {status}, {stageNote}) : undefined}
       onAdmission={canPrepareAdmission ? () => prepareHiredAdmission(application) : undefined}
@@ -11109,6 +11111,7 @@ const notificationsToShow = [...notificationItems]
               {db && dbUser && currentUser?.id === dbUser.uid && activeCompany?.id && !currentUser.isDeveloper && authScope.companyId === activeCompany.id &&
                 <Suspense fallback={null}><PeoplePortal point={canOpenModule('time-pilot')} key={activeCompany.id+dbUser.uid} db={db} company={activeCompany.id} uid={dbUser.uid} today={todayStr} name={currentUser.name} companyName={activeCompany.name}
                   links={ [['scale','Escalas'],['time-pilot','Meu ponto'],['documents','Arquivos'],['services','Serviços'],['my-development','Meu desenvolvimento']].filter(([id])=>canOpenModule(id)).map(([id,label])=>[label,()=>setActiveTab(id)]) } /></Suspense>}
+              {db && dbUser && currentUser?.id === dbUser.uid && activeCompany?.id && !currentUser.isDeveloper && authScope.companyId === activeCompany.id && <AssignedCareerReviews key={activeCompany.id + ":" + dbUser.uid} functionsClient={functionsClient} companyId={activeCompany.id} />}
               <section data-tour="dashboard-overview" aria-label="Visão geral" className="rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm sm:px-5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">

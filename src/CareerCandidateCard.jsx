@@ -12,7 +12,7 @@ export default function CareerCandidateCard({
   application, title, retentionLabel, expiring, expired, comparisonSelected, comparisonFull, onCompare,
   refreshingFit, analyzing, vacancy, onRefreshFit, onDownload, onAssessment, onAcknowledge,
   onExtend, onStageChange, onAdvance, onInterview, onInterviewReview, onReject, onAdmission, stageAge,
-  now, inProfile, onOpenProfile,
+  now, inProfile, onOpenProfile, internalReview,
 }) {
   const [stageDraft, setStageDraft] = useState(null);
   const [savingStage, setSavingStage] = useState(false);
@@ -75,6 +75,7 @@ export default function CareerCandidateCard({
         {!endedEarly && expiring && !application.retentionExtendedCount &&
           <button type="button" onClick={onExtend} className={actionClass}>Prorrogar 90 dias</button>}
       </div>
+      {internalReview}
       {inProfile && <section aria-label="Próxima entrevista" className="mt-3 rounded-xl border border-blue-100 bg-blue-50 p-3 text-xs text-slate-800">
         <h6 className="mb-2 font-extrabold text-blue-900">Próxima entrevista</h6>
         {upcomingInterview
