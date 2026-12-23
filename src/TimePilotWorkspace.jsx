@@ -144,7 +144,10 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
   const queueScope = JSON.stringify([department, month, roster.map(item => item.id).sort()]);
   const queue = teamQueue?.scope === queueScope ? teamQueue : null;
   const confirmedMonth = read?.scope === scope && read.confirmed;
-  const days = rows && target && month <= currentMonth ? buildPointDays({
+  // Hoje and Manual never render the monthly review. Defer its diagnostics and
+  // fingerprint until the user opens Espelho or the team view.
+  const needsMonthlyReview = isTeam || selfTab === 'history';
+  const days = needsMonthlyReview && rows && target && month <= currentMonth ? buildPointDays({
     month, today, now: nowMs, rows, schedules: schedules || [], absences, employee: target, confirmedMonth, scheduleReady,
   }) : [];
   const totals = summarizePointDays(days);
@@ -159,7 +162,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
   const balanceConfig = activeBalanceRead?.config;
   const effectiveBalance = effectiveTimeBalance(balanceConfig, month);
   const treatment = pointTimeBalance(closure, balanceConfig, month, totals.balance);
-  const accumulated = closureRead?.target === target && closureRead.ready ? accumulatedTimeBank(closures, month) : null;
+  const accumulated = needsMonthlyReview && closureRead?.target === target && closureRead.ready ? accumulatedTimeBank(closures, month) : null;
   const visibleDays = days.filter(date => filter === 'all'
     || (filter === 'pending' && date.pending)
     || (filter === 'registeredMissed' && date.past && date.missedMinutes > 0)
@@ -168,7 +171,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
     || (filter === 'review' && date.review.flags.some(flag => flag !== 'night'))
     || (filter === 'night' && date.review.night > 0)
     || date.issues.includes(filter));
-  const signature = complete ? JSON.stringify(days.map(date => [
+  const signature = needsMonthlyReview && complete ? JSON.stringify(days.map(date => [
     date.date, date.planned, date.worked, date.justified, date.issues,
     date.records.map(row => [row.id, row.at, row.status || '', row.punchType || '']),
   ])) : '';

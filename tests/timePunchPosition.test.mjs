@@ -47,3 +47,14 @@ test('encerra imediatamente quando a permissão de localização é negada', asy
   await assert.rejects(position, /pointLocation/);
   assert.deepEqual(mock.cleared, [7]);
 });
+
+
+test('limpa a localização quando a confirmação do aparelho for cancelada', async () => {
+  const mock = source();
+  const controller = new AbortController();
+  const position = getPunchPosition(mock.geo, 1000, controller.signal);
+  mock.receive(50);
+  controller.abort();
+  await assert.rejects(position, /pointLocation/);
+  assert.deepEqual(mock.cleared, [7]);
+});
