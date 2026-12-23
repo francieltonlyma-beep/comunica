@@ -1,12 +1,14 @@
 import { BankRules, BankSummary } from './BankRules.jsx';
 import PointJourney from './PointJourney.jsx';
 import PurchaseSelect from './PurchaseSelect.jsx';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CalendarDays, Clock, Download } from 'lucide-react';
 import { collection, doc, getDocsFromServer, onSnapshot, orderBy, query, runTransaction, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 
 import TimeDeviceButton from './TimeDeviceButton.jsx';
+import TimePunchConfirmation from './TimePunchConfirmation.jsx';
+import { confirmedPunchResult, punchConfirmationTime } from './timePunchConfirmation.js';
 import TimePunchAreas from './TimePunchAreas.jsx';
 import { getPunchPosition, pointDepartments } from './timePunchLocation.js';
 import { brandedCsvRows, reportSignature } from './reportBrand.js';
@@ -112,6 +114,8 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
   const adjustmentForm = useRef(null);
   const decisionDialog = useRef(null);
   const [message, setMessage] = useState('');
+  const [punchConfirmation, setPunchConfirmation] = useState(null);
+  const dismissPunchConfirmation = useCallback(() => setPunchConfirmation(null), []);
   const [saving, setSaving] = useState(false);
   const locked = useRef(false);
   const pendingPunch = useRef(null);
@@ -178,7 +182,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
     onPlanning?.(configuring && settingTab==='journey');
     return ()=>onPlanning?.(false);
   },[configuring,settingTab,onPlanning]);
-  const selectView = next => { setView(next); setFilter('all'); setDecision(null); };
+  const selectView = next => { dismissPunchConfirmation(); setView(next); setFilter('all'); setDecision(null); };
 
   useEffect(() => {
     const dialog = decisionDialog.current;
@@ -298,6 +302,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
     locked.current = true;
     setSaving(true);
     setMessage('');
+    dismissPunchConfirmation();
     try {
       const result = await action();
       setMessage(typeof result === 'string' ? result : success);
@@ -317,10 +322,12 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
   }
 
   const recordsFor = user => collection(db, ...base, 'timePilotUsers', user, 'records');
-  function showPunch(punchType) {
+  function showPunch(result) {
+    const confirmed = confirmedPunchResult(result);
+    if (!confirmed) return 'Não foi possível confirmar uma nova batida. Consulte o espelho antes de tentar novamente.';
     setMonth(calendar.format(new Date()).slice(0, 7));
-    const label = punchTypes[punchType];
-    return label ? 'Batida de teste registrada — ' + label + '.' : 'Batida de teste registrada.';
+    setPunchConfirmation(confirmed);
+    return '';
   }
 
   function registerContingency() {
@@ -332,7 +339,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
       const { data } = await call({ company, action: 'contingency', requestId: pendingPunch.current, reason: contingencyReason });
       pendingPunch.current = null;
       setContingencyReason('');
-      return showPunch(data.punchType) + (data.contingency ? ' Registro de contingência, sem verificação.' : '');
+      return showPunch(data);
     }, '');
   }
 
@@ -345,7 +352,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
       const call = httpsCallable(functionsClient, 'timeDeviceVerification');
       const { data } = await call({ company, action: 'record', requestId: pendingPunch.current, position });
       pendingPunch.current = null;
-      return showPunch(data.punchType) + (data.contingency ? ' Registro de contingência, sem verificação.' : '');
+      return showPunch(data);
     }, 'Batida de teste registrada.');
   }
 
@@ -511,6 +518,10 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
         <h1 className="text-xl font-extrabold tracking-tight">Ponto e jornada</h1>
         <p className="mt-1 max-w-xl text-xs text-slate-600">Modo piloto · Continue usando o controle oficial da empresa.</p>
       </header>
+      {!isTeam && punchConfirmation && <TimePunchConfirmation
+        key={punchConfirmation.recordId} confirmation={punchConfirmation}
+        recordedAt={punchConfirmationTime(punchConfirmation, rows, confirmedMonth)}
+        onDismiss={dismissPunchConfirmation} />}
       {message && <p className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950" role="status">{message}</p>}
       {settings?.error && <p role="alert">Não foi possível consultar a configuração do piloto.</p>}
       {enabled && canReview && (

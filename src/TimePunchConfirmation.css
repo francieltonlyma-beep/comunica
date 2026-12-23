@@ -1,0 +1,40 @@
+.point-celebration-layer {
+  position: fixed; inset: 0; z-index: 10050; pointer-events: none;
+  display: grid; place-items: center; padding: 16px;
+  padding-top: max(16px, env(safe-area-inset-top)); padding-bottom: max(16px, env(safe-area-inset-bottom));
+}
+.point-celebration {
+  --punch-accent: #7ef2cd; --punch-light: #c2f9e7; --punch-solid: #127c61;
+  position: relative; pointer-events: auto; overflow: auto; isolation: isolate;
+  color: #f8fafc; background: radial-gradient(ellipse at 50% 0, #1f615d 0, #15364a 40%, #10223b 76%);
+  width: min(100%, 400px); max-height: 100%; border: 1px solid #92dfcc80; border-radius: 30px;
+  box-shadow: 0 24px 85px #02061780, 0 0 0 7px #16a08514; text-align: center; padding: 24px 22px 20px;
+  animation: point-card-enter .48s cubic-bezier(.16, 1, .3, 1) both;
+}
+.point-celebration--contingency { --punch-accent: #f8d17d; --punch-light: #fff0c7; --punch-solid: #93681c; background: radial-gradient(ellipse at 50% 0, #70562d 0, #263c4d 44%, #10223b 84%); border-color: #eec67b99; }
+.point-celebration-close { position: absolute; right: 13px; top: 13px; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; color: #e2e8f0; background: #ffffff10; z-index: 3; }
+.point-celebration-close:focus-visible, .point-celebration-okay:focus-visible { outline: 3px solid var(--punch-accent); outline-offset: 3px; }
+.point-celebration-eyebrow { display: flex; justify-content: center; align-items: center; gap: 6px; color: #cee5f3; font-size: 11px; font-weight: 700; letter-spacing: .11em; text-transform: uppercase; padding-right: 15px; }
+.point-celebration-icon { position: relative; width: 120px; height: 120px; margin: 18px auto 6px; display: grid; place-items: center; }
+.point-celebration-symbol { color: #072b28; width: 80px; height: 80px; display: grid; place-items: center; border-radius: 50%; background: var(--punch-accent); box-shadow: 0 0 35px #65e8b362; animation: point-symbol-pop .62s .04s cubic-bezier(.17, .89, .32, 1.3) both; z-index: 1; }
+.point-celebration-ring { position: absolute; inset: 12px; border-radius: 50%; border: 2px solid var(--punch-accent); opacity: .35; animation: point-ring 1.12s ease-out both; }
+.point-celebration-spark { position: absolute; top: 50%; left: 50%; width: 5px; height: 15px; background: var(--punch-accent); border-radius: 5px; transform-origin: center; opacity: 0; animation: point-spark .75s var(--spark-delay) ease-out both; }
+.point-celebration h2 { font-size: clamp(25px, 7vw, 31px); font-weight: 850; letter-spacing: -.035em; line-height: 1.1; margin: 5px 0 7px; color: #fff; }
+.point-celebration-message { font-size: 15px; color: #deedf8; margin: 0 0 16px; }
+.point-celebration-stamp { display: flex; flex-direction: column; gap: 5px; border: 1px solid #ffffff24; border-radius: 17px; background: #081c33aa; padding: 13px 12px; }
+.point-celebration-stamp strong { font-size: clamp(30px, 10vw, 40px); font-weight: 900; color: var(--punch-light); line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -.04em; }
+.point-celebration-stamp strong.point-celebration-sync { font-size: 21px; letter-spacing: -.018em; }
+.point-celebration-stamp span { color: #c4d8e6; font-size: 12px; }
+.point-celebration-note { margin: 12px 0 0; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; color: #ffedc1; line-height: 1.4; }
+.point-celebration-note svg { flex-shrink: 0; }
+.point-celebration-mode { margin: 12px 0 14px; font-size: 11px; color: #bad0df; }
+.point-celebration-okay { width: 100%; min-height: 48px; border-radius: 14px; background: var(--punch-accent); color: #082e2b; font-weight: 800; font-size: 16px; }
+.point-celebration-okay:hover { filter: brightness(1.05); }
+@keyframes point-card-enter { from { opacity: 0; transform: translateY(18px) scale(.92); } to { opacity: 1; transform: none; } }
+@keyframes point-symbol-pop { from { opacity: .2; transform: scale(.45) rotate(-10deg); } 60% { transform: scale(1.13) rotate(2deg); } to { opacity: 1; transform: none; } }
+@keyframes point-ring { from { opacity: .9; transform: scale(.7); } to { opacity: .35; transform: scale(1); } }
+@keyframes point-spark { 0% { opacity: 0; transform: translate(-50%, -50%) rotate(var(--spark-angle)) translateY(-22px); } 35% { opacity: 1; } 100% { opacity: .12; transform: translate(-50%, -50%) rotate(var(--spark-angle)) translateY(-57px) scale(.4); } }
+@media (prefers-reduced-motion: reduce) {
+  .point-celebration, .point-celebration-symbol, .point-celebration-ring, .point-celebration-spark { animation: none; }
+  .point-celebration-spark { display: none; }
+}
