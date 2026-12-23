@@ -127,3 +127,26 @@ test('marca de contingência preserva horas originais e é sinalizada para revis
   assert.deepEqual(day.issues, ['contingency']);
   assert.equal(day.records.find(row => row.punchType === 'entry').verification, 'contingency');
 });
+
+test('alteração preserva original e só o último pedido aprovado entra no saldo', () => {
+  const date = '2026-11-10';
+  const original = mark(date + 'T08:00', 'entry');
+  const adjustment = (hour, status, id, reviewedAt) => mark(date + 'T' + hour, 'entry', {
+    id, kind:'adjustment', status, replacesId: original.id, reviewedAt: { toDate: () => new Date(reviewedAt) },
+  });
+  const rows = [original, mark(date + 'T17:00', 'exit'),
+    adjustment('08:15', 'approved', 'old', '2026-11-11'),
+    adjustment('08:30', 'approved', 'new', '2026-11-12'),
+    adjustment('09:00', 'pending', 'pending', '2026-11-13'),
+    adjustment('10:00', 'rejected', 'rejected', '2026-11-14')];
+  const [result] = buildPointDays({...monthSettings, schedules:[dayShift(date)], rows});
+  assert.equal(result.confirmed, 2);
+  assert.equal(result.worked, 510);
+  assert.equal(result.records.length, 6);
+  assert.equal(result.records.find(row=>row.id===original.id).superseded,true);
+  assert.equal(result.records.find(row=>row.id==='old').superseded,true);
+  assert.equal(result.pending,1);
+  const [waiting] = buildPointDays({...monthSettings, schedules:[dayShift(date)], rows:rows.filter(row=>row.status!=='approved')});
+  assert.equal(waiting.worked,540);
+  assert.equal(waiting.records.find(row=>row.id===original.id).superseded,undefined);
+});

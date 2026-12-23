@@ -74,7 +74,7 @@ function PointClock() {
 }
 
 function confirmedToday(rows, today) {
-  return (rows || []).filter(row => row.kind === 'punch' && calendar.format(row.occurredAt.toDate()) === today)
+  return (rows || []).filter(row => (row.kind === 'punch' || row.kind === 'adjustment') && calendar.format(row.occurredAt.toDate()) === today)
     .sort((a, b) => a.occurredAt.toDate() - b.occurredAt.toDate());
 }
 
@@ -107,6 +107,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
   const [department, setDepartment] = useState('');
   const [adjustmentType, setAdjustmentType] = useState('');
   const [linkedDay, setLinkedDay] = useState('');
+  const [correction, setCorrection] = useState(null);
   const [decision, setDecision] = useState(null);
   const [history, setHistory] = useState(null);
   const [teamQueue, setTeamQueue] = useState(null);
@@ -134,6 +135,9 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
   // Read today's original records by civil date, independent of the workday
   // grouping. The first hours of a month can belong to the previous workday.
   const todayPunches = confirmedToday(rows, today);
+  const correctionPending = id => (rows || []).some(row => row.replacesId === id && row.status === 'pending');
+  const correctionApproved = id => (rows || []).some(row => row.replacesId === id && row.status === 'approved');
+  const requestCorrection = row => startAdjustment(calendar.format(row.occurredAt.toDate()), { type: row.punchType, at: row.occurredAt.toDate() }, false, row);
   const schedules = scheduleRead?.target === target ? scheduleRead.rows : null;
   const scheduleReady = scheduleRead?.target === target && scheduleRead.ready && absencesReady;
   const operationalStatus = dailyPresence.find(row => row.date === today && row.userId === target)?.status;
@@ -376,14 +380,22 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
       setMessage('Confira o prazo do ajuste e o tamanho mínimo da justificativa.');
       return;
     }
-    if (!window.confirm('Enviar para aprovação a batida manual de ' + datetime.format(occurrence) + '?')) return;
+    if (correction && (civil !== correction.date || adjustmentType !== correction.type)) {
+      setMessage('Informe o horário corrigido dentro da mesma data e tipo da batida original.'); return;
+    }
+    if (correction && rows?.some(row => row.replacesId === correction.id && row.status === 'pending')) {
+      setMessage('Já existe uma solicitação de alteração pendente para esta batida.'); return;
+    }
+    if (!window.confirm('Enviar para aprovação ' + (correction ? 'a alteração de horário para ' : 'a batida manual de ') + datetime.format(occurrence) + '?')) return;
     const ref = doc(recordsFor(uid));
     const sent = await save(() => setDoc(ref, {
       kind: 'adjustment', occurredAt: occurrence, createdAt: serverTimestamp(), reason: reason.trim(), status: 'pending',
-      punchType: adjustmentType, workStart: new Date(workDate + 'T00:00:00-03:00'),
-    }), 'Batida manual enviada para aprovação. Acompanhe a decisão no Espelho.');
+      punchType: adjustmentType, workStart: new Date(workDate + 'T00:00:00-03:00'), ...(correction ? { replacesId: correction.id } : {}),
+    }), 'Solicitação enviada para aprovação. Acompanhe a decisão em Hoje ou Espelho.');
     if (sent) {
       setMonth(workDate.slice(0, 7));
+      setSelfTab(workDate === today ? 'today' : 'history');
+      setCorrection(null);
       setAdjustmentType('');
       setLinkedDay('');
       setAdjustmentDate('');
@@ -392,12 +404,13 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
     }
   }
 
-  function startAdjustment(date, mark, manual = false) {
+  function startAdjustment(date, mark, manual = false, original = null) {
+    setCorrection(original ? { id: original.id, date: calendar.format(original.occurredAt.toDate()), type: original.punchType } : null);
     setSelfTab('adjustment');
-    setLinkedDay(manual ? '' : date);
+    setLinkedDay(manual ? '' : original ? calendar.format(original.occurredAt.toDate()) : date);
     setAdjustmentType(mark?.type || '');
     setAdjustmentDate(mark ? calendar.format(mark.at) : date);
-    setAdjustmentHour(manual ? clock.format(new Date()) : '');
+    setAdjustmentHour(manual ? clock.format(new Date()) : original ? clock.format(original.occurredAt.toDate()) : '');
     setReason('');
     window.requestAnimationFrame(() => {
       adjustmentForm.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -497,7 +510,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
   function exportMonth() {
     const marks = days.flatMap(date => date.records.filter(row => row.kind === 'punch' || row.status === 'approved')
       .map(row => [date.date, datetime.format(row.occurredAt.toDate()), punchTypes[row.punchType || row.inferredType] || 'A classificar',
-        row.kind === 'punch' ? 'Batida original' : 'Ajuste aprovado', pointVerificationLabel(row) || '—', row.id]));
+        row.kind === 'punch' ? (row.superseded ? 'Batida original (ajustada)' : 'Batida original') : row.replacesId ? (row.superseded ? 'Alteração anterior' : 'Alteração aprovada') : 'Ajuste aprovado', pointVerificationLabel(row) || '—', row.id]));
     const csv = [['Jornada', 'Data e hora (Brasília)', 'Tipo', 'Origem', 'Verificação', 'Identificador'], ...marks];
     download(`comunica-espelho-piloto-${month}.csv`, ['\uFEFF', brandedCsvRows(csv).map(row => row.map(csvCell).join(';')).join('\r\n')], 'text/csv;charset=utf-8');
   }
@@ -659,22 +672,30 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
                 <h3 className="font-bold">Registros de hoje</h3>
                 {month !== currentMonth ? <button type="button" className={`${button} mt-2 w-full`} onClick={() => setMonth(currentMonth)}>Ver mês atual</button> : !confirmedMonth ? <p className="mt-2 text-sm text-slate-600">Aguardando confirmação dos registros.</p> : <ol className="mt-3 space-y-2 border-l-2 border-blue-200 pl-4">
                   {todayPunches.map(row => <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 p-3 text-sm">
-                    <div><strong className="mr-2 tabular-nums">{clock.format(row.occurredAt.toDate())}</strong>{punchTypes[row.punchType] || 'Batida registrada'}{pointVerificationLabel(row) && <small className="block">{pointVerificationLabel(row)}</small>}</div>
-                    <button type="button" className={button} onClick={() => receipt(row)}>Comprovante de teste</button>
+                    <div className="min-w-0"><strong className="mr-2 tabular-nums">{clock.format(row.occurredAt.toDate())}</strong>{punchTypes[row.punchType] || 'Batida registrada'}{pointVerificationLabel(row) && <small className="block">{pointVerificationLabel(row)}</small>}
+                      {row.verification === 'contingency' && <small className="block font-semibold">Original registrado · {correctionApproved(row.id) ? 'Alteração aprovada pelo RH' : 'Pendente de conferência pelo RH'}</small>}
+                      {row.kind === 'adjustment' && <small className="block font-semibold">{row.replacesId ? 'Alteração solicitada' : 'Batida manual'} · {row.status === 'pending' ? 'Pendente de autorização' : states[row.status]}</small>}
+                      {row.kind === 'punch' && correctionApproved(row.id) && <small className="block">Original preservado · horário ajustado no espelho</small>}
+                    </div>
+                    {row.kind === 'punch' && <div className="flex flex-wrap gap-2">
+                      <button type="button" className={button} onClick={() => receipt(row)}>Comprovante de teste</button>
+                      {row.punchType && !correctionPending(row.id) && <button className={button} type="button" disabled={saving} onClick={() => requestCorrection(row)}>Solicitar alteração</button>}
+                      {correctionPending(row.id) && <small className="self-center font-semibold">Alteração pendente</small>}
+                    </div>}
                   </li>)}
                   {!todayPunches.length && <li className="text-sm text-slate-600">Nenhuma batida de hoje.</li>}
                 </ol>}
               </div>
             </div>}
             {selfTab === 'adjustment' && <form ref={adjustmentForm} className={`${panel} grid scroll-mt-4 content-start gap-3`} onSubmit={requestAdjustment}>
-              <h2 className="font-bold">Solicitar batida manual</h2>
-              <p className="text-sm text-slate-600">Informe a data, o horário e a justificativa. A batida entra na jornada após aprovação.</p>
+              <h2 className="font-bold">{correction ? 'Solicitar alteração da batida' : 'Solicitar batida manual'}</h2>
+              <p className="text-sm text-slate-600">{correction ? 'Corrija o horário mantendo a data e o tipo originais. A marcação original será preservada e o ajuste só será considerado após aprovação.' : 'Informe a data, o horário e a justificativa. A batida entra na jornada após aprovação.'}</p>
               {linkedDay && <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                 <span>Jornada de {day.format(new Date(linkedDay + 'T12:00:00-03:00'))}</span>
-                <button type="button" className={button} onClick={() => { setLinkedDay(''); setAdjustmentDate(''); setAdjustmentHour(''); setAdjustmentType(''); }}>Desvincular dia</button>
+                <button type="button" className={button} onClick={() => { setCorrection(null); setLinkedDay(''); setAdjustmentDate(''); setAdjustmentHour(''); setAdjustmentType(''); }}>{correction ? 'Cancelar alteração' : 'Desvincular dia'}</button>
               </div>}
               <label className="grid gap-1 text-sm font-medium">Tipo da batida
-                <select className={field} required value={adjustmentType} onChange={event => setAdjustmentType(event.target.value)}>
+                <select className={field} required disabled={Boolean(correction)} value={adjustmentType} onChange={event => setAdjustmentType(event.target.value)}>
                   <option value="">Selecione</option>
                   {Object.entries(punchTypes).map(([type, label]) => <option key={type} value={type}>{label}</option>)}
                 </select>
@@ -682,7 +703,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
               {linkedDay && <p className="text-sm text-slate-600">Informe a hora em que você realmente iniciou, saiu ou voltou.</p>}
               <div className="grid grid-cols-2 gap-2">
                 <label className="grid min-w-0 gap-1 text-sm font-medium">Data da batida
-                  <input className={field} data-guide-manual required type="date" value={adjustmentDate} min={linkedDay || undefined}
+                  <input className={field} data-guide-manual required disabled={Boolean(correction)} type="date" value={adjustmentDate} min={linkedDay || undefined}
                     max={linkedDay ? [today, shiftCalendarDate(linkedDay, 1)].sort()[0] : today}
                     onChange={event => setAdjustmentDate(event.target.value)} />
                 </label>
@@ -800,6 +821,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
                 <form className="grid gap-3" onSubmit={submitDecision}>
                   <h3 id="point-decision-title" className="font-bold">{{ approved: 'Aprovar ajuste', rejected: 'Recusar ajuste', closed: 'Fechar mês', open: 'Reabrir mês' }[decision.status]}</h3>
                   <p className="text-sm text-slate-600">{person?.name} · {decision.row ? datetime.format(decision.row.occurredAt.toDate()) : month}</p>
+                  {decision.row?.replacesId && <p className="text-sm font-semibold">Alteração do horário original: {(() => { const original = rows?.find(item => item.id === decision.row.replacesId); return original ? datetime.format(original.occurredAt.toDate()) : decision.row.replacesId; })()} · Original preservado.</p>}
                   <label className="grid gap-1 text-sm font-medium">Motivo da decisão
                     <textarea className={field} required minLength={4} maxLength={500} rows={3} value={decision.reason}
                       onChange={event => setDecision({ ...decision, reason: event.target.value })} />
@@ -880,10 +902,14 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
                     <div className="min-w-0">
                       <p className="font-semibold">{time.format(row.occurredAt.toDate())}{calendar.format(row.at) !== date.date ? ' (+1 dia)' : ''}</p>
                       {pointVerificationLabel(row) && <small>{pointVerificationLabel(row)}</small>}
-                      <p className="break-words text-sm text-slate-600">{row.kind === 'punch' ? (punchTypes[row.punchType || row.inferredType] || 'Batida original') : `Ajuste · ${punchTypes[row.punchType || row.inferredType] || 'Sem tipo informado'} · ${states[row.status]} · ${row.reason}`}</p>
+                      <p className="break-words text-sm text-slate-600">{row.kind === 'punch' ? ((punchTypes[row.punchType || row.inferredType] || 'Batida original') + (row.superseded ? ' · Original preservado, ajustado' : '')) : `${row.replacesId ? 'Alteração' : 'Ajuste'} · ${punchTypes[row.punchType || row.inferredType] || 'Sem tipo informado'} · ${states[row.status]} · ${row.reason}`}</p>
+                      {row.replacesId && <p className="break-words text-sm text-slate-600">Original: {(() => { const original = rows?.find(item => item.id === row.replacesId); return original ? datetime.format(original.occurredAt.toDate()) : row.replacesId; })()}{row.superseded ? ' · Alteração anterior' : ''}</p>}
                       {row.reviewReason && <p className="break-words text-sm text-slate-600">Motivo da decisão · {row.reviewReason}</p>}
                     </div>
-                    {row.kind === 'punch' && !isTeam && <button type="button" className={button} onClick={() => receipt(row)}>Comprovante de teste</button>}
+                    {row.kind === 'punch' && !isTeam && <div className="flex flex-wrap gap-2">
+                      <button type="button" className={button} onClick={() => receipt(row)}>Comprovante de teste</button>
+                      {row.punchType && !correctionPending(row.id) && !closed && <button type="button" className={button} onClick={() => requestCorrection(row)}>Solicitar alteração</button>}
+                    </div>}
                     {isTeam && !closed && row.status === 'pending' && <div className="flex gap-2">
                       <button className={primary} type="button" disabled={saving} onClick={() => openDecision('approved', row)}>Aprovar</button>
                       <button className={button} type="button" disabled={saving} onClick={() => openDecision('rejected', row)}>Recusar</button>

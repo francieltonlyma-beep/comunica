@@ -20,7 +20,7 @@ export function pointOperationalReport({ companyName, employeeName, month, statu
   const rows = [...days].reverse().map(day => {
     const schedule = day.planned.map(mark => (pointLabels[mark.type] || '') + ' ' + clock.format(mark.at));
     const marks = [...day.records].reverse().map(row => {
-      const kind = row.kind === 'punch' ? 'Original' : ({ approved: 'Ajuste aprovado', pending: 'Ajuste pendente', rejected: 'Ajuste recusado' }[row.status] || 'Ajuste');
+      const kind = row.kind === 'punch' ? (row.superseded ? 'Original preservado · ajustado' : 'Original') : row.replacesId && row.superseded ? 'Alteração anterior' : ({ approved: 'Ajuste aprovado', pending: 'Ajuste pendente', rejected: 'Ajuste recusado' }[row.status] || 'Ajuste');
       return stamp.format(row.at) + ' · ' + (pointLabels[row.punchType || row.inferredType] || 'Sem tipo') + ' · ' + kind + (pointVerificationLabel(row) ? ' · ' + pointVerificationLabel(row) : '');
     });
     const notes = [...day.issues.map(key => pointIssues[key]), ...day.review.flags.map(key => pointReviewLabels[key])];

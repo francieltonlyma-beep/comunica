@@ -64,7 +64,23 @@ export async function timeDevice(db: Firestore, request: CallableRequest) {
       const now = new Date();
       const {previousStart} = punchDays(now);
       const history = await tx.get(records.where('occurredAt', '>=', previousStart).orderBy('occurredAt'));
+      // A correction remains an audit row but only the latest authorized
+      // correction for an original participates in automatic punch sequencing.
+      const approved = new Map<string, FirebaseFirestore.QueryDocumentSnapshot>();
+      const originals = new Map(history.docs.filter(item => item.get('kind') === 'punch').map(item => [item.id, item]));
+      for (const item of history.docs) {
+        const originalId = item.get('replacesId');
+        if (typeof originalId !== 'string' || item.get('kind') !== 'adjustment' || item.get('status') !== 'approved') continue;
+        const original = originals.get(originalId);
+        if (!original || original.get('punchType') !== item.get('punchType')) continue;
+        const previous = approved.get(originalId);
+        const reviewed = item.get('reviewedAt')?.toMillis() || 0;
+        const prior = previous?.get('reviewedAt')?.toMillis() || 0;
+        if (!previous || reviewed > prior || (reviewed === prior && item.id > previous.id)) approved.set(originalId, item);
+      }
       const marks = history.docs.flatMap(item => {
+        if (item.get('kind') === 'punch' && approved.has(item.id)) return [];
+        if (item.get('replacesId') && approved.get(item.get('replacesId'))?.id !== item.id) return [];
         if (item.get('kind') === 'punch') return [{at: item.get('occurredAt').toDate(), type: item.get('punchType') || 'entry'}];
         if (item.get('kind') === 'adjustment' && item.get('status') === 'approved') return [{at: item.get('occurredAt').toDate(), type: item.get('punchType')}];
         return [];
