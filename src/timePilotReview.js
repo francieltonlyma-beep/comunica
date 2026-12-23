@@ -29,7 +29,7 @@ export function pointVerificationLabel(row) {
 const minute = 60000;
 const at = (date, time = '00:00') => Date.parse(date + 'T' + time + ':00-03:00');
 const includesDate = (row, date) => (row.startDate || row.date) <= date && date <= (row.endDate || row.date || row.startDate);
-const effective = row => row.kind === 'punch' || row.status === 'approved';
+const effective = row => !row.superseded && (row.kind === 'punch' || row.status === 'approved');
 const orderedTypes = Object.keys(pointLabels);
 
 function plannedMarks(date, shift) {
@@ -129,7 +129,10 @@ export function buildPointDays({ month, today, now = at(today), rows, schedules,
 
   const sorted = rows.map(row => ({ ...row, at: row.occurredAt.toDate().getTime() }))
     .sort((a, b) => a.at - b.at || String(a.id).localeCompare(String(b.id)));
+  const correctionGroups = new Map();
+  const contingencyReviews = new Map(sorted.filter(row => row.kind === 'contingencyReview' && row.status === 'reviewed').map(row => [row.originalId, row]));
   for (const row of sorted) {
+    if (row.replacesId || row.kind === 'contingencyReview') continue;
     const civil = pointDay.format(row.at);
     const previous = shiftCalendarDate(civil, -1);
     const prior = calendar.get(previous);
@@ -142,6 +145,33 @@ export function buildPointDays({ month, today, now = at(today), rows, schedules,
     const explicit = row.workStart?.toDate();
     const date = explicit ? pointDay.format(explicit) : afterMidnight && !hasPriorExit && !currentStarted && row.punchType !== 'entry' ? previous : civil;
     calendar.get(date)?.rows.push(row);
+    if (row.kind === 'punch' && row.id && calendar.has(date)) correctionGroups.set(row.id, { date, row });
+  }
+  // Retain all originals and requests in the audit trail. Only the latest
+  // approved, same-date/type correction counts in the treated journey.
+  const approved = new Map();
+  for (const row of sorted.filter(item => item.replacesId)) {
+    const original = correctionGroups.get(row.replacesId);
+    if (!original || row.kind !== 'adjustment' || row.punchType !== original.row.punchType ||
+      pointDay.format(row.at) !== pointDay.format(original.row.at)) continue;
+    calendar.get(original.date).rows.push(row);
+    if (row.status !== 'approved') continue;
+    const previous = approved.get(row.replacesId);
+    const reviewed = entry => entry.reviewedAt?.toDate?.().getTime() || entry.createdAt?.toDate?.().getTime() || 0;
+    if (!previous || reviewed(row) > reviewed(previous) ||
+      (reviewed(row) === reviewed(previous) && String(row.id) > String(previous.id))) approved.set(row.replacesId, row);
+  }
+  for (const data of calendar.values()) {
+    data.rows = data.rows.map(row => {
+      if (row.kind === 'punch') {
+        const review = contingencyReviews.get(row.id);
+        const correction = approved.get(row.id);
+        return { ...row, ...(correction ? { superseded: true } : {}),
+          ...(row.verification === 'contingency' && review?.at === row.at ? { contingencyReview: review } : {}) };
+      }
+      if (row.replacesId && row.status === 'approved' && approved.get(row.replacesId)?.id !== row.id) return { ...row, superseded: true };
+      return row;
+    }).sort((a, b) => a.at - b.at || String(a.id).localeCompare(String(b.id)));
   }
 
   const days = [];
@@ -157,6 +187,7 @@ export function buildPointDays({ month, today, now = at(today), rows, schedules,
     const records = classifyRecords(data.rows, planned);
     const marks = records.filter(effective);
     const pending = records.filter(row => row.kind === 'adjustment' && row.status === 'pending').length;
+    const contingencyPending = records.filter(row => row.verification === 'contingency' && !row.contingencyReview).length;
     const { intervals, inconsistent, open } = workedPeriods(marks);
     const plannedMinutes = planned.length ? (end - planned[0].at - (planned.length === 4 ? planned[2].at - planned[1].at : 0)) / minute : 0;
     const recordedMinutes = intervals.reduce((sum, row) => sum + row.end - row.start, 0) / minute;
@@ -172,7 +203,7 @@ export function buildPointDays({ month, today, now = at(today), rows, schedules,
     const types = new Set(marks.map(row => row.punchType || row.inferredType));
     const missingMarks = expected.filter(mark => !types.has(mark.type));
     const issues = [];
-    if (marks.some(row => row.verification === 'contingency')) issues.push('contingency');
+    if (contingencyPending) issues.push('contingency');
     if (confirmedMonth && scheduleReady && past) {
       if (!marks.length && expected.length) issues.push('missing');
       if (missingMarks.some(mark => mark.type === 'entry')) issues.push('entry');
@@ -200,7 +231,7 @@ export function buildPointDays({ month, today, now = at(today), rows, schedules,
     if (!date.startsWith(month)) continue;
     days.push({
       reviewReady, differenceReady, review,
-      date, records: records.reverse(), shifts: dayShifts, attendance, planned, pending, confirmed: marks.length,
+      date, records: records.reverse(), shifts: dayShifts, attendance, planned, pending, contingencyPending, confirmed: marks.length,
       missedMinutes: missed, hasAbsence: attendance.length > 0, missing: issues.includes('missing'), missingMarks: past ? missingMarks : [], issues,
       plannedMinutes, worked, justified, balance: worked + justified - plannedMinutes, past, end: end || 0,
     });

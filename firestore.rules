@@ -1813,9 +1813,33 @@ service cloud.firestore {
           return !exists(path) || (d.reason.size() >= get(path).data.reasonLength
             && (get(path).data.adjustmentDays == 0 || d.occurredAt >= request.time - duration.value(get(path).data.adjustmentDays, 'd')));
         }
+        // A replacement is an adjustment against an original within this
+        // employee's tenant path, never a write to the original itself.
+        function adjustmentMonthKey(t) {
+          let civil = t - duration.value(3, 'h');
+          return string(civil.year()) + '-' + (civil.month() < 10 ? '0' : '') + string(civil.month());
+        }
+        function adjustmentMonthOpen(month) {
+          let path = /databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/timePilotUsers/$(uid)/closures/$(month);
+          return !exists(path) || get(path).data.status != 'closed';
+        }
+        function validReplacement(d) {
+          let original = /databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/timePilotUsers/$(uid)/records/$(d.replacesId);
+          let shift = duration.value(3, 'h');
+          return d.replacesId is string && d.replacesId.matches('^[A-Za-z0-9]{20}$')
+            && d.replacesId != recordId && exists(original) && get(original).data.kind == 'punch'
+            && d.punchType == get(original).data.punchType
+            && (d.occurredAt - shift).date() == (get(original).data.occurredAt - shift).date()
+            && d.workStart == (get(original).data.occurredAt - shift).date() + shift
+            // A first-of-month mark may still belong to the previous overnight
+            // workday. Require both candidate periods open before treatment.
+            && adjustmentMonthOpen(adjustmentMonthKey(d.occurredAt))
+            && adjustmentMonthOpen(adjustmentMonthKey(d.occurredAt - duration.value(1, 'd')));
+        }
         function validPilotAdjustment(d) {
           return d.createdAt == request.time && d.kind == 'adjustment'
-            && d.keys().hasOnly(['kind', 'createdAt', 'occurredAt', 'reason', 'status', 'punchType', 'workStart'])
+            && d.keys().hasOnly(['kind', 'createdAt', 'occurredAt', 'reason', 'status', 'punchType', 'workStart', 'replacesId'])
+            && (!d.keys().hasAny(['replacesId']) || validReplacement(d))
             && (d.keys().hasAny(['punchType', 'workStart'])
               ? d.punchType in ['entry','breakStart','breakEnd','exit'] && d.workStart is timestamp
                 && d.workStart <= d.occurredAt && d.occurredAt < d.workStart + duration.value(2, 'd')
@@ -1823,6 +1847,21 @@ service cloud.firestore {
             && d.occurredAt is timestamp && d.occurredAt <= request.time
             && d.status == 'pending' && d.reason is string && d.reason.size() >= 4 && d.reason.size() <= 500 && adjustmentAllowed(d);
         }
+        function validContingencyReview(d) {
+          let original = /databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/timePilotUsers/$(uid)/records/$(d.originalId);
+          return d.keys().hasOnly(['kind','originalId','occurredAt','status','reviewedAt','reviewedBy','reviewReason'])
+            && d.kind == 'contingencyReview' && d.status == 'reviewed'
+            && d.originalId is string && d.originalId.matches('^[A-Za-z0-9]{20}$')
+            && recordId == 'contingencyReview_' + d.originalId
+            && exists(original) && get(original).data.kind == 'punch' && get(original).data.verification == 'contingency'
+            && d.occurredAt == get(original).data.occurredAt
+            && d.reviewedAt == request.time && d.reviewedBy == request.auth.uid
+            && d.reviewReason is string && d.reviewReason.size() >= 4 && d.reviewReason.size() <= 500
+            && adjustmentMonthOpen(adjustmentMonthKey(d.occurredAt))
+            && adjustmentMonthOpen(adjustmentMonthKey(d.occurredAt - duration.value(1, 'd')));
+        }
+        allow create: if pilotMember() && pointReviewAccess(uid) && timePilotEnabled()
+          && request.auth.uid != uid && validContingencyReview(request.resource.data);
         allow read: if pilotMember() && (request.auth.uid == uid || pointReviewAccess(uid));
         allow create: if pilotMember() && request.auth.uid == uid && timePilotEnabled()
           && recordId.matches("^[A-Za-z0-9]{20}$") && validPilotAdjustment(request.resource.data);
@@ -1830,6 +1869,8 @@ service cloud.firestore {
           && resource.data.kind == 'adjustment' && resource.data.status == 'pending'
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewedAt', 'reviewedBy', 'reviewReason'])
           && request.resource.data.status in ['approved', 'rejected']
+          && (!resource.data.keys().hasAny(['replacesId']) || request.resource.data.status == 'rejected'
+            || validReplacement(request.resource.data))
           && request.resource.data.reviewedAt == request.time
           && request.resource.data.reviewedBy == request.auth.uid
           && (request.resource.data.get('reviewReason', '') == ''

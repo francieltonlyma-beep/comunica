@@ -104,6 +104,51 @@ try {
   await assertFails(updateDoc(record(hr, 'person', 'typed'), review('hr')));
   await assertSucceeds(updateDoc(record(hr, 'person', 'typed'), { ...review('hr'), reviewReason: 'Horário confirmado' }));
 
+  const correctionStart = new Date('2026-01-05T03:00:00Z');
+  const originalDate = new Date('2026-01-05T14:00:00Z');
+  await env.withSecurityRulesDisabled(async context => {
+    const db = context.firestore();
+    await setDoc(record(db, 'person', 'original'), { kind:'punch', punchType:'entry', createdAt:originalDate, occurredAt:originalDate });
+  });
+  await assertSucceeds(setDoc(parameters(admin), { ...limits, adjustmentDays: 0 }));
+  const linked = {...adjustment(), punchType:'entry', occurredAt:new Date('2026-01-05T14:30:00Z'), workStart:correctionStart,
+    reason:'Corrigir horário original', replacesId:'original'.padEnd(20,'0')};
+  await assertFails(setDoc(record(person, 'person','badlinked'), {...linked, replacesId:'absent'.padEnd(20,'0')}));
+  await assertFails(setDoc(record(person, 'person','badlinked'), {...linked, punchType:'exit'}));
+  await assertFails(setDoc(record(person, 'person','badlinked'), {...linked, occurredAt:new Date('2026-01-06T14:00:00Z')}));
+  await assertFails(setDoc(record(peer, 'peer','badlinked'), linked));
+  await assertSucceeds(setDoc(record(person, 'person','linked'), linked));
+  await assertFails(updateDoc(record(person, 'person','linked'), {...review('person'), reviewReason:'Não pode se aprovar'}));
+  await assertFails(updateDoc(record(hr, 'person','linked'), {...review('hr'), reviewedBy:'peer', reviewReason:'Não pode falsificar'}));
+  await assertSucceeds(updateDoc(record(hr, 'person','linked'), {...review('hr'), reviewReason:'Conferência realizada'}));
+  await assertFails(updateDoc(record(hr, 'person','original'), { occurredAt:linked.occurredAt }));
+  await assertSucceeds(setDoc(record(person, 'person','pending2'), linked));
+  await env.withSecurityRulesDisabled(async context => setDoc(doc(context.firestore(), base, 'timePilotUsers', 'person', 'closures', '2026-01'), {status:'closed'}));
+  await assertFails(setDoc(record(person, 'person','closedlink'), linked));
+  await assertFails(updateDoc(record(hr, 'person','pending2'), {...review('hr'), reviewReason:'Mês já fechado'}));
+  await assertSucceeds(updateDoc(record(hr, 'person','pending2'), {...review('hr'), status:'rejected', reviewReason:'Mês já fechado'}));
+  await env.withSecurityRulesDisabled(async context => deleteDoc(doc(context.firestore(), base, 'timePilotUsers', 'person', 'closures', '2026-01')));
+  await assertSucceeds(setDoc(parameters(admin), limits));
+  const pendingContingency = 'contingency'.padEnd(20, '0');
+  const reviewedContingency = db => doc(db, base, 'timePilotUsers', 'person', 'records', 'contingencyReview_' + pendingContingency);
+  await env.withSecurityRulesDisabled(async context => setDoc(record(context.firestore(), 'person', 'contingency'), {
+    kind:'punch', punchType:'entry', verification:'contingency', contingencyReason:'device', createdAt:originalDate, occurredAt:originalDate,
+  }));
+  const verifyContingency = uid => ({kind:'contingencyReview', originalId:pendingContingency, occurredAt:originalDate,
+    status:'reviewed', reviewedAt:serverTimestamp(), reviewedBy:uid, reviewReason:'Conferência da exceção'});
+  await assertFails(setDoc(reviewedContingency(person), verifyContingency('person')));
+  await assertFails(setDoc(reviewedContingency(peer), verifyContingency('peer')));
+  await assertFails(setDoc(reviewedContingency(hr), {...verifyContingency('hr'), occurredAt:new Date(0)}));
+  await assertFails(setDoc(reviewedContingency(hr), {...verifyContingency('hr'), reviewedBy:'person'}));
+  await env.withSecurityRulesDisabled(async context => setDoc(doc(context.firestore(), base, 'timePilotUsers', 'person', 'closures', '2026-01'), {status:'closed'}));
+  await assertFails(setDoc(reviewedContingency(hr), verifyContingency('hr')));
+  await env.withSecurityRulesDisabled(async context => deleteDoc(doc(context.firestore(), base, 'timePilotUsers', 'person', 'closures', '2026-01')));
+  await assertSucceeds(setDoc(reviewedContingency(hr), verifyContingency('hr')));
+  await assertSucceeds(getDoc(reviewedContingency(person)));
+  await assertFails(setDoc(reviewedContingency(hr), verifyContingency('hr')));
+  await assertFails(deleteDoc(reviewedContingency(hr)));
+  await assertFails(updateDoc(record(hr, 'person', 'contingency'), {verification:'webauthn'}));
+
   const companyArea = db => doc(db, base, 'timePunchAreas', 'company');
   const sectorArea = (db, sector = 'store') => doc(db, base, 'timePunchDepartments', sector);
   const area = actor => ({ name: 'Loja', latitude: -25.5, longitude: -54.5, radius: 100, updatedAt: serverTimestamp(), updatedBy: actor });

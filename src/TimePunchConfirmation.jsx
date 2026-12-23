@@ -13,11 +13,12 @@ const date = new Intl.DateTimeFormat('pt-BR', {
 
 export default function TimePunchConfirmation({ confirmation, recordedAt, onDismiss }) {
   const [paused, setPaused] = useState(false);
+  const hasRecordedAt = Boolean(recordedAt);
   useEffect(() => {
-    if (paused) return undefined;
+    if (paused || !hasRecordedAt) return undefined;
     const timer = window.setTimeout(onDismiss, 7200);
     return () => window.clearTimeout(timer);
-  }, [onDismiss, paused]);
+  }, [onDismiss, paused, hasRecordedAt]);
 
   const content = punchConfirmationCopy(confirmation);
   const contingency = confirmation.contingency;

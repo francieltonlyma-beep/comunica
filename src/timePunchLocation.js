@@ -9,9 +9,9 @@ export function pointDepartments(profile) {
 const desiredAccuracy = 15;
 const acquisitionTimeout = 12000;
 
-export function getPunchPosition(geolocation = navigator.geolocation, timeout = acquisitionTimeout) {
+export function getPunchPosition(geolocation = navigator.geolocation, timeout = acquisitionTimeout, signal) {
   return new Promise((resolve, reject) => {
-    if (!geolocation) {
+    if (!geolocation || signal?.aborted) {
       reject(new Error('pointLocation'));
       return;
     }
@@ -21,6 +21,7 @@ export function getPunchPosition(geolocation = navigator.geolocation, timeout = 
     const stop = () => {
       finished = true;
       clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
       if (watch !== undefined) geolocation.clearWatch(watch);
     };
     const finish = () => {
@@ -28,7 +29,12 @@ export function getPunchPosition(geolocation = navigator.geolocation, timeout = 
       if (best) resolve(best);
       else reject(new Error('pointLocation'));
     };
+    const abort = () => {
+      stop();
+      reject(new Error('pointLocation'));
+    };
     const timer = setTimeout(finish, timeout);
+    signal?.addEventListener('abort', abort, { once: true });
     try {
       watch = geolocation.watchPosition(({ coords }) => {
         if (finished) return;
