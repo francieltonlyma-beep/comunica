@@ -150,3 +150,21 @@ test('alteração preserva original e só o último pedido aprovado entra no sal
   assert.equal(waiting.worked,540);
   assert.equal(waiting.records.find(row=>row.id===original.id).superseded,undefined);
 });
+
+test('conferência imutável de contingência resolve alerta sem alterar batida ou saldo', () => {
+  const date='2026-11-10';
+  const original=mark(date+'T08:00','entry',{verification:'contingency',contingencyReason:'device'});
+  const exit=mark(date+'T17:00','exit');
+  const audit={id:'contingencyReview_'+original.id,kind:'contingencyReview',status:'reviewed',originalId:original.id,occurredAt:original.occurredAt,reviewReason:'Verificado pelo gestor'};
+  const settings={...monthSettings,schedules:[dayShift(date)]};
+  const [before]=buildPointDays({...settings,rows:[original,exit]});
+  const [after]=buildPointDays({...settings,rows:[original,exit,audit]});
+  assert.equal(before.contingencyPending,1);
+  assert.equal(after.contingencyPending,0);
+  assert.equal(before.worked,after.worked);
+  assert.equal(after.confirmed,2);
+  assert.equal(after.records.length,2);
+  assert.equal(after.records.find(row=>row.id===original.id).contingencyReview.id,audit.id);
+  assert.ok(!after.issues.includes('contingency'));
+  assert.equal(original.verification,'contingency');
+});

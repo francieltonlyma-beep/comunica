@@ -1847,6 +1847,21 @@ service cloud.firestore {
             && d.occurredAt is timestamp && d.occurredAt <= request.time
             && d.status == 'pending' && d.reason is string && d.reason.size() >= 4 && d.reason.size() <= 500 && adjustmentAllowed(d);
         }
+        function validContingencyReview(d) {
+          let original = /databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/timePilotUsers/$(uid)/records/$(d.originalId);
+          return d.keys().hasOnly(['kind','originalId','occurredAt','status','reviewedAt','reviewedBy','reviewReason'])
+            && d.kind == 'contingencyReview' && d.status == 'reviewed'
+            && d.originalId is string && d.originalId.matches('^[A-Za-z0-9]{20}$')
+            && recordId == 'contingencyReview_' + d.originalId
+            && exists(original) && get(original).data.kind == 'punch' && get(original).data.verification == 'contingency'
+            && d.occurredAt == get(original).data.occurredAt
+            && d.reviewedAt == request.time && d.reviewedBy == request.auth.uid
+            && d.reviewReason is string && d.reviewReason.size() >= 4 && d.reviewReason.size() <= 500
+            && adjustmentMonthOpen(adjustmentMonthKey(d.occurredAt))
+            && adjustmentMonthOpen(adjustmentMonthKey(d.occurredAt - duration.value(1, 'd')));
+        }
+        allow create: if pilotMember() && pointReviewAccess(uid) && timePilotEnabled()
+          && request.auth.uid != uid && validContingencyReview(request.resource.data);
         allow read: if pilotMember() && (request.auth.uid == uid || pointReviewAccess(uid));
         allow create: if pilotMember() && request.auth.uid == uid && timePilotEnabled()
           && recordId.matches("^[A-Za-z0-9]{20}$") && validPilotAdjustment(request.resource.data);
