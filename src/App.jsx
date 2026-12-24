@@ -1,3 +1,4 @@
+import { useScheduledAttendance } from './useScheduledAttendance.js';
 import { companyCollection, tenantCollection } from './data/tenantCollections';
 import { DashboardView, ServicesView, ProductivityView, AnnouncementsView, PollsView, DocumentsView, SectorsView, CareersView, TeamManagementView } from './features/lazyViews.jsx';
 import { civilDateShift, civilDateDaysInclusive } from './features/scheduleDates';
@@ -6640,17 +6641,7 @@ try {
     `attendance-${liveDataAttempt}`, dbUser?.uid);
   const medicalKinds = new Map(privateAttendance.rows.map(({ id, kind }) => [id, kind]));
   const attendanceTime = `${String(todayObj.getHours()).padStart(2, '0')}:${String(todayObj.getMinutes()).padStart(2, '0')}`;
-  const scheduledAttendance = useMemo(() => {
-    const active = new Map();
-    for (const row of absences) {
-      if (!['Folga', 'Ausente'].includes(row.status) || !row.startTime || !row.endTime ||
-          !(row.startDate <= todayStr && todayStr <= row.endDate) ||
-          (row.startDate === todayStr && attendanceTime < row.startTime) ||
-          (row.endDate === todayStr && attendanceTime >= row.endTime)) continue;
-      active.set(String(row.userId), row);
-    }
-    return active;
-  }, [absences, todayStr, attendanceTime]);
+  const scheduledAttendance = useScheduledAttendance(absences, todayStr, attendanceTime);
   const hasTimedAttendance = absences.some(record => (isRecordedUnavailability(record) || ['Folga', 'Ausente'].includes(record.status)) && record.startTime && record.endDate >= todayStr);
   const [, refreshAttendanceTime] = useState(0);
   useEffect(() => {
