@@ -1,12 +1,12 @@
 import { companyCollection, tenantCollection } from './data/tenantCollections';
-import { renderDashboard, renderServices, renderProductivity, renderAnnouncements, renderPolls, renderDocuments, renderSectors, renderCareers, renderTeamManagement } from './features/lazyViews.jsx';
+import { DashboardView, ServicesView, ProductivityView, AnnouncementsView, PollsView, DocumentsView, SectorsView, CareersView, TeamManagementView } from './features/lazyViews.jsx';
 import { civilDateShift, civilDateDaysInclusive } from './features/scheduleDates';
 import { formatDate, formatSectorPostDate } from './app/datePresentation';
 import { handleMainNavigationKeys } from './app/navigationKeys';
 import { VACANCY_QUESTION_TYPES, POLL_QUESTION_TYPES, createPollQuestion, createVacancyQuestion, normalizeVacancyQuiz } from './features/questionnaires';
-import { renderPoint } from './features/pointViews.jsx';
-import { renderSchedule } from './features/scheduleViews.jsx';
-import { renderTeamNavigation, renderAbsenceReport, renderMyDevelopment, renderTeamDevelopment, renderPersonnel, renderSalaryAndDpi } from './features/teamViews.jsx';
+import { PointView } from './features/pointViews.jsx';
+import { ScheduleView } from './features/scheduleViews.jsx';
+import { TeamNavigationView, AbsenceReportView, MyDevelopmentView, TeamDevelopmentView, PersonnelView, SalaryAndDpiView } from './features/teamViews.jsx';
 import { NotificationToast, CloudActivityIndicator, EnvironmentBadge, ModuleLoading } from './app/StatusIndicators';
 import { nextToday, prioritize } from './dayReview.js';
 import { coverageForDay } from './scheduleCoverage.js';
@@ -10994,14 +10994,197 @@ const notificationsToShow = [...notificationItems]
           )}
 
           {/* TAB: DASHBOARD */}
-          {activeTab === 'dashboard' && renderDashboard({
-              PeoplePortal, TextoComEmojis, activeCompany, activePresences, authScope, birthdayMembers, canConfigureScheduleRules, canEditTeamAttendance, canOpenModule, canRegisterMissedWork, canUpdateDailyPresence, currentUser, dashboardAlertsState, dashboardAttendanceState, dashboardAttentionItems, dashboardAttentionTone, dashboardDetail, dashboardDetailMembers, dashboardDetailTitle, dashboardEventsState, dashboardFeedItems, dashboardFeedState, dashboardQuickActions, dashboardRoleLabel, dashboardUpcomingEvents, db, dbUser, departmentsList, employeesList, functionsClient, getNotifTs, getUserDepts, handleDeleteAnnouncement, handleDeleteEvent, handleEnablePushNotifications, handleLikeAnnouncement, handleLikePost, isChatOpen, isDemoWorkspace, isFirebaseAvailable, liveTenantStatus, newMembers, offDutyCount, openBulkSchedule, openDashboardInbox, openSectorPublication, pushToken, rolesList, scheduleScopedCoverageRequirements, setActiveTab, setActiveTutorial, setChatInput, setDashboardDetail, setIsChatOpen, setMgmtSubTab, setPollSearch, setPollViewFilter, startupCounter, tabReleased, todayStr, unreadSummaryReady, unreadThreadCount, vacationCount, workspaceToolbar
-            })}
+          {activeTab === 'dashboard' && (<Suspense fallback={<ModuleLoading label="a visão geral" />}>
+              <DashboardView
+                PeoplePortal={PeoplePortal}
+                TextoComEmojis={TextoComEmojis}
+                activeCompany={activeCompany}
+                activePresences={activePresences}
+                authScope={authScope}
+                birthdayMembers={birthdayMembers}
+                canConfigureScheduleRules={canConfigureScheduleRules}
+                canEditTeamAttendance={canEditTeamAttendance}
+                canOpenModule={canOpenModule}
+                canRegisterMissedWork={canRegisterMissedWork}
+                canUpdateDailyPresence={canUpdateDailyPresence}
+                currentUser={currentUser}
+                dashboardAlertsState={dashboardAlertsState}
+                dashboardAttendanceState={dashboardAttendanceState}
+                dashboardAttentionItems={dashboardAttentionItems}
+                dashboardAttentionTone={dashboardAttentionTone}
+                dashboardDetail={dashboardDetail}
+                dashboardDetailMembers={dashboardDetailMembers}
+                dashboardDetailTitle={dashboardDetailTitle}
+                dashboardEventsState={dashboardEventsState}
+                dashboardFeedItems={dashboardFeedItems}
+                dashboardFeedState={dashboardFeedState}
+                dashboardQuickActions={dashboardQuickActions}
+                dashboardRoleLabel={dashboardRoleLabel}
+                dashboardUpcomingEvents={dashboardUpcomingEvents}
+                db={db}
+                dbUser={dbUser}
+                departmentsList={departmentsList}
+                employeesList={employeesList}
+                functionsClient={functionsClient}
+                getNotifTs={getNotifTs}
+                getUserDepts={getUserDepts}
+                handleDeleteAnnouncement={handleDeleteAnnouncement}
+                handleDeleteEvent={handleDeleteEvent}
+                handleEnablePushNotifications={handleEnablePushNotifications}
+                handleLikeAnnouncement={handleLikeAnnouncement}
+                handleLikePost={handleLikePost}
+                isChatOpen={isChatOpen}
+                isDemoWorkspace={isDemoWorkspace}
+                isFirebaseAvailable={isFirebaseAvailable}
+                liveTenantStatus={liveTenantStatus}
+                newMembers={newMembers}
+                offDutyCount={offDutyCount}
+                openBulkSchedule={openBulkSchedule}
+                openDashboardInbox={openDashboardInbox}
+                openSectorPublication={openSectorPublication}
+                pushToken={pushToken}
+                rolesList={rolesList}
+                scheduleScopedCoverageRequirements={scheduleScopedCoverageRequirements}
+                setActiveTab={setActiveTab}
+                setActiveTutorial={setActiveTutorial}
+                setChatInput={setChatInput}
+                setDashboardDetail={setDashboardDetail}
+                setIsChatOpen={setIsChatOpen}
+                setMgmtSubTab={setMgmtSubTab}
+                setPollSearch={setPollSearch}
+                setPollViewFilter={setPollViewFilter}
+                startupCounter={startupCounter}
+                tabReleased={tabReleased}
+                todayStr={todayStr}
+                unreadSummaryReady={unreadSummaryReady}
+                unreadThreadCount={unreadThreadCount}
+                vacationCount={vacationCount}
+                workspaceToolbar={workspaceToolbar}
+              />
+            </Suspense>)}
 
           {/* TAB: CENTRAL DE SERVIÇOS */}
-          {activeTab === 'services' && renderServices({
-              AssignedPersonnelTasks, DEFAULT_AVATAR, MESSAGE_ACTIVITY_PRIORITY_LABELS, MESSAGE_ACTIVITY_STATUS_CLASSES, MESSAGE_ACTIVITY_STATUS_LABELS, SERVICE_STATUS_CLASSES, SERVICE_TONE_CLASSES, activeCompany, activeServiceCatalog, activityTemplateDraft, activityTemplatesOpen, availableActivityTemplates, canEditActivityRow, canManageActivities, canManageActivityTemplates, canViewActivityInsights, changeServiceActivityView, checklistDrafts, companyServiceCatalog, currentUser, db, dbUser, departmentsList, employeesList, filteredServiceActivities, filteredServiceRequests, formatDueDate, formatManagementTimestamp, getCompanyServiceCategory, getMessageRecipientDepartments, getServiceRecipientCandidates, getServiceRecipientOptions, getServiceRecipientSuggestionReason, handleActivityRecurrenceChange, handleAddServiceChecklistItem, handleApplyActivityTemplate, handleCreateActivityTemplate, handleCreateServiceRequest, handleCreateStandaloneActivity, handleRespondActivityInvitation, handleServiceAssignment, handleServiceDecision, handleServiceStage, handleToggleServiceChecklistItem, handleUpdateServiceActivity, isCreatingServiceRequest, isSavingStandaloneActivity, nextServiceActivities, openActivityConversation, openServiceActivityFromView, openServiceRequestForm, openServiceSettings, openThread, removeDoc, renderProjectedActivity, resetStandaloneActivityDraft, serviceActivityAssigneeFilter, serviceActivityCalendarCells, serviceActivityCalendarLabel, serviceActivityCalendarMonth, serviceActivityDepartment, serviceActivityKanban, serviceActivityLeaderboard, serviceActivityMetrics, serviceActivityPeriodFilter, serviceActivityPriorityFilter, serviceActivityProductivity, serviceActivityRows, serviceActivitySearch, serviceActivityStatusFilter, serviceActivityView, serviceAssigneeFilter, serviceCategoryFilter, serviceDraft, serviceFormOpen, serviceManagementEmployee, serviceManagementEmployeeRows, serviceManagementPeople, serviceManagementPeriod, serviceManagementStatus, serviceManagementTotals, serviceManagementVisibleDemands, serviceMetrics, serviceRecipientSearch, serviceRequestRows, serviceSearch, serviceStatusFilter, serviceWorkspace, setActiveTab, setActiveTutorial, setActivityTemplateDraft, setActivityTemplatesOpen, setChecklistDrafts, setServiceActivityAssigneeFilter, setServiceActivityCalendarMonth, setServiceActivityDepartment, setServiceActivityPeriodFilter, setServiceActivityPriorityFilter, setServiceActivitySearch, setServiceActivityStatusFilter, setServiceAssigneeFilter, setServiceCategoryFilter, setServiceDraft, setServiceFormOpen, setServiceManagementEmployee, setServiceManagementPeriod, setServiceManagementStatus, setServiceRecipientSearch, setServiceSearch, setServiceStatusFilter, setServiceWorkspace, setStandaloneActivityDraft, setStandaloneActivityFormOpen, standaloneActivityDraft, standaloneActivityFormOpen, standaloneActivityRows, todayStr
-            })}
+          {activeTab === 'services' && (<Suspense fallback={<ModuleLoading label="a central de serviços" />}>
+              <ServicesView
+                AssignedPersonnelTasks={AssignedPersonnelTasks}
+                DEFAULT_AVATAR={DEFAULT_AVATAR}
+                MESSAGE_ACTIVITY_PRIORITY_LABELS={MESSAGE_ACTIVITY_PRIORITY_LABELS}
+                MESSAGE_ACTIVITY_STATUS_CLASSES={MESSAGE_ACTIVITY_STATUS_CLASSES}
+                MESSAGE_ACTIVITY_STATUS_LABELS={MESSAGE_ACTIVITY_STATUS_LABELS}
+                SERVICE_STATUS_CLASSES={SERVICE_STATUS_CLASSES}
+                SERVICE_TONE_CLASSES={SERVICE_TONE_CLASSES}
+                activeCompany={activeCompany}
+                activeServiceCatalog={activeServiceCatalog}
+                activityTemplateDraft={activityTemplateDraft}
+                activityTemplatesOpen={activityTemplatesOpen}
+                availableActivityTemplates={availableActivityTemplates}
+                canEditActivityRow={canEditActivityRow}
+                canManageActivities={canManageActivities}
+                canManageActivityTemplates={canManageActivityTemplates}
+                canViewActivityInsights={canViewActivityInsights}
+                changeServiceActivityView={changeServiceActivityView}
+                checklistDrafts={checklistDrafts}
+                companyServiceCatalog={companyServiceCatalog}
+                currentUser={currentUser}
+                db={db}
+                dbUser={dbUser}
+                departmentsList={departmentsList}
+                employeesList={employeesList}
+                filteredServiceActivities={filteredServiceActivities}
+                filteredServiceRequests={filteredServiceRequests}
+                formatDueDate={formatDueDate}
+                formatManagementTimestamp={formatManagementTimestamp}
+                getCompanyServiceCategory={getCompanyServiceCategory}
+                getMessageRecipientDepartments={getMessageRecipientDepartments}
+                getServiceRecipientCandidates={getServiceRecipientCandidates}
+                getServiceRecipientOptions={getServiceRecipientOptions}
+                getServiceRecipientSuggestionReason={getServiceRecipientSuggestionReason}
+                handleActivityRecurrenceChange={handleActivityRecurrenceChange}
+                handleAddServiceChecklistItem={handleAddServiceChecklistItem}
+                handleApplyActivityTemplate={handleApplyActivityTemplate}
+                handleCreateActivityTemplate={handleCreateActivityTemplate}
+                handleCreateServiceRequest={handleCreateServiceRequest}
+                handleCreateStandaloneActivity={handleCreateStandaloneActivity}
+                handleRespondActivityInvitation={handleRespondActivityInvitation}
+                handleServiceAssignment={handleServiceAssignment}
+                handleServiceDecision={handleServiceDecision}
+                handleServiceStage={handleServiceStage}
+                handleToggleServiceChecklistItem={handleToggleServiceChecklistItem}
+                handleUpdateServiceActivity={handleUpdateServiceActivity}
+                isCreatingServiceRequest={isCreatingServiceRequest}
+                isSavingStandaloneActivity={isSavingStandaloneActivity}
+                nextServiceActivities={nextServiceActivities}
+                openActivityConversation={openActivityConversation}
+                openServiceActivityFromView={openServiceActivityFromView}
+                openServiceRequestForm={openServiceRequestForm}
+                openServiceSettings={openServiceSettings}
+                openThread={openThread}
+                removeDoc={removeDoc}
+                renderProjectedActivity={renderProjectedActivity}
+                resetStandaloneActivityDraft={resetStandaloneActivityDraft}
+                serviceActivityAssigneeFilter={serviceActivityAssigneeFilter}
+                serviceActivityCalendarCells={serviceActivityCalendarCells}
+                serviceActivityCalendarLabel={serviceActivityCalendarLabel}
+                serviceActivityCalendarMonth={serviceActivityCalendarMonth}
+                serviceActivityDepartment={serviceActivityDepartment}
+                serviceActivityKanban={serviceActivityKanban}
+                serviceActivityLeaderboard={serviceActivityLeaderboard}
+                serviceActivityMetrics={serviceActivityMetrics}
+                serviceActivityPeriodFilter={serviceActivityPeriodFilter}
+                serviceActivityPriorityFilter={serviceActivityPriorityFilter}
+                serviceActivityProductivity={serviceActivityProductivity}
+                serviceActivityRows={serviceActivityRows}
+                serviceActivitySearch={serviceActivitySearch}
+                serviceActivityStatusFilter={serviceActivityStatusFilter}
+                serviceActivityView={serviceActivityView}
+                serviceAssigneeFilter={serviceAssigneeFilter}
+                serviceCategoryFilter={serviceCategoryFilter}
+                serviceDraft={serviceDraft}
+                serviceFormOpen={serviceFormOpen}
+                serviceManagementEmployee={serviceManagementEmployee}
+                serviceManagementEmployeeRows={serviceManagementEmployeeRows}
+                serviceManagementPeople={serviceManagementPeople}
+                serviceManagementPeriod={serviceManagementPeriod}
+                serviceManagementStatus={serviceManagementStatus}
+                serviceManagementTotals={serviceManagementTotals}
+                serviceManagementVisibleDemands={serviceManagementVisibleDemands}
+                serviceMetrics={serviceMetrics}
+                serviceRecipientSearch={serviceRecipientSearch}
+                serviceRequestRows={serviceRequestRows}
+                serviceSearch={serviceSearch}
+                serviceStatusFilter={serviceStatusFilter}
+                serviceWorkspace={serviceWorkspace}
+                setActiveTab={setActiveTab}
+                setActiveTutorial={setActiveTutorial}
+                setActivityTemplateDraft={setActivityTemplateDraft}
+                setActivityTemplatesOpen={setActivityTemplatesOpen}
+                setChecklistDrafts={setChecklistDrafts}
+                setServiceActivityAssigneeFilter={setServiceActivityAssigneeFilter}
+                setServiceActivityCalendarMonth={setServiceActivityCalendarMonth}
+                setServiceActivityDepartment={setServiceActivityDepartment}
+                setServiceActivityPeriodFilter={setServiceActivityPeriodFilter}
+                setServiceActivityPriorityFilter={setServiceActivityPriorityFilter}
+                setServiceActivitySearch={setServiceActivitySearch}
+                setServiceActivityStatusFilter={setServiceActivityStatusFilter}
+                setServiceAssigneeFilter={setServiceAssigneeFilter}
+                setServiceCategoryFilter={setServiceCategoryFilter}
+                setServiceDraft={setServiceDraft}
+                setServiceFormOpen={setServiceFormOpen}
+                setServiceManagementEmployee={setServiceManagementEmployee}
+                setServiceManagementPeriod={setServiceManagementPeriod}
+                setServiceManagementStatus={setServiceManagementStatus}
+                setServiceRecipientSearch={setServiceRecipientSearch}
+                setServiceSearch={setServiceSearch}
+                setServiceStatusFilter={setServiceStatusFilter}
+                setServiceWorkspace={setServiceWorkspace}
+                setStandaloneActivityDraft={setStandaloneActivityDraft}
+                setStandaloneActivityFormOpen={setStandaloneActivityFormOpen}
+                standaloneActivityDraft={standaloneActivityDraft}
+                standaloneActivityFormOpen={standaloneActivityFormOpen}
+                standaloneActivityRows={standaloneActivityRows}
+                todayStr={todayStr}
+              />
+            </Suspense>)}
 
           {selectedServiceActivity && (() => {
             const row = selectedServiceActivity;
@@ -11050,19 +11233,83 @@ const notificationsToShow = [...notificationItems]
           )}
 
           {/* TAB: PRODUCTIVITY */}
-          {activeTab === 'productivity' && renderProductivity({
-              TextoComEmojis, canAccessProductivity, canManageAllProductivity, currentUser, formatDate, handleDeleteProductivity, handleEditProductivity, prodFilterAuthor, prodFilterDescription, prodFilterEnd, prodFilterGroup, prodFilterStart, productivityAuthors, productivityLogs, setNewProdLog, setProdFilterAuthor, setProdFilterDescription, setProdFilterEnd, setProdFilterGroup, setProdFilterStart, setShowProdModal, visibleProductivityLogs
-            })}
+          {activeTab === 'productivity' && (<Suspense fallback={<ModuleLoading label="a produtividade" />}>
+              <ProductivityView
+                TextoComEmojis={TextoComEmojis}
+                canAccessProductivity={canAccessProductivity}
+                canManageAllProductivity={canManageAllProductivity}
+                currentUser={currentUser}
+                formatDate={formatDate}
+                handleDeleteProductivity={handleDeleteProductivity}
+                handleEditProductivity={handleEditProductivity}
+                prodFilterAuthor={prodFilterAuthor}
+                prodFilterDescription={prodFilterDescription}
+                prodFilterEnd={prodFilterEnd}
+                prodFilterGroup={prodFilterGroup}
+                prodFilterStart={prodFilterStart}
+                productivityAuthors={productivityAuthors}
+                productivityLogs={productivityLogs}
+                setNewProdLog={setNewProdLog}
+                setProdFilterAuthor={setProdFilterAuthor}
+                setProdFilterDescription={setProdFilterDescription}
+                setProdFilterEnd={setProdFilterEnd}
+                setProdFilterGroup={setProdFilterGroup}
+                setProdFilterStart={setProdFilterStart}
+                setShowProdModal={setShowProdModal}
+                visibleProductivityLogs={visibleProductivityLogs}
+              />
+            </Suspense>)}
 
           {/* TAB: ANNOUNCEMENTS */}
-          {activeTab === 'announcements' && renderAnnouncements({
-              TextoComEmojis, announcements, canViewEngagement, currentUser, expandedAnnouncements, getRelativeDate, handleConfirmAnnouncementRead, handleDeleteAnnouncement, handleLikeAnnouncement, setEngagementDetail, setExpandedAnnouncements, setShowAnnModal
-            })}
+          {activeTab === 'announcements' && (<Suspense fallback={<ModuleLoading label="os avisos" />}>
+              <AnnouncementsView
+                TextoComEmojis={TextoComEmojis}
+                announcements={announcements}
+                canViewEngagement={canViewEngagement}
+                currentUser={currentUser}
+                expandedAnnouncements={expandedAnnouncements}
+                getRelativeDate={getRelativeDate}
+                handleConfirmAnnouncementRead={handleConfirmAnnouncementRead}
+                handleDeleteAnnouncement={handleDeleteAnnouncement}
+                handleLikeAnnouncement={handleLikeAnnouncement}
+                setEngagementDetail={setEngagementDetail}
+                setExpandedAnnouncements={setExpandedAnnouncements}
+                setShowAnnModal={setShowAnnModal}
+              />
+            </Suspense>)}
 
           {/* TAB: POLLS */}
-          {activeTab === 'polls' && renderPolls({
-              POLL_QUESTION_TYPES, SurveyLibrary, TextoComEmojis, activeCompany, activePollsCount, currentPollVote, currentUser, eligiblePollsList, employeesList, formatDate, functionsClient, handleVotePoll, pendingPollResponses, pollAverageParticipation, pollEmployeeIds, pollFormGroups, pollSearch, pollTimelineEntries, pollViewFilter, setActiveTutorial, setPollSearch, setPollViewFilter, setShowPollModal, setSurveyResponseGroup, todayStr, triggerNotification, visiblePolls
-            })}
+          {activeTab === 'polls' && (<Suspense fallback={<ModuleLoading label="as enquetes" />}>
+              <PollsView
+                POLL_QUESTION_TYPES={POLL_QUESTION_TYPES}
+                SurveyLibrary={SurveyLibrary}
+                TextoComEmojis={TextoComEmojis}
+                activeCompany={activeCompany}
+                activePollsCount={activePollsCount}
+                currentPollVote={currentPollVote}
+                currentUser={currentUser}
+                eligiblePollsList={eligiblePollsList}
+                employeesList={employeesList}
+                formatDate={formatDate}
+                functionsClient={functionsClient}
+                handleVotePoll={handleVotePoll}
+                pendingPollResponses={pendingPollResponses}
+                pollAverageParticipation={pollAverageParticipation}
+                pollEmployeeIds={pollEmployeeIds}
+                pollFormGroups={pollFormGroups}
+                pollSearch={pollSearch}
+                pollTimelineEntries={pollTimelineEntries}
+                pollViewFilter={pollViewFilter}
+                setActiveTutorial={setActiveTutorial}
+                setPollSearch={setPollSearch}
+                setPollViewFilter={setPollViewFilter}
+                setShowPollModal={setShowPollModal}
+                setSurveyResponseGroup={setSurveyResponseGroup}
+                todayStr={todayStr}
+                triggerNotification={triggerNotification}
+                visiblePolls={visiblePolls}
+              />
+            </Suspense>)}
 
           {/* TAB: DOCUMENTS */}
           {activeTab === 'whistleblowing' && canManageWhistleblowing && (
@@ -11088,52 +11335,547 @@ const notificationsToShow = [...notificationItems]
             }} />
           )}
 
-          {activeTab === 'careers' && canOpenCareers && renderCareers({
-              ExternalDesk, activeCompany, applicationRetentionMs, callGemini, canPrepareAdmission, careerActiveScope, careerAgendaState, careerApplicationDetail, careerApplications, careerAverageFit, careerCandidateSearch, careerCities, careerCityFilter, careerComparisonApplications, careerDetailSelected, careerExpired, careerExpiring, careerFilteredApplications, careerFilteredPeople, careerFilteredScope, careerFitFilter, careerNow, careerOpportunityTitle, careerQueueFilter, careerRegistrationUrl, careerRoleFilter, careerRoleNames, careerSectorFilter, careerSelectedVacancy, careerSort, careerSourceFilter, careerStageFilter, careerStageGroups, careerTimingGroups, careerToday, careerVacancyCounts, careerVacancyDetail, careerVacancyFilter, careerVacancyOptions, careerVacancySearch, careerVacancyStatus, careerViewMode, careerVisibleGroups, careerVisibleVacancies, careerWorkspace, confidentialPersonnel, confirmCareerCleanup, copyCareerRegistrationUrl, db, dbUser, departmentsList, editPublishedVacancy, editVacancyDeadline, getTenantCollection, handleArchiveVacancy, handleCloseVacancy, handlePurgeExpiredCareers, openCareerApplicationDetail, openCareerApplications, openCareerVacancy, openVacancyForm, prepareHiredAdmission, renderCareerCandidateCard, returnToCareerBoard, saveVacancyDeadline, savingVacancyDeadline, setActiveTutorial, setCareerApplicationSelection, setCareerCandidateSearch, setCareerCityFilter, setCareerComparisonIds, setCareerFitFilter, setCareerLibraryCompanyId, setCareerQueueFilter, setCareerRoleFilter, setCareerSectorFilter, setCareerSort, setCareerSourceFilter, setCareerStageFilter, setCareerVacancyDetailId, setCareerVacancyFilter, setCareerVacancySearch, setCareerVacancyStatus, setCareerViewMode, setCareerWorkspace, setConfirmCareerCleanup, setVacancyDeadlineDraft, vacancyDeadlineDraft, vacancyEditorDate
-            })}
+          {activeTab === 'careers' && canOpenCareers && (<Suspense fallback={<ModuleLoading label="o banco de talentos" />}>
+              <CareersView
+                ExternalDesk={ExternalDesk}
+                activeCompany={activeCompany}
+                applicationRetentionMs={applicationRetentionMs}
+                callGemini={callGemini}
+                canPrepareAdmission={canPrepareAdmission}
+                careerActiveScope={careerActiveScope}
+                careerAgendaState={careerAgendaState}
+                careerApplicationDetail={careerApplicationDetail}
+                careerApplications={careerApplications}
+                careerAverageFit={careerAverageFit}
+                careerCandidateSearch={careerCandidateSearch}
+                careerCities={careerCities}
+                careerCityFilter={careerCityFilter}
+                careerComparisonApplications={careerComparisonApplications}
+                careerDetailSelected={careerDetailSelected}
+                careerExpired={careerExpired}
+                careerExpiring={careerExpiring}
+                careerFilteredApplications={careerFilteredApplications}
+                careerFilteredPeople={careerFilteredPeople}
+                careerFilteredScope={careerFilteredScope}
+                careerFitFilter={careerFitFilter}
+                careerNow={careerNow}
+                careerOpportunityTitle={careerOpportunityTitle}
+                careerQueueFilter={careerQueueFilter}
+                careerRegistrationUrl={careerRegistrationUrl}
+                careerRoleFilter={careerRoleFilter}
+                careerRoleNames={careerRoleNames}
+                careerSectorFilter={careerSectorFilter}
+                careerSelectedVacancy={careerSelectedVacancy}
+                careerSort={careerSort}
+                careerSourceFilter={careerSourceFilter}
+                careerStageFilter={careerStageFilter}
+                careerStageGroups={careerStageGroups}
+                careerTimingGroups={careerTimingGroups}
+                careerToday={careerToday}
+                careerVacancyCounts={careerVacancyCounts}
+                careerVacancyDetail={careerVacancyDetail}
+                careerVacancyFilter={careerVacancyFilter}
+                careerVacancyOptions={careerVacancyOptions}
+                careerVacancySearch={careerVacancySearch}
+                careerVacancyStatus={careerVacancyStatus}
+                careerViewMode={careerViewMode}
+                careerVisibleGroups={careerVisibleGroups}
+                careerVisibleVacancies={careerVisibleVacancies}
+                careerWorkspace={careerWorkspace}
+                confidentialPersonnel={confidentialPersonnel}
+                confirmCareerCleanup={confirmCareerCleanup}
+                copyCareerRegistrationUrl={copyCareerRegistrationUrl}
+                db={db}
+                dbUser={dbUser}
+                departmentsList={departmentsList}
+                editPublishedVacancy={editPublishedVacancy}
+                editVacancyDeadline={editVacancyDeadline}
+                getTenantCollection={getTenantCollection}
+                handleArchiveVacancy={handleArchiveVacancy}
+                handleCloseVacancy={handleCloseVacancy}
+                handlePurgeExpiredCareers={handlePurgeExpiredCareers}
+                openCareerApplicationDetail={openCareerApplicationDetail}
+                openCareerApplications={openCareerApplications}
+                openCareerVacancy={openCareerVacancy}
+                openVacancyForm={openVacancyForm}
+                prepareHiredAdmission={prepareHiredAdmission}
+                renderCareerCandidateCard={renderCareerCandidateCard}
+                returnToCareerBoard={returnToCareerBoard}
+                saveVacancyDeadline={saveVacancyDeadline}
+                savingVacancyDeadline={savingVacancyDeadline}
+                setActiveTutorial={setActiveTutorial}
+                setCareerApplicationSelection={setCareerApplicationSelection}
+                setCareerCandidateSearch={setCareerCandidateSearch}
+                setCareerCityFilter={setCareerCityFilter}
+                setCareerComparisonIds={setCareerComparisonIds}
+                setCareerFitFilter={setCareerFitFilter}
+                setCareerLibraryCompanyId={setCareerLibraryCompanyId}
+                setCareerQueueFilter={setCareerQueueFilter}
+                setCareerRoleFilter={setCareerRoleFilter}
+                setCareerSectorFilter={setCareerSectorFilter}
+                setCareerSort={setCareerSort}
+                setCareerSourceFilter={setCareerSourceFilter}
+                setCareerStageFilter={setCareerStageFilter}
+                setCareerVacancyDetailId={setCareerVacancyDetailId}
+                setCareerVacancyFilter={setCareerVacancyFilter}
+                setCareerVacancySearch={setCareerVacancySearch}
+                setCareerVacancyStatus={setCareerVacancyStatus}
+                setCareerViewMode={setCareerViewMode}
+                setCareerWorkspace={setCareerWorkspace}
+                setConfirmCareerCleanup={setConfirmCareerCleanup}
+                setVacancyDeadlineDraft={setVacancyDeadlineDraft}
+                vacancyDeadlineDraft={vacancyDeadlineDraft}
+                vacancyEditorDate={vacancyEditorDate}
+              />
+            </Suspense>)}
 
           {/* TAB: DOCUMENTS */}
-          {activeTab === 'documents' && renderDocuments({
-              DOCUMENT_CATEGORIES, TextoComEmojis, accessibleDocuments, availableDocumentFolders, canViewEngagement, channelDepts, currentUser, departmentsList, documentCategoryFilter, documentDepartmentFilter, documentFolderFilter, documentReadingFilter, documentReviewFilter, documentSearch, documentSort, documentTypeFilter, editingDocumentFolder, editingDocumentFolderId, editingDocumentReviewDate, editingDocumentReviewId, formatDate, handleConfirmDocumentRead, handleDeleteDocument, handleDownload, handleMoveDocument, handleUpdateDocumentReview, overdueDocumentReviews, pendingDocumentReads, setActiveTutorial, setDocumentCategoryFilter, setDocumentDepartmentFilter, setDocumentFolderFilter, setDocumentReadingFilter, setDocumentReviewFilter, setDocumentSearch, setDocumentSort, setDocumentTypeFilter, setEditingDocumentFolder, setEditingDocumentFolderId, setEditingDocumentReviewDate, setEditingDocumentReviewId, setEngagementDetail, setShowDocumentFilters, setShowDocumentModal, showDocumentFilters, todayStr, upcomingDocumentReviews, visibleDocuments
-            })}
+          {activeTab === 'documents' && (<Suspense fallback={<ModuleLoading label="os documentos" />}>
+              <DocumentsView
+                DOCUMENT_CATEGORIES={DOCUMENT_CATEGORIES}
+                TextoComEmojis={TextoComEmojis}
+                accessibleDocuments={accessibleDocuments}
+                availableDocumentFolders={availableDocumentFolders}
+                canViewEngagement={canViewEngagement}
+                channelDepts={channelDepts}
+                currentUser={currentUser}
+                departmentsList={departmentsList}
+                documentCategoryFilter={documentCategoryFilter}
+                documentDepartmentFilter={documentDepartmentFilter}
+                documentFolderFilter={documentFolderFilter}
+                documentReadingFilter={documentReadingFilter}
+                documentReviewFilter={documentReviewFilter}
+                documentSearch={documentSearch}
+                documentSort={documentSort}
+                documentTypeFilter={documentTypeFilter}
+                editingDocumentFolder={editingDocumentFolder}
+                editingDocumentFolderId={editingDocumentFolderId}
+                editingDocumentReviewDate={editingDocumentReviewDate}
+                editingDocumentReviewId={editingDocumentReviewId}
+                formatDate={formatDate}
+                handleConfirmDocumentRead={handleConfirmDocumentRead}
+                handleDeleteDocument={handleDeleteDocument}
+                handleDownload={handleDownload}
+                handleMoveDocument={handleMoveDocument}
+                handleUpdateDocumentReview={handleUpdateDocumentReview}
+                overdueDocumentReviews={overdueDocumentReviews}
+                pendingDocumentReads={pendingDocumentReads}
+                setActiveTutorial={setActiveTutorial}
+                setDocumentCategoryFilter={setDocumentCategoryFilter}
+                setDocumentDepartmentFilter={setDocumentDepartmentFilter}
+                setDocumentFolderFilter={setDocumentFolderFilter}
+                setDocumentReadingFilter={setDocumentReadingFilter}
+                setDocumentReviewFilter={setDocumentReviewFilter}
+                setDocumentSearch={setDocumentSearch}
+                setDocumentSort={setDocumentSort}
+                setDocumentTypeFilter={setDocumentTypeFilter}
+                setEditingDocumentFolder={setEditingDocumentFolder}
+                setEditingDocumentFolderId={setEditingDocumentFolderId}
+                setEditingDocumentReviewDate={setEditingDocumentReviewDate}
+                setEditingDocumentReviewId={setEditingDocumentReviewId}
+                setEngagementDetail={setEngagementDetail}
+                setShowDocumentFilters={setShowDocumentFilters}
+                setShowDocumentModal={setShowDocumentModal}
+                showDocumentFilters={showDocumentFilters}
+                todayStr={todayStr}
+                upcomingDocumentReviews={upcomingDocumentReviews}
+                visibleDocuments={visibleDocuments}
+              />
+            </Suspense>)}
 
           {/* TAB: SECTORS */}
-          {activeTab === 'sectors' && renderSectors({
-              TextoComEmojis, channelDepts, currentUser, departmentsList, filteredSectorPosts, formatSectorPostDate, handleDeletePost, isAutomaticSectorPost, openSectorPublication, sectorFilter, sectorPostType, setNewPost, setSectorFilter, setSectorPostLimit, setSectorPostType, setShowPostModal, todayStr, visibleSectorPosts, yesterday
-            })}
+          {activeTab === 'sectors' && (<Suspense fallback={<ModuleLoading label="os canais" />}>
+              <SectorsView
+                TextoComEmojis={TextoComEmojis}
+                channelDepts={channelDepts}
+                currentUser={currentUser}
+                departmentsList={departmentsList}
+                filteredSectorPosts={filteredSectorPosts}
+                formatSectorPostDate={formatSectorPostDate}
+                handleDeletePost={handleDeletePost}
+                isAutomaticSectorPost={isAutomaticSectorPost}
+                openSectorPublication={openSectorPublication}
+                sectorFilter={sectorFilter}
+                sectorPostType={sectorPostType}
+                setNewPost={setNewPost}
+                setSectorFilter={setSectorFilter}
+                setSectorPostLimit={setSectorPostLimit}
+                setSectorPostType={setSectorPostType}
+                setShowPostModal={setShowPostModal}
+                todayStr={todayStr}
+                visibleSectorPosts={visibleSectorPosts}
+                yesterday={yesterday}
+              />
+            </Suspense>)}
 
-          {activeTab === 'time-pilot' && canOpenModule('time-pilot') && renderPoint({
-              TimePilotWorkspace, absences, activeCompany, activeEmployeeIds, appId, calendarEvents, canConfigureScheduleRules, canOpenModule, canReviewCompanyPoint, canUsePersonnel, confidentialPersonnel, currentUser, db, dbUser, departmentsList, employeesList, functionsClient, getUserDepts, isSavingBulkSchedule, isScheduleManager, liveTenantStatus, medicalKinds, normalizedText, openBulkSchedule, openTeamEmployeeView, operationalPresence, planningJourney, pointContext, pointGuide, pointManagerDepartments, pointReminderLaunch, reviewAttendanceFrom, saveBulkSchedule, savedScheduleRules, scheduleAccessProfile, scheduleCoverageReady, scheduleCoverageSources, schedulePlanningDataReady, scheduleRangeKey, scheduleScope, setActiveTab, setAutomaticScheduleRuleTab, setPointPlanning, setSelectedCalendarDay, timePilotCompany, timePilotSetting
-            })}
+          {activeTab === 'time-pilot' && canOpenModule('time-pilot') && <PointView
+                TimePilotWorkspace={TimePilotWorkspace}
+                absences={absences}
+                activeCompany={activeCompany}
+                activeEmployeeIds={activeEmployeeIds}
+                appId={appId}
+                calendarEvents={calendarEvents}
+                canConfigureScheduleRules={canConfigureScheduleRules}
+                canOpenModule={canOpenModule}
+                canReviewCompanyPoint={canReviewCompanyPoint}
+                canUsePersonnel={canUsePersonnel}
+                confidentialPersonnel={confidentialPersonnel}
+                currentUser={currentUser}
+                db={db}
+                dbUser={dbUser}
+                departmentsList={departmentsList}
+                employeesList={employeesList}
+                functionsClient={functionsClient}
+                getUserDepts={getUserDepts}
+                isSavingBulkSchedule={isSavingBulkSchedule}
+                isScheduleManager={isScheduleManager}
+                liveTenantStatus={liveTenantStatus}
+                medicalKinds={medicalKinds}
+                normalizedText={normalizedText}
+                openBulkSchedule={openBulkSchedule}
+                openTeamEmployeeView={openTeamEmployeeView}
+                operationalPresence={operationalPresence}
+                planningJourney={planningJourney}
+                pointContext={pointContext}
+                pointGuide={pointGuide}
+                pointManagerDepartments={pointManagerDepartments}
+                pointReminderLaunch={pointReminderLaunch}
+                reviewAttendanceFrom={reviewAttendanceFrom}
+                saveBulkSchedule={saveBulkSchedule}
+                savedScheduleRules={savedScheduleRules}
+                scheduleAccessProfile={scheduleAccessProfile}
+                scheduleCoverageReady={scheduleCoverageReady}
+                scheduleCoverageSources={scheduleCoverageSources}
+                schedulePlanningDataReady={schedulePlanningDataReady}
+                scheduleRangeKey={scheduleRangeKey}
+                scheduleScope={scheduleScope}
+                setActiveTab={setActiveTab}
+                setAutomaticScheduleRuleTab={setAutomaticScheduleRuleTab}
+                setPointPlanning={setPointPlanning}
+                setSelectedCalendarDay={setSelectedCalendarDay}
+                timePilotCompany={timePilotCompany}
+                timePilotSetting={timePilotSetting}
+              />}
 
           {/* TAB: SCALE & CALENDAR */}
-          {activeTab === 'scale' && renderSchedule({
-              ScheduleCalendar, activeCompany, activityRowsForMonth, appId, calendarEvents, canConfigureScheduleRules, canEditCareerInterview, canOpenCareers, canOpenModule, canRegisterMedicalAttendance, canUsePersonnel, careerAgendaState, careerApplications, careerInterviewDraft, currentUser, dashboardAttendanceState, db, dbUser, deletingScheduleId, getTenantCollection, getUserDepts, handleDeleteAbsence, handleDeleteEvent, handleDeleteSchedule, isFirebaseAvailable, isManager, isSavingPublishedSchedule, isSavingScheduleSwapRequest, isScheduleManager, openBulkSchedule, openCareerInterview, openPresenceForDate, openPublishedScheduleEdit, openPublishedScheduleSwap, openPublishedScheduleSwapRequest, openServiceActivityFromView, presenceReady, publishedScheduleEdit, publishedScheduleSwap, publishedScheduleSwapRequest, reviewAttendanceFrom, reviewScheduleRuleOrigin, reviewScheduleSwapRequest, saveScheduleCoverageRequirements, scheduleAccessProfile, scheduleCoverageError, scheduleCoverageReady, scheduleCoverageSources, scheduleDurationToText, schedulePresence, scheduleScope, scheduleScopedAbsences, scheduleScopedCoverageRequirements, scheduleScopedSchedules, scheduleSwapRequests, selectedCalendarDay, setActiveTab, setNewAbsence, setNewEvent, setSelectedCalendarDay, setServiceWorkspace, setShowAbsenceModal, setShowEventModal, showAbsenceModal, showBulkScheduleModal, showEventModal, showPresenceModal, teamStatus, todayStr, updateScheduleSwapRequest
-            })}
+          {activeTab === 'scale' && <ScheduleView
+                ScheduleCalendar={ScheduleCalendar}
+                activeCompany={activeCompany}
+                activityRowsForMonth={activityRowsForMonth}
+                appId={appId}
+                calendarEvents={calendarEvents}
+                canConfigureScheduleRules={canConfigureScheduleRules}
+                canEditCareerInterview={canEditCareerInterview}
+                canOpenCareers={canOpenCareers}
+                canOpenModule={canOpenModule}
+                canRegisterMedicalAttendance={canRegisterMedicalAttendance}
+                canUsePersonnel={canUsePersonnel}
+                careerAgendaState={careerAgendaState}
+                careerApplications={careerApplications}
+                careerInterviewDraft={careerInterviewDraft}
+                currentUser={currentUser}
+                dashboardAttendanceState={dashboardAttendanceState}
+                db={db}
+                dbUser={dbUser}
+                deletingScheduleId={deletingScheduleId}
+                getTenantCollection={getTenantCollection}
+                getUserDepts={getUserDepts}
+                handleDeleteAbsence={handleDeleteAbsence}
+                handleDeleteEvent={handleDeleteEvent}
+                handleDeleteSchedule={handleDeleteSchedule}
+                isFirebaseAvailable={isFirebaseAvailable}
+                isManager={isManager}
+                isSavingPublishedSchedule={isSavingPublishedSchedule}
+                isSavingScheduleSwapRequest={isSavingScheduleSwapRequest}
+                isScheduleManager={isScheduleManager}
+                openBulkSchedule={openBulkSchedule}
+                openCareerInterview={openCareerInterview}
+                openPresenceForDate={openPresenceForDate}
+                openPublishedScheduleEdit={openPublishedScheduleEdit}
+                openPublishedScheduleSwap={openPublishedScheduleSwap}
+                openPublishedScheduleSwapRequest={openPublishedScheduleSwapRequest}
+                openServiceActivityFromView={openServiceActivityFromView}
+                presenceReady={presenceReady}
+                publishedScheduleEdit={publishedScheduleEdit}
+                publishedScheduleSwap={publishedScheduleSwap}
+                publishedScheduleSwapRequest={publishedScheduleSwapRequest}
+                reviewAttendanceFrom={reviewAttendanceFrom}
+                reviewScheduleRuleOrigin={reviewScheduleRuleOrigin}
+                reviewScheduleSwapRequest={reviewScheduleSwapRequest}
+                saveScheduleCoverageRequirements={saveScheduleCoverageRequirements}
+                scheduleAccessProfile={scheduleAccessProfile}
+                scheduleCoverageError={scheduleCoverageError}
+                scheduleCoverageReady={scheduleCoverageReady}
+                scheduleCoverageSources={scheduleCoverageSources}
+                scheduleDurationToText={scheduleDurationToText}
+                schedulePresence={schedulePresence}
+                scheduleScope={scheduleScope}
+                scheduleScopedAbsences={scheduleScopedAbsences}
+                scheduleScopedCoverageRequirements={scheduleScopedCoverageRequirements}
+                scheduleScopedSchedules={scheduleScopedSchedules}
+                scheduleSwapRequests={scheduleSwapRequests}
+                selectedCalendarDay={selectedCalendarDay}
+                setActiveTab={setActiveTab}
+                setNewAbsence={setNewAbsence}
+                setNewEvent={setNewEvent}
+                setSelectedCalendarDay={setSelectedCalendarDay}
+                setServiceWorkspace={setServiceWorkspace}
+                setShowAbsenceModal={setShowAbsenceModal}
+                setShowEventModal={setShowEventModal}
+                showAbsenceModal={showAbsenceModal}
+                showBulkScheduleModal={showBulkScheduleModal}
+                showEventModal={showEventModal}
+                showPresenceModal={showPresenceModal}
+                teamStatus={teamStatus}
+                todayStr={todayStr}
+                updateScheduleSwapRequest={updateScheduleSwapRequest}
+              />}
 
-          {activeTab === 'management' && (currentUser.isAdmin || canUsePersonnel) && renderTeamNavigation({
-              canUsePersonnel, confidentialPersonnel, currentUser, managementView, openEmployeeList, openTeamSalary, setAttendanceReportTarget, setMgmtSubTab, setTeamSalaryView, teamSalaryView
-            })}
-          {activeTab === 'management' && managementView === 'hr-absences' && canUsePersonnel && dbUser?.uid === currentUser.id && authScope.companyId === activeCompany?.id && renderAbsenceReport({
-              absences, activeCompany, attendanceReportTarget, canRegisterMedicalAttendance, confidentialPersonnel, dbUser, departmentsList, employeesList, medicalKinds, openMedicalAttendance, operationalPresence, presenceReady, privateAttendance, scheduleCoverageSources, setLiveDataAttempt, todayStr
-            })}
+          {activeTab === 'management' && (currentUser.isAdmin || canUsePersonnel) && <TeamNavigationView
+                canUsePersonnel={canUsePersonnel}
+                confidentialPersonnel={confidentialPersonnel}
+                currentUser={currentUser}
+                managementView={managementView}
+                openEmployeeList={openEmployeeList}
+                openTeamSalary={openTeamSalary}
+                setAttendanceReportTarget={setAttendanceReportTarget}
+                setMgmtSubTab={setMgmtSubTab}
+                setTeamSalaryView={setTeamSalaryView}
+                teamSalaryView={teamSalaryView}
+              />}
+          {activeTab === 'management' && managementView === 'hr-absences' && canUsePersonnel && dbUser?.uid === currentUser.id && authScope.companyId === activeCompany?.id && <AbsenceReportView
+                absences={absences}
+                activeCompany={activeCompany}
+                attendanceReportTarget={attendanceReportTarget}
+                canRegisterMedicalAttendance={canRegisterMedicalAttendance}
+                confidentialPersonnel={confidentialPersonnel}
+                dbUser={dbUser}
+                departmentsList={departmentsList}
+                employeesList={employeesList}
+                medicalKinds={medicalKinds}
+                openMedicalAttendance={openMedicalAttendance}
+                operationalPresence={operationalPresence}
+                presenceReady={presenceReady}
+                privateAttendance={privateAttendance}
+                scheduleCoverageSources={scheduleCoverageSources}
+                setLiveDataAttempt={setLiveDataAttempt}
+                todayStr={todayStr}
+              />}
 
-          {activeTab === 'my-development' && dbUser && activeCompany?.id && renderMyDevelopment({
-              DevelopmentWorkspace, activeCompany, currentUser, db, dbUser, getAllowedMessageRecipients, openPrivateDraft, setActiveTab, triggerNotification
-            })}
-          {activeTab === 'management' && managementView === 'development' && confidentialPersonnel && dbUser && activeCompany?.id && renderTeamDevelopment({
-              DevelopmentWorkspace, activeCompany, activeEmployees, canOpenModule, db, dbUser, localDevelopmentLink, personnelEmployee, serviceActivityRows, setActiveTab, setDevelopmentLink, setPersonnelEmployee, setSelectedServiceActivityKey, setServiceWorkspace, triggerNotification
-            })}
-          {activeTab === 'management' && canUsePersonnel && dbUser && activeCompany?.id && ['hr-pending', 'hr-action', 'hr-file'].includes(managementView) && renderPersonnel({
-              PersonnelWorkspace, activeCompany, activeEmployeeIds, activeEmployees, attendanceDepartmentFor, canOpenCareers, canOpenModule, careerIndicatorApplications, careerNow, confidentialPersonnel, currentUser, db, dbUser, departmentsList, employeesList, localAdmissionDraft, managementView, mayRegisterCompanyMissedWork, openDevelopmentGoal, openHrApplication, openPoint, openTeamEmployeeView, openTeamSalary, personnelEmployee, reviewDemands, rolesList, setActiveTab, setAdmissionDraft, setMgmtSubTab, setNewPresence, setPersonnelEmployee, setSelectedCalendarDay, setShowPresenceModal, triggerNotification
-            })}
-          {activeTab === 'management' && ['dpi', 'salary', 'managers'].includes(managementView) && confidentialPersonnel && dbUser && activeCompany?.id && renderSalaryAndDpi({
-              DpiWorkspace, activeCompany, activeEmployees, canOpenModule, currentUser, db, dbUser, departmentsList, employeeStatusDay, employeesList, getUserDepts, handleDeleteRole, managementView, openPoint, openServiceActivityFromView, openTeamEmployeeView, openThread, personnelEmployee, reviewDemands, rolesList, salaryRoleId, savingRole, serviceActivityRows, setActiveTab, setPersonnelEmployee, setServiceWorkspace, setTeamSalaryView, suggestedRaisePerson, teamSalaryView, triggerNotification
-            })}
+          {activeTab === 'my-development' && dbUser && activeCompany?.id && <MyDevelopmentView
+                DevelopmentWorkspace={DevelopmentWorkspace}
+                activeCompany={activeCompany}
+                currentUser={currentUser}
+                db={db}
+                dbUser={dbUser}
+                getAllowedMessageRecipients={getAllowedMessageRecipients}
+                openPrivateDraft={openPrivateDraft}
+                setActiveTab={setActiveTab}
+                triggerNotification={triggerNotification}
+              />}
+          {activeTab === 'management' && managementView === 'development' && confidentialPersonnel && dbUser && activeCompany?.id && <TeamDevelopmentView
+                DevelopmentWorkspace={DevelopmentWorkspace}
+                activeCompany={activeCompany}
+                activeEmployees={activeEmployees}
+                canOpenModule={canOpenModule}
+                db={db}
+                dbUser={dbUser}
+                localDevelopmentLink={localDevelopmentLink}
+                personnelEmployee={personnelEmployee}
+                serviceActivityRows={serviceActivityRows}
+                setActiveTab={setActiveTab}
+                setDevelopmentLink={setDevelopmentLink}
+                setPersonnelEmployee={setPersonnelEmployee}
+                setSelectedServiceActivityKey={setSelectedServiceActivityKey}
+                setServiceWorkspace={setServiceWorkspace}
+                triggerNotification={triggerNotification}
+              />}
+          {activeTab === 'management' && canUsePersonnel && dbUser && activeCompany?.id && ['hr-pending', 'hr-action', 'hr-file'].includes(managementView) && <PersonnelView
+                PersonnelWorkspace={PersonnelWorkspace}
+                activeCompany={activeCompany}
+                activeEmployeeIds={activeEmployeeIds}
+                activeEmployees={activeEmployees}
+                attendanceDepartmentFor={attendanceDepartmentFor}
+                canOpenCareers={canOpenCareers}
+                canOpenModule={canOpenModule}
+                careerIndicatorApplications={careerIndicatorApplications}
+                careerNow={careerNow}
+                confidentialPersonnel={confidentialPersonnel}
+                currentUser={currentUser}
+                db={db}
+                dbUser={dbUser}
+                departmentsList={departmentsList}
+                employeesList={employeesList}
+                localAdmissionDraft={localAdmissionDraft}
+                managementView={managementView}
+                mayRegisterCompanyMissedWork={mayRegisterCompanyMissedWork}
+                openDevelopmentGoal={openDevelopmentGoal}
+                openHrApplication={openHrApplication}
+                openPoint={openPoint}
+                openTeamEmployeeView={openTeamEmployeeView}
+                openTeamSalary={openTeamSalary}
+                personnelEmployee={personnelEmployee}
+                reviewDemands={reviewDemands}
+                rolesList={rolesList}
+                setActiveTab={setActiveTab}
+                setAdmissionDraft={setAdmissionDraft}
+                setMgmtSubTab={setMgmtSubTab}
+                setNewPresence={setNewPresence}
+                setPersonnelEmployee={setPersonnelEmployee}
+                setSelectedCalendarDay={setSelectedCalendarDay}
+                setShowPresenceModal={setShowPresenceModal}
+                triggerNotification={triggerNotification}
+              />}
+          {activeTab === 'management' && ['dpi', 'salary', 'managers'].includes(managementView) && confidentialPersonnel && dbUser && activeCompany?.id && <SalaryAndDpiView
+                DpiWorkspace={DpiWorkspace}
+                activeCompany={activeCompany}
+                activeEmployees={activeEmployees}
+                canOpenModule={canOpenModule}
+                currentUser={currentUser}
+                db={db}
+                dbUser={dbUser}
+                departmentsList={departmentsList}
+                employeeStatusDay={employeeStatusDay}
+                employeesList={employeesList}
+                getUserDepts={getUserDepts}
+                handleDeleteRole={handleDeleteRole}
+                managementView={managementView}
+                openPoint={openPoint}
+                openServiceActivityFromView={openServiceActivityFromView}
+                openTeamEmployeeView={openTeamEmployeeView}
+                openThread={openThread}
+                personnelEmployee={personnelEmployee}
+                reviewDemands={reviewDemands}
+                rolesList={rolesList}
+                salaryRoleId={salaryRoleId}
+                savingRole={savingRole}
+                serviceActivityRows={serviceActivityRows}
+                setActiveTab={setActiveTab}
+                setPersonnelEmployee={setPersonnelEmployee}
+                setServiceWorkspace={setServiceWorkspace}
+                setTeamSalaryView={setTeamSalaryView}
+                suggestedRaisePerson={suggestedRaisePerson}
+                teamSalaryView={teamSalaryView}
+                triggerNotification={triggerNotification}
+              />}
           {/* TAB: TEAM MANAGEMENT (ONLY FOR ADMINS) */}
-          {activeTab === 'management' && currentUser.isAdmin && ['overview', 'headcount', 'employees', 'roles', 'sectors'].includes(managementView) && renderTeamManagement({
-              DEFAULT_AVATAR, EmployeeHistoryPanel, SECTOR_COLORS, activeCompany, activeEmployeeIds, activeEmployees, activeSectorCounts, canOpenCareers, canOpenModule, canUsePersonnel, confidentialPersonnel, currentUser, db, dbUser, departmentsList, editingRoleDepts, editingRoleDescription, editingRoleId, editingRoleValue, editingSectorColor, editingSectorId, editingSectorName, empProdGroupFilter, empRoleFilter, empSearchText, empSectorFilter, empStatusFilter, employeeAttention, employeeStatusDay, employeeViews, employeesList, employment, filteredEmployees, getUserDepts, handleAddRole, handleAddSector, handleDeleteRole, handleDeleteSector, handleEditRole, handleEditUser, handleMergeRole, handleMigrateLegacyUsers, handleResetUserPin, handleRoleActiveChange, handleSaveHeadcount, handleSaveRole, handleSaveSector, headcountDrafts, headcountEmployeeIds, headcountMetrics, headcountRows, headcountVisibleEmployees, isFirebaseAvailable, mgmtSectorFilter, mgmtSubTab, newRoleDepts, newRoleDescription, newRoleValue, newSectorColor, newSectorName, normalizedText, openEmployeeList, openPoint, openRoleRecruitment, openTeamEmployeeView, openTeamSalary, openVacancyForm, peopleAttentionList, peopleOverview, prodGroupCounts, reviewAttendanceFrom, roleCounts, roleSearch, roleSectorFilter, roleStatusFilter, rolesList, savingHeadcountKey, savingRole, sectorCounts, sectorSearch, setAdmissionSource, setEditingRoleDepts, setEditingRoleDescription, setEditingRoleId, setEditingRoleValue, setEditingSectorColor, setEditingSectorId, setEditingSectorName, setEditingUser, setEmpProdGroupFilter, setEmpRoleFilter, setEmpSearchText, setEmpSectorFilter, setEmpStatusFilter, setEmployeeAttention, setHeadcountDrafts, setHeadcountEmployeeIds, setMgmtSectorFilter, setMgmtSubTab, setNewRoleDepts, setNewRoleDescription, setNewRoleValue, setNewSectorColor, setNewSectorName, setPendingUserRemoval, setRoleSearch, setRoleSectorFilter, setRoleStatusFilter, setSectorSearch, setShowUserModal, setUserForm, todayStr, visibleRoles
-            })}
+          {activeTab === 'management' && currentUser.isAdmin && ['overview', 'headcount', 'employees', 'roles', 'sectors'].includes(managementView) && (<Suspense fallback={<ModuleLoading label="a gestão de equipe" />}>
+              <TeamManagementView
+                DEFAULT_AVATAR={DEFAULT_AVATAR}
+                EmployeeHistoryPanel={EmployeeHistoryPanel}
+                SECTOR_COLORS={SECTOR_COLORS}
+                activeCompany={activeCompany}
+                activeEmployeeIds={activeEmployeeIds}
+                activeEmployees={activeEmployees}
+                activeSectorCounts={activeSectorCounts}
+                canOpenCareers={canOpenCareers}
+                canOpenModule={canOpenModule}
+                canUsePersonnel={canUsePersonnel}
+                confidentialPersonnel={confidentialPersonnel}
+                currentUser={currentUser}
+                db={db}
+                dbUser={dbUser}
+                departmentsList={departmentsList}
+                editingRoleDepts={editingRoleDepts}
+                editingRoleDescription={editingRoleDescription}
+                editingRoleId={editingRoleId}
+                editingRoleValue={editingRoleValue}
+                editingSectorColor={editingSectorColor}
+                editingSectorId={editingSectorId}
+                editingSectorName={editingSectorName}
+                empProdGroupFilter={empProdGroupFilter}
+                empRoleFilter={empRoleFilter}
+                empSearchText={empSearchText}
+                empSectorFilter={empSectorFilter}
+                empStatusFilter={empStatusFilter}
+                employeeAttention={employeeAttention}
+                employeeStatusDay={employeeStatusDay}
+                employeeViews={employeeViews}
+                employeesList={employeesList}
+                employment={employment}
+                filteredEmployees={filteredEmployees}
+                getUserDepts={getUserDepts}
+                handleAddRole={handleAddRole}
+                handleAddSector={handleAddSector}
+                handleDeleteRole={handleDeleteRole}
+                handleDeleteSector={handleDeleteSector}
+                handleEditRole={handleEditRole}
+                handleEditUser={handleEditUser}
+                handleMergeRole={handleMergeRole}
+                handleMigrateLegacyUsers={handleMigrateLegacyUsers}
+                handleResetUserPin={handleResetUserPin}
+                handleRoleActiveChange={handleRoleActiveChange}
+                handleSaveHeadcount={handleSaveHeadcount}
+                handleSaveRole={handleSaveRole}
+                handleSaveSector={handleSaveSector}
+                headcountDrafts={headcountDrafts}
+                headcountEmployeeIds={headcountEmployeeIds}
+                headcountMetrics={headcountMetrics}
+                headcountRows={headcountRows}
+                headcountVisibleEmployees={headcountVisibleEmployees}
+                isFirebaseAvailable={isFirebaseAvailable}
+                mgmtSectorFilter={mgmtSectorFilter}
+                mgmtSubTab={mgmtSubTab}
+                newRoleDepts={newRoleDepts}
+                newRoleDescription={newRoleDescription}
+                newRoleValue={newRoleValue}
+                newSectorColor={newSectorColor}
+                newSectorName={newSectorName}
+                normalizedText={normalizedText}
+                openEmployeeList={openEmployeeList}
+                openPoint={openPoint}
+                openRoleRecruitment={openRoleRecruitment}
+                openTeamEmployeeView={openTeamEmployeeView}
+                openTeamSalary={openTeamSalary}
+                openVacancyForm={openVacancyForm}
+                peopleAttentionList={peopleAttentionList}
+                peopleOverview={peopleOverview}
+                prodGroupCounts={prodGroupCounts}
+                reviewAttendanceFrom={reviewAttendanceFrom}
+                roleCounts={roleCounts}
+                roleSearch={roleSearch}
+                roleSectorFilter={roleSectorFilter}
+                roleStatusFilter={roleStatusFilter}
+                rolesList={rolesList}
+                savingHeadcountKey={savingHeadcountKey}
+                savingRole={savingRole}
+                sectorCounts={sectorCounts}
+                sectorSearch={sectorSearch}
+                setAdmissionSource={setAdmissionSource}
+                setEditingRoleDepts={setEditingRoleDepts}
+                setEditingRoleDescription={setEditingRoleDescription}
+                setEditingRoleId={setEditingRoleId}
+                setEditingRoleValue={setEditingRoleValue}
+                setEditingSectorColor={setEditingSectorColor}
+                setEditingSectorId={setEditingSectorId}
+                setEditingSectorName={setEditingSectorName}
+                setEditingUser={setEditingUser}
+                setEmpProdGroupFilter={setEmpProdGroupFilter}
+                setEmpRoleFilter={setEmpRoleFilter}
+                setEmpSearchText={setEmpSearchText}
+                setEmpSectorFilter={setEmpSectorFilter}
+                setEmpStatusFilter={setEmpStatusFilter}
+                setEmployeeAttention={setEmployeeAttention}
+                setHeadcountDrafts={setHeadcountDrafts}
+                setHeadcountEmployeeIds={setHeadcountEmployeeIds}
+                setMgmtSectorFilter={setMgmtSectorFilter}
+                setMgmtSubTab={setMgmtSubTab}
+                setNewRoleDepts={setNewRoleDepts}
+                setNewRoleDescription={setNewRoleDescription}
+                setNewRoleValue={setNewRoleValue}
+                setNewSectorColor={setNewSectorColor}
+                setNewSectorName={setNewSectorName}
+                setPendingUserRemoval={setPendingUserRemoval}
+                setRoleSearch={setRoleSearch}
+                setRoleSectorFilter={setRoleSectorFilter}
+                setRoleStatusFilter={setRoleStatusFilter}
+                setSectorSearch={setSectorSearch}
+                setShowUserModal={setShowUserModal}
+                setUserForm={setUserForm}
+                todayStr={todayStr}
+                visibleRoles={visibleRoles}
+              />
+            </Suspense>)}
 
         </main>
       </div>

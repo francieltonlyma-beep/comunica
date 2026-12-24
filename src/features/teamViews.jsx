@@ -3,8 +3,8 @@ import EmployeeAbsenceReport from '../EmployeeAbsenceReport.jsx';
 import { Suspense } from 'react';
 import { resolveEmployeeRole } from '../roleCatalog.js';
 
-// Render helpers receive workspace state through explicit inputs.
-export function renderTeamNavigation({
+// Components receive workspace state through explicit inputs.
+export function TeamNavigationView({
   canUsePersonnel,
   confidentialPersonnel,
   currentUser,
@@ -29,7 +29,7 @@ export function renderTeamNavigation({
           );
 }
 
-export function renderAbsenceReport({
+export function AbsenceReportView({
   absences,
   activeCompany,
   attendanceReportTarget,
@@ -58,7 +58,7 @@ export function renderAbsenceReport({
           );
 }
 
-export function renderMyDevelopment({
+export function MyDevelopmentView({
   DevelopmentWorkspace,
   activeCompany,
   currentUser,
@@ -87,7 +87,7 @@ export function renderMyDevelopment({
           );
 }
 
-export function renderTeamDevelopment({
+export function TeamDevelopmentView({
   DevelopmentWorkspace,
   activeCompany,
   activeEmployees,
@@ -120,7 +120,7 @@ export function renderTeamDevelopment({
           );
 }
 
-export function renderPersonnel({
+export function PersonnelView({
   PersonnelWorkspace,
   activeCompany,
   activeEmployeeIds,
@@ -192,7 +192,7 @@ export function renderPersonnel({
           );
 }
 
-export function renderSalaryAndDpi({
+export function SalaryAndDpiView({
   DpiWorkspace,
   activeCompany,
   activeEmployees,

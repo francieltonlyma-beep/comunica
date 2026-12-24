@@ -8,8 +8,8 @@ import { Suspense } from 'react';
 import { canEditCareerVacancy, careerVacancyEditDeadline, isCareerVacancyOpen } from '../../functions/src/careerVacancyAvailability.mjs';
 import { doc } from 'firebase/firestore';
 
-// Render helpers preserve the parent workspace state, guards and element keys.
-export function renderCareers({
+// Components receive the parent workspace state, guards and element keys.
+export function CareersView({
   ExternalDesk,
   activeCompany,
   applicationRetentionMs,

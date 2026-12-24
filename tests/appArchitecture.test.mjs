@@ -103,18 +103,24 @@ test('typed keyboard navigation still uses enabled buttons and respects modifier
   assert.equal(focused, 2);
 });
 
-test('extracted presentation functions have explicit, matching inputs and retain guarded invocations', () => {
+test('extracted components have matching explicit props and retain guarded mounts', () => {
   const app = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
   const src = ts.createSourceFile('App.jsx', app, ts.ScriptTarget.Latest, true, ts.ScriptKind.JSX);
   const calls = new Map();
   function inspect(n) {
-    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && /^render(?:Dashboard|Services|Productivity|Announcements|Polls|Careers|Documents|Sectors|Point|Schedule|TeamNavigation|AbsenceReport|MyDevelopment|TeamDevelopment|Personnel|SalaryAndDpi|TeamManagement)$/.test(n.expression.text)) {
-      assert.ok(ts.isBinaryExpression(n.parent) && n.parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken);
-      assert.match(n.parent.left.getText(src), /^activeTab === /);
-      assert.ok(ts.isObjectLiteralExpression(n.arguments[0]));
-      assert.ok(n.arguments[0].properties.every(ts.isShorthandPropertyAssignment));
-      assert.ok(!calls.has(n.expression.text), n.expression.text);
-      calls.set(n.expression.text, n.arguments[0].properties.map(prop => prop.name.text).sort());
+    if (ts.isJsxSelfClosingElement(n) && ts.isIdentifier(n.tagName) && /^(Dashboard|Services|Productivity|Announcements|Polls|Careers|Documents|Sectors|Point|Schedule|TeamNavigation|AbsenceReport|MyDevelopment|TeamDevelopment|Personnel|SalaryAndDpi|TeamManagement)View$/.test(n.tagName.text)) {
+      let guard = n.parent;
+      while (guard && !(ts.isBinaryExpression(guard) && guard.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)) guard = guard.parent;
+      assert.ok(guard, n.tagName.text);
+      assert.match(guard.left.getText(src), /^activeTab === /);
+      assert.ok(n.attributes.properties.every(ts.isJsxAttribute));
+      const props = n.attributes.properties.map(prop => {
+        assert.ok(prop.initializer && ts.isJsxExpression(prop.initializer) && ts.isIdentifier(prop.initializer.expression));
+        assert.equal(prop.name.text, prop.initializer.expression.text);
+        return prop.name.text;
+      });
+      assert.ok(!calls.has(n.tagName.text), n.tagName.text);
+      calls.set(n.tagName.text, props.sort());
     }
     ts.forEachChild(n, inspect);
   }
@@ -155,10 +161,10 @@ test('typed data adapter constructs only the active tenant collection references
 test('large view code is reached via lazy imports rather than the initial workspace bundle', () => {
   const app = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
   const registry = readFileSync(new URL('../src/features/lazyViews.jsx', import.meta.url), 'utf8');
-  for (const [name, file] of [['renderDashboard','dashboard'], ['renderServices','services'], ['renderProductivity','productivity'], ['renderCareers','careers'], ['renderTeamManagement','teamAdmin'], ['renderAnnouncements','communication'], ['renderPolls','communication'], ['renderDocuments','communication'], ['renderSectors','communication']]) {
-    assert.ok(registry.includes("const " + name + " = createLazyView(() => import('./" + file + "Views.jsx')"));
+  for (const [name, file] of [['DashboardView','dashboard'], ['ServicesView','services'], ['ProductivityView','productivity'], ['CareersView','careers'], ['TeamManagementView','teamAdmin'], ['AnnouncementsView','communication'], ['PollsView','communication'], ['DocumentsView','communication'], ['SectorsView','communication']]) {
+    assert.ok(registry.includes("const " + name + " = lazy(() => import('./" + file + "Views.jsx')"));
     assert.ok(registry.includes("default: module." + name));
     assert.ok(!app.includes("from './features/" + file + "Views.jsx'"));
-    assert.ok(app.includes(name + '({'));
+    assert.ok(app.includes('<' + name + '\n'));
   }
 });

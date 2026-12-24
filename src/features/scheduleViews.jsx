@@ -2,8 +2,8 @@ import { ModuleLoading } from '../app/StatusIndicators';
 import ScheduleCoverageApprovalHistory from '../ScheduleCoverageApprovalHistory.jsx';
 import { Suspense } from 'react';
 
-// Render helpers preserve the parent workspace state, guards and element keys.
-export function renderSchedule({
+// Components receive the parent workspace state, guards and element keys.
+export function ScheduleView({
   ScheduleCalendar,
   activeCompany,
   activityRowsForMonth,

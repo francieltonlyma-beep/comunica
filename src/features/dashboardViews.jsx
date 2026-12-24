@@ -6,8 +6,8 @@ import { Suspense } from 'react';
 import { isActiveRole } from '../roleCatalog.js';
 import { pollVoteCount } from '../pollInsights';
 
-// Render helpers preserve the parent workspace state, guards and element keys.
-export function renderDashboard({
+// Components receive the parent workspace state, guards and element keys.
+export function DashboardView({
   PeoplePortal,
   TextoComEmojis,
   activeCompany,

@@ -4,8 +4,8 @@ import { isSurveyManager } from '../../functions/src/surveyModel.mjs';
 import { pollFormCompletion, pollOptionResults, pollParticipation, pollVoteCount } from '../pollInsights';
 import { DEFAULT_DOCUMENT_FOLDER, documentFileType, documentReviewStatus, normalizeDocumentFolder } from '../documentOrganization';
 
-// Render helpers preserve the parent workspace state, guards and element keys.
-export function renderAnnouncements({
+// Components receive the parent workspace state, guards and element keys.
+export function AnnouncementsView({
   TextoComEmojis,
   announcements,
   canViewEngagement,
@@ -95,7 +95,7 @@ export function renderAnnouncements({
           );
 }
 
-export function renderPolls({
+export function PollsView({
   POLL_QUESTION_TYPES,
   SurveyLibrary,
   TextoComEmojis,
@@ -157,7 +157,7 @@ export function renderPolls({
           );
 }
 
-export function renderDocuments({
+export function DocumentsView({
   DOCUMENT_CATEGORIES,
   TextoComEmojis,
   accessibleDocuments,
@@ -258,7 +258,7 @@ export function renderDocuments({
           );
 }
 
-export function renderSectors({
+export function SectorsView({
   TextoComEmojis,
   channelDepts,
   currentUser,

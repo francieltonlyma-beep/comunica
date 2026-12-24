@@ -1,23 +1,12 @@
-import { Suspense, lazy } from 'react';
-import { ModuleLoading } from '../app/StatusIndicators';
+import { lazy } from 'react';
 
-// Only fetch a large legacy presentation when its tab is opened.
-// Thin bridges (Ponto, Escala, RH/PDI/Folha) stay synchronous because
-// their dedicated workspaces already use lazy imports in the parent.
-function createLazyView(load, label) {
-  const View = lazy(load);
-  function renderView(props) {
-    return <Suspense fallback={<ModuleLoading label={label} />}><View {...props} /></Suspense>;
-  }
-  return renderView;
-}
-
-export const renderDashboard = createLazyView(() => import('./dashboardViews.jsx').then(module => ({ default: module.renderDashboard })), 'a visão geral');
-export const renderServices = createLazyView(() => import('./servicesViews.jsx').then(module => ({ default: module.renderServices })), 'a central de serviços');
-export const renderProductivity = createLazyView(() => import('./productivityViews.jsx').then(module => ({ default: module.renderProductivity })), 'a produtividade');
-export const renderAnnouncements = createLazyView(() => import('./communicationViews.jsx').then(module => ({ default: module.renderAnnouncements })), 'os avisos');
-export const renderPolls = createLazyView(() => import('./communicationViews.jsx').then(module => ({ default: module.renderPolls })), 'as enquetes');
-export const renderDocuments = createLazyView(() => import('./communicationViews.jsx').then(module => ({ default: module.renderDocuments })), 'os documentos');
-export const renderSectors = createLazyView(() => import('./communicationViews.jsx').then(module => ({ default: module.renderSectors })), 'os canais');
-export const renderCareers = createLazyView(() => import('./careersViews.jsx').then(module => ({ default: module.renderCareers })), 'o banco de talentos');
-export const renderTeamManagement = createLazyView(() => import('./teamAdminViews.jsx').then(module => ({ default: module.renderTeamManagement })), 'a gestão de equipe');
+// Large presentation components load only when mounted by the workspace.
+export const DashboardView = lazy(() => import('./dashboardViews.jsx').then(module => ({ default: module.DashboardView })));
+export const ServicesView = lazy(() => import('./servicesViews.jsx').then(module => ({ default: module.ServicesView })));
+export const ProductivityView = lazy(() => import('./productivityViews.jsx').then(module => ({ default: module.ProductivityView })));
+export const AnnouncementsView = lazy(() => import('./communicationViews.jsx').then(module => ({ default: module.AnnouncementsView })));
+export const PollsView = lazy(() => import('./communicationViews.jsx').then(module => ({ default: module.PollsView })));
+export const DocumentsView = lazy(() => import('./communicationViews.jsx').then(module => ({ default: module.DocumentsView })));
+export const SectorsView = lazy(() => import('./communicationViews.jsx').then(module => ({ default: module.SectorsView })));
+export const CareersView = lazy(() => import('./careersViews.jsx').then(module => ({ default: module.CareersView })));
+export const TeamManagementView = lazy(() => import('./teamAdminViews.jsx').then(module => ({ default: module.TeamManagementView })));

@@ -8,8 +8,8 @@ import TeamOverview from '../TeamOverview.jsx';
 import { displayDay } from '../personnelModel.js';
 import { employeeAccessLabel } from '../employeeAccess.js';
 
-// Render helpers receive workspace state through explicit inputs.
-export function renderTeamManagement({
+// Components receive workspace state through explicit inputs.
+export function TeamManagementView({
   DEFAULT_AVATAR,
   EmployeeHistoryPanel,
   SECTOR_COLORS,

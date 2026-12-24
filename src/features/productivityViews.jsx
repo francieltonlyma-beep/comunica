@@ -1,7 +1,7 @@
 import { Activity, Edit2, Lock, Plus, Trash2, TrendingDown, TrendingUp } from 'lucide-react';
 
-// Render helpers preserve the parent workspace state, guards and element keys.
-export function renderProductivity({
+// Components receive the parent workspace state, guards and element keys.
+export function ProductivityView({
   TextoComEmojis,
   canAccessProductivity,
   canManageAllProductivity,

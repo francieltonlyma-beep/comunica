@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { createServer } from 'vite';
 import react from '@vitejs/plugin-react';
-import { createElement } from 'react';
+import { createElement, Suspense } from 'react';
 import { renderToPipeableStream } from 'react-dom/server';
 
 function renderAsync(element) {
@@ -27,25 +27,25 @@ test('real lazy views render without a Firebase session using fictional inputs',
     configFile: false, plugins: [react()], server: { middlewareMode: true, watch: null }, appType: 'custom',
   });
   try {
-    const { renderAnnouncements, renderProductivity } = await server.ssrLoadModule('/src/features/lazyViews.jsx');
+    const { AnnouncementsView, ProductivityView } = await server.ssrLoadModule('/src/features/lazyViews.jsx');
     const notice = { id: 'fictional', title: 'Aviso fictício', content: 'Texto de teste', category: 'Geral', author: 'RH', readBy: [] };
     const props = {
       announcements: [notice], currentUser: { id: 'employee', isAdmin: false }, expandedAnnouncements: {},
       getRelativeDate: () => 'Hoje', TextoComEmojis: ({ texto }) => createElement('span', null, texto),
       canViewEngagement: false,
     };
-    const html = await renderAsync(renderAnnouncements(props));
+    const html = await renderAsync(createElement(Suspense, { fallback: null }, createElement(AnnouncementsView, props)));
     assert.match(html, /Aviso fictício/);
     assert.match(html, /Confirmar leitura/);
     assert.doesNotMatch(html, /Novo Aviso|Remover comunicado/);
-    const adminHtml = await renderAsync(renderAnnouncements({ ...props, currentUser: { id: 'admin', isAdmin: true } }));
+    const adminHtml = await renderAsync(createElement(Suspense, { fallback: null }, createElement(AnnouncementsView, { ...props, currentUser: { id: 'admin', isAdmin: true } })));
     assert.match(adminHtml, /Novo Aviso/);
     assert.match(adminHtml, /Remover comunicado/);
-    const restricted = await renderAsync(renderProductivity({ canAccessProductivity: false }));
+    const restricted = await renderAsync(createElement(Suspense, { fallback: null }, createElement(ProductivityView, { canAccessProductivity: false })));
     assert.match(restricted, /(?:acesso|restrito|permissão)/i);
 
-    const { renderPoint } = await server.ssrLoadModule('/src/features/pointViews.jsx');
-    const point = renderPoint({
+    const { PointView } = await server.ssrLoadModule('/src/features/pointViews.jsx');
+    const point = PointView({
       TimePilotWorkspace: () => null, calendarEvents: [], dbUser: { uid: 'employee' }, pointContext: { employee: 'employee', month: '2026-12' },
       activeCompany: { id: 'fictional', name: 'Empresa fictícia' }, timePilotCompany: 'fictional',
       currentUser: { isAdmin: false }, canOpenModule: () => false, canUsePersonnel: false,

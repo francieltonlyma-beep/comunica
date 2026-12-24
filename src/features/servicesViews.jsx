@@ -5,8 +5,8 @@ import { SERVICE_CATALOG, SERVICE_PRIORITIES, serviceDueDate, serviceStatusLabel
 import { Suspense } from 'react';
 import { activityRecurrenceLabel, unresolvedActivityDependencies } from '../messageFeatures';
 
-// Render helpers preserve the parent workspace state, guards and element keys.
-export function renderServices({
+// Components receive the parent workspace state, guards and element keys.
+export function ServicesView({
   AssignedPersonnelTasks,
   DEFAULT_AVATAR,
   MESSAGE_ACTIVITY_PRIORITY_LABELS,

@@ -1,8 +1,8 @@
 import { ModuleLoading } from '../app/StatusIndicators';
 import { Suspense } from 'react';
 
-// Render helpers preserve the parent workspace state, guards and element keys.
-export function renderPoint({
+// Components receive the parent workspace state, guards and element keys.
+export function PointView({
   TimePilotWorkspace,
   absences,
   activeCompany,
