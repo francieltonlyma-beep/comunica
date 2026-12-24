@@ -1,3 +1,4 @@
+import { readWorkspaceSource } from './helpers/workspaceSource.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -36,7 +37,7 @@ test('activity calendar navigation crosses years', () => {
 });
 
 test('service center exposes list, Kanban and calendar activity views', () => {
-  const app = fs.readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
+  const app = readWorkspaceSource('services');
   assert.match(app, /Visualização das atividades/);
   assert.match(app, /label:'Kanban'/);
   assert.match(app, /label:'Calendário'/);

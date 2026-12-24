@@ -1,8 +1,9 @@
+import { readWorkspaceSource } from './helpers/workspaceSource.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
-const app = fs.readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
+const app = readWorkspaceSource('services', 'careers');
 const main = fs.readFileSync(new URL('../src/main.jsx', import.meta.url), 'utf8');
 const firebaseConfig = fs.readFileSync(new URL('../firebase.json', import.meta.url), 'utf8');
 const careers = fs.readFileSync(new URL('../src/Careers.jsx', import.meta.url), 'utf8');

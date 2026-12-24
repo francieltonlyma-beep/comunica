@@ -1,8 +1,9 @@
+import { readWorkspaceSource } from './helpers/workspaceSource.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
-const app = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
+const app = readWorkspaceSource('dashboard', 'communication');
 
 test('saved announcements and posts enter the timeline immediately without duplicates', () => {
   assert.match(app, /await saveDoc\('announcements', annId, created\)[\s\S]*?setAnnouncements\(previous => \[created, \.\.\.previous\.filter\(item => item\.id !== annId\)\]\)/);

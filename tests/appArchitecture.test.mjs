@@ -65,3 +65,100 @@ test('build checks typed frontend modules before generating production and stagi
   assert.match(pkg.scripts.build, /^npm run typecheck && /);
   assert.match(pkg.scripts['build:staging'], /^npm run typecheck && /);
 });
+
+test('typed schedule helpers preserve civil dates and inclusive counts', () => {
+  const { civilDateShift, civilDateDaysInclusive } = loadTypedModule('../src/features/scheduleDates.ts');
+  assert.equal(civilDateShift('2026-12-31', { days: 1 }), '2027-01-01');
+  assert.equal(civilDateShift('2024-02-28', { days: 1 }), '2024-02-29');
+  assert.equal(civilDateShift('invalid', { days: 1 }), 'invalid');
+  assert.equal(civilDateDaysInclusive('2026-12-31', '2027-01-02'), 3);
+  assert.equal(civilDateDaysInclusive('2027-01-02', '2026-12-31'), 0);
+});
+
+test('typed questionnaires keep distinct rating scales, copied options and validation', () => {
+  const { createPollQuestion, createVacancyQuestion, normalizeVacancyQuiz } = loadTypedModule('../src/features/questionnaires.ts');
+  const poll = createPollQuestion('scale');
+  const vacancy = createVacancyQuestion('scale');
+  assert.equal(poll.options[0], '1 — Muito baixo');
+  assert.equal(vacancy.options[0], '1 — Discordo totalmente');
+  poll.options.push('alterado');
+  assert.equal(createPollQuestion('scale').options.length, 5);
+  assert.throws(() => normalizeVacancyQuiz([{ type: 'single', question: '', options: ['a','b'] }]), /enunciado/);
+  assert.throws(() => normalizeVacancyQuiz([{ type: 'single', question: 'Pergunta', options: ['a'] }]), /2 a 8 opções/);
+  const result = normalizeVacancyQuiz([{ type: 'single', question: ' Pergunta ', options: [' A ', ' B ', ' '] }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), [{ type: 'single', question: 'Pergunta', options: ['A','B'] }]);
+});
+
+test('typed keyboard navigation still uses enabled buttons and respects modifier keys', () => {
+  const { handleMainNavigationKeys } = loadTypedModule('../src/app/navigationKeys.ts');
+  let focused = null, prevented = false;
+  const buttons = [0, 1, 2].map(index => ({ focus: () => { focused = index; } }));
+  const event = { key: 'ArrowDown', target: buttons[0], currentTarget: { querySelectorAll: () => buttons }, preventDefault: () => { prevented = true; } };
+  handleMainNavigationKeys(event);
+  assert.equal(focused, 1);
+  assert.equal(prevented, true);
+  handleMainNavigationKeys({ ...event, key: 'End' });
+  assert.equal(focused, 2);
+  handleMainNavigationKeys({ ...event, key: 'Home', ctrlKey: true });
+  assert.equal(focused, 2);
+});
+
+test('extracted presentation functions have explicit, matching inputs and retain guarded invocations', () => {
+  const app = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
+  const src = ts.createSourceFile('App.jsx', app, ts.ScriptTarget.Latest, true, ts.ScriptKind.JSX);
+  const calls = new Map();
+  function inspect(n) {
+    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && /^render(?:Dashboard|Services|Productivity|Announcements|Polls|Careers|Documents|Sectors|Point|Schedule|TeamNavigation|AbsenceReport|MyDevelopment|TeamDevelopment|Personnel|SalaryAndDpi|TeamManagement)$/.test(n.expression.text)) {
+      assert.ok(ts.isBinaryExpression(n.parent) && n.parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken);
+      assert.match(n.parent.left.getText(src), /^activeTab === /);
+      assert.ok(ts.isObjectLiteralExpression(n.arguments[0]));
+      assert.ok(n.arguments[0].properties.every(ts.isShorthandPropertyAssignment));
+      assert.ok(!calls.has(n.expression.text), n.expression.text);
+      calls.set(n.expression.text, n.arguments[0].properties.map(prop => prop.name.text).sort());
+    }
+    ts.forEachChild(n, inspect);
+  }
+  inspect(src);
+  for (const module of ['dashboard','services','productivity','communication','careers','point','schedule','team','teamAdmin']) {
+    const text = readFileSync(new URL('../src/features/' + module + 'Views.jsx', import.meta.url), 'utf8');
+    const parsed = ts.createSourceFile(module + 'Views.jsx', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JSX);
+    for (const node of parsed.statements.filter(ts.isFunctionDeclaration)) {
+      const name = node.name.text;
+      assert.ok(calls.has(name), name);
+      assert.ok(ts.isObjectBindingPattern(node.parameters[0].name));
+      assert.deepEqual(calls.get(name), node.parameters[0].name.elements.map(element => element.name.text).sort(), name);
+      calls.delete(name);
+    }
+  }
+  assert.equal(calls.size, 0);
+});
+
+test('typed data adapter constructs only the active tenant collection references', async () => {
+  const { initializeApp, deleteApp } = require('firebase/app');
+  const { getFirestore } = require('firebase/firestore');
+  const { companyCollection, tenantCollection } = loadTypedModule('../src/data/tenantCollections.ts');
+  const app = initializeApp({ projectId: 'demo-comunica-architecture' }, 'architecture-test');
+  try {
+    // Construct document references only: no network reads or writes.
+    const db = getFirestore(app);
+    assert.equal(companyCollection(db, 'app-fictitious').path, 'artifacts/app-fictitious/public/data/companies');
+    assert.equal(tenantCollection(db, 'app-fictitious', null, 'employees'), null);
+    assert.equal(tenantCollection(db, 'app-fictitious', { id: 'company-a' }, 'employees').path,
+      'artifacts/app-fictitious/public/data/companies/company-a/employees');
+    assert.equal(tenantCollection(db, 'app-fictitious', { id: 'company-b' }, 'employees').path,
+      'artifacts/app-fictitious/public/data/companies/company-b/employees');
+  } finally {
+    await deleteApp(app);
+  }
+});
+
+test('large view code is reached via lazy imports rather than the initial workspace bundle', () => {
+  const app = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
+  const registry = readFileSync(new URL('../src/features/lazyViews.jsx', import.meta.url), 'utf8');
+  for (const [name, file] of [['renderDashboard','dashboard'], ['renderServices','services'], ['renderProductivity','productivity'], ['renderCareers','careers'], ['renderTeamManagement','teamAdmin'], ['renderAnnouncements','communication'], ['renderPolls','communication'], ['renderDocuments','communication'], ['renderSectors','communication']]) {
+    assert.ok(registry.includes("const " + name + " = createLazyView(() => import('./" + file + "Views.jsx')"));
+    assert.ok(registry.includes("default: module." + name));
+    assert.ok(!app.includes("from './features/" + file + "Views.jsx'"));
+    assert.ok(app.includes(name + '({'));
+  }
+});

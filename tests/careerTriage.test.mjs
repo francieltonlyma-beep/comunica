@@ -1,3 +1,4 @@
+import { readWorkspaceSource } from './helpers/workspaceSource.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -83,7 +84,7 @@ test('Firestore dates take precedence over numeric coercion', () => {
 });
 
 test('board cards open only the selected application and return without changing triage filters', () => {
-  const app = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
+  const app = readWorkspaceSource('careers');
   const detailStart = app.indexOf('  const careerApplicationDetail =');
   const openStart = app.indexOf('  const openCareerApplicationDetail =', detailStart);
   const backStart = app.indexOf('  const returnToCareerBoard =', openStart);
@@ -108,7 +109,7 @@ test('board cards open only the selected application and return without changing
 });
 
 test('notification and HR profile entry branches before resetting the return filters', () => {
-  const app = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
+  const app = readWorkspaceSource('careers');
   const link = app.slice(app.indexOf('  const openCareerApplications ='), app.indexOf('  const sectorsReleased ='));
   const detailBranch = link.slice(0, link.indexOf('    setCareerApplicationSelection(null);'));
   assert.match(detailBranch, /if \(applicationId && careerApplicationCompanyId\)[\s\S]*companyId: careerApplicationCompanyId, applicationId, vacancyId[\s\S]*return;/);

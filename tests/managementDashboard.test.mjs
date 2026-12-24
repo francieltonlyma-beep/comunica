@@ -1,8 +1,9 @@
+import { readWorkspaceSource } from './helpers/workspaceSource.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-const appSource = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8');
+const appSource = readWorkspaceSource('dashboard');
 
 test('central de gestão reúne prioridades e atalhos por perfil', () => {
   assert.match(appSource, /data-tour="dashboard-overview" aria-label="Visão geral"/);
