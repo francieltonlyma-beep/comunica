@@ -1,8 +1,9 @@
+import { readWorkspaceSource } from './helpers/workspaceSource.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const source = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
+const source = readWorkspaceSource('services', 'communication', 'careers');
 
 test('the inbox search filters unread, open, overdue and completed conversations', () => {
   assert.match(source, /const \[inboxStatusFilter, setInboxStatusFilter\] = useState\('all'\)/);

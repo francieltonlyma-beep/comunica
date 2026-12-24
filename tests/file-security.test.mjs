@@ -1,8 +1,9 @@
+import { readWorkspaceSource } from './helpers/workspaceSource.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
-const appSource = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
+const appSource = readWorkspaceSource('communication');
 const storageRules = readFileSync(new URL('../storage.rules', import.meta.url), 'utf8');
 const functionsSource = readFileSync(new URL('../functions/src/index.ts', import.meta.url), 'utf8');
 

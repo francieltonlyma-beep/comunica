@@ -1,8 +1,9 @@
+import { readWorkspaceSource } from './helpers/workspaceSource.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-const appSource = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8');
+const appSource = readWorkspaceSource('services');
 const navigationSource = await readFile(new URL('../src/managementNavigation.js', import.meta.url), 'utf8');
 const rulesSource = await readFile(new URL('../firestore.rules', import.meta.url), 'utf8');
 const functionsSource = await readFile(new URL('../functions/src/index.ts', import.meta.url), 'utf8');

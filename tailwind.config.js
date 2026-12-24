@@ -1,5 +1,5 @@
 export default {
-  content: ['./index.html', './src/**/*.{js,jsx}'],
+  content: ['./index.html', './src/**/*.{js,jsx,ts,tsx}'],
   // Use the theme selected in Comunica, regardless of the device preference.
   darkMode: ['selector', 'html.comunica-dark'],
   // Department badges can contain a palette saved before this build.
