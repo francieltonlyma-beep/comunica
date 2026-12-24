@@ -1,6 +1,6 @@
 # Comunica
 
-Plataforma de comunicação interna, escalas e calendário com React, Vite e Firebase.
+Plataforma de comunicação interna, escalas e calendário com React, Vite e Firebase. O frontend usa JavaScript e TypeScript durante a modernização incremental.
 
 ## Desenvolvimento
 
@@ -17,9 +17,12 @@ Preencha as variáveis do Firebase em `.env`. Esse arquivo não deve ser version
 ## Verificação
 
 ```sh
+npm run typecheck
 node --test tests/*.test.mjs
 npm run build
 ```
+
+Consulte [docs/ARQUITETURA-FRONTEND.md](docs/ARQUITETURA-FRONTEND.md) para a organização dos módulos e o plano de migração gradual.
 
 ## Trabalho na nuvem e publicação
 

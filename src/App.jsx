@@ -1,4 +1,5 @@
 import DayTools from './DayTools.jsx';
+import { NotificationToast, CloudActivityIndicator, EnvironmentBadge, ModuleLoading } from './app/StatusIndicators';
 import { nextToday, prioritize } from './dayReview.js';
 import { coverageForDay } from './scheduleCoverage.js';
 import { guideReply, spotlight, visibleFields } from './assistantGuide.js';
@@ -333,33 +334,6 @@ const fileUploadErrorMessage = (error) => {
   if (code.includes('object-not-found')) return 'Não foi possível preparar o local de armazenamento do arquivo.';
   return 'Não foi possível enviar o arquivo para a nuvem. Tente novamente.';
 };
-const NotificationToast = ({ notification }) => {
-  if (!notification) return null;
-  const isError = notification.type === 'error';
-  return (
-    <div role="status" aria-live="polite" className={`fixed top-4 right-4 z-[10001] max-w-sm rounded-xl border px-4 py-3 shadow-xl flex items-center gap-2 text-xs font-semibold animate-in slide-in-from-top-3 duration-300 ${isError ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-slate-900 border-slate-700 text-white'}`}>
-      <CheckCircle2 className={`h-4 w-4 flex-shrink-0 ${isError ? 'text-rose-500' : 'text-emerald-400'}`} />
-      <span>{notification.message}</span>
-    </div>
-  );
-};
-const CloudActivityIndicator = ({ activity }) => {
-  if (!activity?.count) return null;
-  return (
-    <div role="status" aria-live="polite" className="fixed left-1/2 top-3 z-[10002] -translate-x-1/2">
-      <div className="flex items-center gap-2 rounded-full border border-blue-200 bg-white/95 px-4 py-2 text-[11px] font-bold text-slate-700 shadow-xl backdrop-blur">
-        <LoaderCircle className="h-4 w-4 animate-spin text-blue-600" />
-        <span>{activity.label || 'Processando na nuvem...'}</span>
-      </div>
-      <span className="absolute -bottom-0.5 left-3 right-3 h-0.5 overflow-hidden rounded-full bg-blue-100"><span className="block h-full w-1/2 animate-pulse rounded-full bg-blue-600" /></span>
-    </div>
-  );
-};
-const EnvironmentBadge = () => IS_STAGING ? (
-  <div className="fixed left-1/2 top-[max(.5rem,env(safe-area-inset-top))] z-[10050] -translate-x-1/2 rounded-full border border-amber-200 bg-amber-300 px-3 py-1 text-[9px] font-black uppercase tracking-[.16em] text-amber-950 shadow-lg">
-    Ambiente de homologação
-  </div>
-) : null;
 const InstallAppDialog = ({ open, onClose, standalone = false }) => {
   const dialogRef = useDialogFocus(open, onClose);
   if (!open) return null;
@@ -391,7 +365,6 @@ const EMPTY_HEADCOUNT = { headcountRows: [], headcountMetrics: { planned: 0, vac
 const normalizedText = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLocaleLowerCase('pt-BR');
 const isVacationAbsence = absence => normalizedText(absence?.reason) === 'ferias';
 const isAutomaticSectorPost = post => post?.authorId === 'system' || String(post?.id || '').startsWith('post-abs-');
-const ModuleLoading = ({ label }) => <section className="grid min-h-52 place-items-center rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-sm" role="status" aria-live="polite"><div><LoaderCircle className="mx-auto h-6 w-6 animate-spin text-blue-700" /><strong className="mt-3 block text-sm text-slate-800">Carregando {label}</strong><span className="mt-1 block text-xs text-slate-500">Você pode continuar usando o menu normalmente.</span></div></section>;
 const civilDateShift = (value, { days = 0, months = 0 } = {}) => {
   const matched = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!matched) return value;
@@ -9611,7 +9584,7 @@ const notificationsToShow = [...notificationItems]
   };
 
   if (firebaseEnvironmentError) {
-    return <div className="grid min-h-screen place-items-center bg-slate-950 p-6 text-white"><EnvironmentBadge /><div className="max-w-md rounded-3xl border border-rose-300/30 bg-white/10 p-7 text-center shadow-2xl"><Lock className="mx-auto h-8 w-8 text-rose-300" /><h1 className="mt-4 text-lg font-black">Configuração de ambiente bloqueada</h1><p className="mt-2 text-sm leading-6 text-slate-300">{firebaseEnvironmentError}</p></div></div>;
+    return <div className="grid min-h-screen place-items-center bg-slate-950 p-6 text-white"><EnvironmentBadge isStaging={IS_STAGING} /><div className="max-w-md rounded-3xl border border-rose-300/30 bg-white/10 p-7 text-center shadow-2xl"><Lock className="mx-auto h-8 w-8 text-rose-300" /><h1 className="mt-4 text-lg font-black">Configuração de ambiente bloqueada</h1><p className="mt-2 text-sm leading-6 text-slate-300">{firebaseEnvironmentError}</p></div></div>;
   }
 
   if (sessionStartupError || sessionSigningOut) {
@@ -9638,7 +9611,7 @@ const notificationsToShow = [...notificationItems]
     };
     return (
       <div className="grid min-h-screen place-items-center bg-slate-900 p-6 text-white">
-        <EnvironmentBadge />
+        <EnvironmentBadge isStaging={IS_STAGING} />
         <div role="alert" className="max-w-sm rounded-2xl border border-slate-700 bg-slate-800 p-8 text-center shadow-2xl">
           <h1 className="text-lg font-black">Recuperação da sessão</h1>
           <p className="mt-4 text-sm leading-6 text-slate-300">{sessionSigningOut ? 'Encerrando a sessão para voltar ao login…' : sessionStartupError}</p>
@@ -9653,7 +9626,7 @@ const notificationsToShow = [...notificationItems]
   if (dbLoading) {
     return (
       <div className="min-h-screen bg-slate-900 flex flex-col items-center justify-center text-white">
-        <EnvironmentBadge />
+        <EnvironmentBadge isStaging={IS_STAGING} />
         <div className="bg-slate-850 p-8 rounded-2xl border border-slate-700 shadow-2xl flex flex-col items-center gap-4 text-center max-w-sm">
           <div className="w-12 h-12 border-4 border-slate-300 border-t-slate-900 rounded-full animate-spin"></div>
           <h2 className="text-lg font-black tracking-tight">Comunica</h2>
@@ -9692,7 +9665,7 @@ const notificationsToShow = [...notificationItems]
     };
     return (
       <div className="login-page relative isolate min-h-screen overflow-x-clip bg-[#071a36] font-sans text-slate-800">
-        <EnvironmentBadge />
+        <EnvironmentBadge isStaging={IS_STAGING} />
         <div className="login-aurora pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_12%_12%,rgba(32,173,211,0.35),transparent_30%),radial-gradient(circle_at_85%_78%,rgba(49,151,126,0.28),transparent_32%)]" />
         <div className="login-orbit login-orbit-one pointer-events-none absolute -left-24 top-1/4 h-80 w-80 rounded-full border border-white/10" />
         <div className="login-orbit login-orbit-two pointer-events-none absolute -right-20 bottom-[-4rem] h-96 w-96 rounded-full border-[28px] border-white/5" />
@@ -10676,7 +10649,7 @@ const notificationsToShow = [...notificationItems]
 
   return (
     <div className={`comunica-app flex min-h-[100dvh] flex-col font-sans relative ${isDarkMode ? 'comunica-dark' : ''}`}>
-      <EnvironmentBadge />
+      <EnvironmentBadge isStaging={IS_STAGING} />
 
       <NotificationToast notification={customNotification} />
       <CloudActivityIndicator activity={cloudActivity} />
