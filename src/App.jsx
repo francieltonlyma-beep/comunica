@@ -1,3 +1,5 @@
+import EmployeeAbsenceReport from './EmployeeAbsenceReport.jsx';
+import { officialHolidayDates, holidaysWithScheduledWork } from './scheduleCalendarModel.js';
 import { useScheduledAttendance } from './useScheduledAttendance.js';
 import { companyCollection, tenantCollection } from './data/tenantCollections';
 import { DashboardView, ServicesView, ProductivityView, AnnouncementsView, PollsView, DocumentsView, SectorsView, CareersView, TeamManagementView } from './features/lazyViews.jsx';
@@ -5351,6 +5353,7 @@ const submitPresence = async (e) => {
       } catch (error) { return triggerNotification(error.message, 'error'); }
     }
 
+    if (!confirmHolidayWork(schedules)) return;
     setIsSavingScheduleProposal(true);
     try {
       if (!await saveRelatedRecords(plan.records, 'Não foi possível publicar a reorganização. Nenhuma alteração foi confirmada.', { companyId: activeCompany.id, history: workSchedules, replaced: plan.replaced, absences, rulesVersion: automaticScheduleRules.version })) return;
@@ -5417,6 +5420,7 @@ const submitPresence = async (e) => {
       const after = [...workSchedules.filter(item => !changedIds.has(item.id)), ...plan.schedules];
       const coverageProblem = coverageChangeError(coverageChangesForDates([...changedDates], workSchedules, after, scheduleScopedCoverageRequirements, schedulePlanningContext()));
       if (coverageProblem) return triggerNotification(coverageProblem, 'error');
+      if (!confirmHolidayWork(schedules)) return;
       if (!await saveRelatedRecords(plan.records, 'Não foi possível salvar a escala em lote. Nenhuma alteração foi confirmada.',
         { companyId: activeCompany.id, history: workSchedules, replaced: plan.replaced, absences, rulesVersion: automaticScheduleRules.version })) return;
       // The tenant listener owns the list, including snapshots arriving before this save resolves.
@@ -5536,6 +5540,7 @@ const submitPresence = async (e) => {
     let plan;
     try { plan = planPublishedScheduleSwap(swap.source, swap.date, target, targetDate, { history: workSchedules, absences, rules: automaticScheduleRules, events: calendarEvents, employees: scheduleScope.employees, getDepartments: getUserDepts, allowedDepartmentIds: scheduleScope.allDepartments ? null : scheduleScope.departmentIds, publicationId: publicationId || globalThis.crypto.randomUUID(), now: Date.now(), actor: { id: currentUser.id || dbUser.uid, name: currentUser.name }, reason }); }
     catch (error) { triggerNotification(error.message, 'error'); return false; }
+    if (!confirmHolidayWork(plan.schedules, officialHolidayDates(calendarEvents).filter(date => date === swap.date || date === targetDate))) return false;
     publishedSwapSaveInFlight.current = true;
     setIsSavingPublishedSchedule(true);
     try {
@@ -5564,7 +5569,9 @@ const submitPresence = async (e) => {
     let plan;
     try { plan = planPublishedDayEdit(edit.source, draft, edit.date, { history: workSchedules, absences, rules: automaticScheduleRules, events: calendarEvents, employees: scheduleScope.employees, getDepartments: getUserDepts, publicationId: globalThis.crypto.randomUUID(), now: Date.now(), actor: { id: currentUser.id || dbUser.uid, name: currentUser.name } }); }
     catch (error) { triggerNotification(error.message, 'error'); return false; }
-    if (!window.confirm('Confirmar a alteração deste dia na escala publicada e na referência do ponto?')) return false;
+    const holidayWork = holidaysWithScheduledWork(officialHolidayDates(calendarEvents).filter(date => date === edit.date), plan.schedules).length;
+    const prompt = holidayWork ? 'Este dia é feriado. Confirma a jornada na escala publicada e no ponto?' : 'Confirmar a alteração deste dia na escala publicada e na referência do ponto?';
+    if (!window.confirm(prompt)) return false;
     setIsSavingPublishedSchedule(true);
     try {
       if (!await saveRelatedRecords(plan.records, 'Não foi possível salvar o ajuste. Nenhum dia foi alterado; sua edição foi preservada.', { companyId: edit.companyId, history: edit.history, replaced: plan.replaced })) return false;
@@ -8550,11 +8557,30 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
     }
   };
 
-  const openPresenceForDate = date => {
+  const confirmHolidayWork = (schedules, dates = officialHolidayDates(calendarEvents)) => {
+    const conflicts = holidaysWithScheduledWork(dates, schedules);
+    if (!conflicts.length) return true;
+    const labels = conflicts.map(date => date.split('-').reverse().join('/'));
+    return window.confirm(`A escala prevê trabalho em feriado (${labels.join(', ')}). Confirma o lançamento da jornada nessas datas?`);
+  };
+
+  const attendanceReport = canUsePersonnel && activeCompany?.id && dbUser?.uid && dbUser.uid === currentUser?.id && authScope.companyId === activeCompany.id
+    ? <EmployeeAbsenceReport key={activeCompany.id + '|' + dbUser.uid} includeOperational
+        records={scheduleScopedAbsences} departments={scheduleScope.departments} employees={scheduleScope.employees} today={todayStr}
+        initialFilters={{ date: selectedCalendarDay <= todayStr ? selectedCalendarDay : todayStr }}
+        dailyPresence={schedulePresence} presenceReady={presenceReady}
+        medicalKinds={confidentialPersonnel ? medicalKinds : null} medicalLoading={privateAttendance.loading} medicalError={privateAttendance.error}
+        onRegister={canRegisterMedicalAttendance ? openMedicalAttendance : undefined}
+        status={scheduleCoverageSources.companyId === activeCompany.id ? scheduleCoverageSources.absences : 'loading'}
+        onRetry={() => setLiveDataAttempt(attempt => attempt + 1)}
+      /> : null;
+  const openPresenceForDate = (date, employeeId = '') => {
     const canRecordToday = date === todayStr && canUpdateDailyPresence;
-    const employee = scopedAttendanceManager && canRecordToday
+    const requestedEmployee = employeeId && attendanceEmployees.find(user => String(user.id) === String(employeeId));
+    if (employeeId && (!requestedEmployee || !(canEditTeamAttendance && (canRegisterMissedWork || canRegisterMedicalAttendance)))) return;
+    const employee = requestedEmployee || (scopedAttendanceManager && canRecordToday
       ? attendanceEmployees.find(user => user.id === currentUser.id) || attendanceEmployees[0] || currentUser
-      : currentUser;
+      : currentUser);
     const existing = canRecordToday && presenceForDate(employee, date);
     const currentStatus = canRecordToday && getStatusEmTempoReal(employee);
     setNewPresence({
@@ -8564,6 +8590,10 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
     });
     setShowPresenceModal(true);
   };
+  const openPointAttendance = canEditTeamAttendance && (canRegisterMissedWork || canRegisterMedicalAttendance)
+    ? (date, id) => { setSelectedCalendarDay(date); openPresenceForDate(date, id); }
+    : undefined;
+
   const selectAttendanceEmployee = selectedId => {
     const employee = attendanceEmployees.find(user => String(user.id) === selectedId);
     if (!employee) return;
@@ -9561,10 +9591,10 @@ const notificationsToShow = [...notificationItems]
   const careerRegistrationUrl = canOpenCareers && activeCompany?.id
     ? careerPortalUrl(Capacitor.isNativePlatform() ? 'https://comunica-info.web.app' : window.location.origin, activeCompany.id)
     : '';
-  const copyCareerRegistrationUrl = async () => {
+  const copyCareerRegistrationUrl = async (greeting = '') => {
     try {
-      await navigator.clipboard.writeText(careerRegistrationUrl);
-      triggerNotification('Link de inscrição copiado.');
+      await navigator.clipboard.writeText([greeting.trim(), careerRegistrationUrl].filter(Boolean).join('\n\n'));
+      triggerNotification(greeting.trim() ? 'Mensagem e link copiados.' : 'Link de inscrição copiado.');
     } catch {
       triggerNotification('Selecione o endereço de inscrição para copiá-lo.', 'error');
     }
@@ -11653,7 +11683,8 @@ const notificationsToShow = [...notificationItems]
                 isScheduleManager={isScheduleManager}
                 liveTenantStatus={liveTenantStatus}
                 medicalKinds={medicalKinds}
-                normalizedText={normalizedText}
+                openPublishedScheduleEdit={openPublishedScheduleEdit}
+                openPointAttendance={openPointAttendance}
                 openBulkSchedule={openBulkSchedule}
                 openTeamEmployeeView={openTeamEmployeeView}
                 operationalPresence={operationalPresence}
@@ -11682,6 +11713,7 @@ const notificationsToShow = [...notificationItems]
           {/* TAB: SCALE & CALENDAR */}
           {activeTab === 'scale' && <ScheduleView
                 ScheduleCalendar={ScheduleCalendar}
+                attendanceReport={attendanceReport}
                 activeCompany={activeCompany}
                 activityRowsForMonth={activityRowsForMonth}
                 appId={appId}

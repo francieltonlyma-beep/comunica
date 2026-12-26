@@ -1,3 +1,4 @@
+import { isMissedWork } from './employeeAttendance.js';
 const normalized = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 export const calendarDate = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -59,7 +60,7 @@ export function calendarRecordsForDay(date, { schedules = [], absences = [], eve
     schedules: schedules.filter(record => inRange(record) && matchesPerson(record) && (status === 'all' || record.status === status))
       .sort((a, b) => String(a.shiftStart || '').localeCompare(String(b.shiftStart || '')) || String(a.userName).localeCompare(String(b.userName), 'pt-BR')),
     absences: absences.filter(record => {
-      if (!inRange(record) || !matchesPerson(record)) return false;
+      if (!inRange(record) || !matchesPerson(record) || (status === 'missed-work' && !isMissedWork(record))) return false;
       const key = `${record.userId || record.userName}|${record.startDate || record.date}|${record.endDate || record.date}|${normalized(record.reason)}`;
       if (seenAbsences.has(key)) return false;
       seenAbsences.add(key);
@@ -67,4 +68,15 @@ export function calendarRecordsForDay(date, { schedules = [], absences = [], eve
     }),
     events: events.filter(record => record.date === date),
   };
+}
+
+export function officialHolidayDates(events = []) {
+  return [...new Set(events.filter(event => /^\d{4}-\d{2}-\d{2}$/.test(event.date || '')
+    && /\bferiado\b/.test(normalized(event.type || event.title))).map(event => event.date))].sort();
+}
+
+export function holidaysWithScheduledWork(holidays, schedules) {
+  return holidays.filter(date => schedules.some(row =>
+    ['Presencial', 'Home Office'].includes(row.status) &&
+    (row.startDate || row.date) <= date && date <= (row.endDate || row.date || row.startDate)));
 }

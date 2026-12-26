@@ -1,7 +1,8 @@
+import { isMissedWork } from './employeeAttendance.js';
 import { scheduleTone } from './scheduleCalendarModel.js';
 const clock = value => /^([01]\d|2[0-3]):[0-5]\d$/.test(value || '') ? Number(value.slice(0, 2)) * 60 + Number(value.slice(3)) : NaN;
 export function employeeMonthSummary(cells) {
-  const result = { hours: 0, extra: 0, work: 0, off: 0, vacation: 0, absence: 0, holiday: 0, empty: 0, days: [] };
+  const result = { hours: 0, extra: 0, work: 0, off: 0, vacation: 0, absence: 0, missed: 0, holiday: 0, empty: 0, days: [] };
   for (const cell of cells) {
     const working = cell.schedules.filter(item => item.status !== 'Feriado' && ['work', 'remote'].includes(scheduleTone(item.status)));
     const tones = cell.schedules.map(item => scheduleTone(item.status));
@@ -10,6 +11,7 @@ export function employeeMonthSummary(cells) {
     if (tones.includes('off')) result.off++;
     if (tones.includes('vacation')) result.vacation++;
     if (cell.absences.length || tones.includes('absence')) result.absence++;
+    if (cell.absences.some(isMissedWork)) result.missed++;
     if (!working.length && cell.schedules.some(item => item.status === 'Feriado')) result.holiday++;
     if (!cell.schedules.length && !cell.absences.length) result.empty++;
     for (const item of working) {

@@ -1,3 +1,5 @@
+import { officialHolidayDates } from '../scheduleCalendarModel.js';
+import { canEditPublishedSchedule } from '../publishedScheduleEdit.js';
 import { ModuleLoading } from '../app/StatusIndicators';
 import { Suspense } from 'react';
 
@@ -23,9 +25,10 @@ export function PointView({
   getUserDepts,
   isSavingBulkSchedule,
   isScheduleManager,
-  liveTenantStatus,
+  liveTenantStatus = {},
   medicalKinds,
-  normalizedText,
+  openPublishedScheduleEdit,
+  openPointAttendance,
   openBulkSchedule,
   openTeamEmployeeView,
   operationalPresence,
@@ -50,6 +53,11 @@ export function PointView({
   timePilotCompany,
   timePilotSetting
 }) {
+  const sameCompany = timePilotCompany === activeCompany?.id;
+  const canEditJourney = sameCompany && canOpenModule('scale') && isScheduleManager &&
+    (currentUser.isAdmin || currentUser.isDeveloper || (scheduleAccessProfile.canEdit !== false && scheduleAccessProfile.canManageCalendar !== false));
+  const inScheduleScope = id => scheduleScope.employees.some(user => String(user.id) === String(id));
+
   return (
             <Suspense fallback={<ModuleLoading label="o ponto e jornada" />}>
               <TimePilotWorkspace guide={pointGuide} bankSchedule={scheduleCoverageReady ? savedScheduleRules : null}
@@ -59,7 +67,15 @@ export function PointView({
                 onPlanning={setPointPlanning}
                 journeyReady={planningJourney && savedScheduleRules && scheduleCoverageSources.range === scheduleRangeKey && schedulePlanningDataReady() && liveTenantStatus.events === 'ready'}
                 journeyBusy={isSavingBulkSchedule}
-                holidays={calendarEvents.filter(event=>normalizedText([event.type,event.title].join(' ')).includes('feriado')).map(event=>event.date)}
+                holidays={sameCompany && liveTenantStatus.events === 'ready' ? officialHolidayDates(calendarEvents) : []}
+                holidaysReady={sameCompany && liveTenantStatus.events === 'ready'}
+                onEditJourney={canEditJourney ? (row, date) => {
+                  if (inScheduleScope(row.userId) && canEditPublishedSchedule(row)) openPublishedScheduleEdit(row, date);
+                } : undefined}
+                canEditJourney={id => canEditJourney && inScheduleScope(id)}
+                onRegisterAttendance={sameCompany && canOpenModule('scale') && openPointAttendance ? (date, id) => {
+                  if (inScheduleScope(id)) openPointAttendance(date, id);
+                } : undefined}
                 canPlanJourney={id=>canOpenModule('scale') && isScheduleManager && canReviewCompanyPoint &&
                   (currentUser.isAdmin || (scheduleAccessProfile.canEdit !== false && scheduleAccessProfile.canManageCalendar !== false)) &&
                   scheduleScope.employees.some(user=>user.id===id) && activeEmployeeIds.has(id)}

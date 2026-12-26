@@ -1,3 +1,4 @@
+import { canEditPublishedSchedule } from './publishedScheduleEdit.js';
 import { BankRules, BankSummary } from './BankRules.jsx';
 import PointJourney from './PointJourney.jsx';
 import PurchaseSelect from './PurchaseSelect.jsx';
@@ -84,7 +85,7 @@ function receipt(row) {
     'text/plain;charset=utf-8');
 }
 
-export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGroups, onPlanning, journeyReady, journeyBusy, holidays, canPlanJourney, publishJourney, functionsClient, db, appId, company, companyName, uid, admin, canReviewCompany, canClose, managerDepartments, employees, settings, absences, absencesReady, medicalKinds, departments, getDepartments, onCalendar, onEmployee, initialEmployee, initialMonth, dailyPresence = [], onReviewAttendance }) {
+export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGroups, onPlanning, journeyReady, journeyBusy, holidays = [], holidaysReady = true, onEditJourney, canEditJourney, onRegisterAttendance, canPlanJourney, publishJourney, functionsClient, db, appId, company, companyName, uid, admin, canReviewCompany, canClose, managerDepartments, employees, settings, absences, absencesReady, medicalKinds, departments, getDepartments, onCalendar, onEmployee, initialEmployee, initialMonth, dailyPresence = [], onReviewAttendance }) {
   const canReview = canReviewCompany || managerDepartments.length > 0;
   const managedDepartments = canReviewCompany ? departments : departments.filter(item => managerDepartments.includes(item.id));
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -140,7 +141,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
   const correctionApproved = id => (rows || []).some(row => row.replacesId === id && row.status === 'approved');
   const requestCorrection = row => startAdjustment(calendar.format(row.occurredAt.toDate()), { type: row.punchType, at: row.occurredAt.toDate() }, false, row);
   const schedules = scheduleRead?.target === target ? scheduleRead.rows : null;
-  const scheduleReady = scheduleRead?.target === target && scheduleRead.ready && absencesReady;
+  const scheduleReady = scheduleRead?.target === target && scheduleRead.ready && absencesReady && holidaysReady;
   const operationalStatus = dailyPresence.find(row => row.date === today && row.userId === target)?.status;
   const daily = calendarRecordsForDay(today, { schedules: schedules || [], absences }, { employee: target });
   const configurableEmployees = employees.filter(item => !item.isDeveloper &&
@@ -153,7 +154,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
   // fingerprint until the user opens Espelho or the team view.
   const needsMonthlyReview = isTeam || selfTab === 'history';
   const days = needsMonthlyReview && rows && target && month <= currentMonth ? buildPointDays({
-    month, today, now: nowMs, rows, schedules: schedules || [], absences, employee: target, confirmedMonth, scheduleReady,
+    month, today, now: nowMs, rows, schedules: schedules || [], absences, employee: target, confirmedMonth, scheduleReady, holidays,
   }) : [];
   const totals = summarizePointDays(days);
   const review = summarizePointReview(days);
@@ -170,7 +171,8 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
   const accumulated = needsMonthlyReview && closureRead?.target === target && closureRead.ready ? accumulatedTimeBank(closures, month) : null;
   const visibleDays = days.filter(date => filter === 'all'
     || (filter === 'pending' && (date.pending || date.contingencyPending))
-    || (filter === 'registeredMissed' && date.past && date.missedMinutes > 0)
+    || (filter === 'registeredMissed' && date.past && date.attendance.some(isMissedWork))
+    || (filter === 'holiday' && date.holiday)
     || (filter === 'blockers' && date.issues.some(issue => blockingIssues.has(issue)))
     || (filter === 'differences' && date.issues.length)
     || (filter === 'review' && date.review.flags.some(flag => flag !== 'night'))
@@ -179,6 +181,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
   const signature = needsMonthlyReview && complete ? JSON.stringify(days.map(date => [
     date.date, date.planned, date.worked, date.justified, date.issues,
     date.records.map(row => [row.id, row.at, row.status || '', row.punchType || '', ...(row.contingencyReview ? [row.contingencyReview.id] : [])]),
+    ...(date.holiday ? ['Feriado'] : []),
   ])) : '';
   const [fingerprintRead, setFingerprintRead] = useState(null);
   const fingerprint = fingerprintRead?.signature === signature ? fingerprintRead.value : '';
@@ -642,6 +645,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
           {daily.schedules.map(row => <p key={row.id}>{[row.status, [row.shiftStart, row.shiftEnd].filter(Boolean).join(' às '), row.breakStart && row.breakEnd && ('Intervalo ' + row.breakStart + ' às ' + row.breakEnd)].filter(Boolean).join(' · ')}</p>)}
           {operationalStatus && <p>Status diário registrado: <strong>{operationalStatus}</strong> <small>(não é batida de ponto)</small></p>}
           {daily.absences.map(row => <p key={row.id}>{attendanceLabel(row, medicalKinds)}</p>)}
+          {holidays.includes(today) && <p className="font-semibold">Feriado no calendário</p>}
           {!daily.schedules.length && !daily.absences.length && <p>{scheduleReady ? 'Sem jornada publicada disponível para hoje.' : 'Sincronizando a jornada de hoje…'}</p>}
           <div className="mt-3 flex flex-wrap gap-2">
             {onCalendar && <button className={button} onClick={() => onCalendar(today)}>Escala de hoje</button>}
@@ -864,7 +868,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
               <div className="mb-4 flex flex-wrap items-end gap-3">
                 <label className="grid gap-1 text-sm font-medium">Mostrar
                   <select className={field} value={filter} onChange={event => setFilter(event.target.value)}>
-                    <option value="all">Todos os dias</option>
+                    <option value="all">Todos os dias</option><option value="holiday">Feriados</option>
                     <option value="pending">Pendências ({pending})</option>
                     <option value="blockers" disabled={!complete}>Batidas a resolver ({blockers})</option>
                     <option value="review" disabled={!complete}>Dias para revisar ({review.attention})</option>
@@ -899,8 +903,13 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
                   <div className="rounded-xl bg-slate-50 p-3">
                     <h4 className="mb-2 text-sm font-bold">Previsto</h4>
+                    {date.holiday && <p className="mb-2 text-sm font-semibold">{date.planned.length ? 'Feriado com jornada publicada' : 'Feriado'}</p>}
                     {date.planned.length ? <ul className="space-y-1 text-sm">{date.planned.map(mark => <li key={mark.type}>{punchTypes[mark.type]} · {clock.format(mark.at)}{calendar.format(mark.at) !== date.date ? ' (+1 dia)' : ''}</li>)}</ul>
-                      : <p className="text-sm text-slate-600">{date.shifts[0]?.status || 'Sem jornada publicada'}</p>}
+                      : <p className="text-sm text-slate-600">{date.shifts[0]?.status || (date.holiday ? 'Sem carga prevista' : 'Sem jornada publicada')}</p>}
+                    {isTeam && !closed && canEditJourney?.(target) && date.shifts.filter(canEditPublishedSchedule).map(shift =>
+                      <button key={shift.id} type="button" className={button} onClick={() => onEditJourney(shift, date.date)}>Ajustar jornada publicada</button>)}
+                    {isTeam && !closed && canEditJourney?.(target) && onRegisterAttendance && date.date <= today &&
+                      <button type="button" className={button} onClick={() => onRegisterAttendance(date.date, target)}>Registrar ocorrência</button>}
                     {date.attendance.map((item, index) => <p key={item.id || index} className="mt-2 text-sm text-slate-600">{attendanceLabel(item, medicalKinds)}</p>)}
                     {date.past && complete && <p className="mt-2 text-sm text-slate-600">{hours(date.worked)} trabalhadas · {hours(date.justified)} justificadas{date.differenceReady && <> · Saldo do dia <strong>{hours(date.balance, true)}</strong></>}</p>}
                     {!isTeam && date.date <= today && complete && <div className="mt-2 flex flex-wrap gap-2">

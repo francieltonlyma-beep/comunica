@@ -8,7 +8,7 @@ const SOURCES_BY_TAB = {
   support: ['messages', 'activities', 'announcements', 'posts', 'events', 'absences', 'presence', 'polls'],
   scale: ['events', 'absences', 'presence', 'activities', 'messages'],
   management: ['absences', 'presence', 'events', 'messages', 'activities', 'announcements', 'polls'],
-  'time-pilot': ['absences', 'presence'],
+  'time-pilot': ['absences', 'presence', 'events'],
 };
 
 export function startupSources(tab, { notifications = false, messageDetails = false, activityDetails = false, sectorLink = false } = {}) {

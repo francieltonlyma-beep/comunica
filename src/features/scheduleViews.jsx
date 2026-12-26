@@ -9,6 +9,7 @@ export function ScheduleView({
   activityRowsForMonth,
   appId,
   calendarEvents,
+  attendanceReport,
   canConfigureScheduleRules,
   canEditCareerInterview,
   canOpenCareers,
@@ -89,6 +90,7 @@ export function ScheduleView({
               schedules={scheduleScopedSchedules} absences={scheduleScopedAbsences} events={calendarEvents}
               schedulesLoading={isFirebaseAvailable && dashboardAttendanceState === 'loading'}
               dailyPresence={schedulePresence} presenceReady={presenceReady}
+              attendanceReport={attendanceReport}
               onReviewAttendance={canUsePersonnel && canOpenModule('management') ? reviewAttendanceFrom : undefined}
               activityAgenda={canOpenModule('services') ? { forMonth: month => activityRowsForMonth(month).filter(row => row.activity.dueDate.startsWith(month)), onOpen: row => {
                 setActiveTab('services');

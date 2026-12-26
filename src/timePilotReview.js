@@ -33,7 +33,7 @@ const effective = row => !row.superseded && (row.kind === 'punch' || row.status 
 const orderedTypes = Object.keys(pointLabels);
 
 function plannedMarks(date, shift) {
-  if (!shift?.shiftStart || !shift?.shiftEnd || !['work', 'remote'].includes(scheduleTone(shift.status))) return [];
+  if (shift?.status === 'Feriado' || !shift?.shiftStart || !shift?.shiftEnd || !['work', 'remote'].includes(scheduleTone(shift.status))) return [];
   const start = at(date, shift.shiftStart);
   const next = shiftCalendarDate(date, 1);
   const shiftTime = hour => at(hour < shift.shiftStart ? next : date, hour);
@@ -113,7 +113,8 @@ function workedPeriods(marks) {
   return { intervals, inconsistent, open: start !== null };
 }
 
-export function buildPointDays({ month, today, now = at(today), rows, schedules, absences, employee, confirmedMonth, scheduleReady = true }) {
+export function buildPointDays({ month, today, now = at(today), rows, schedules, absences, employee, confirmedMonth, scheduleReady = true, holidays = [] }) {
+  const holidayDates = new Set(holidays);
   const shifts = schedules.filter(row => String(row.userId) === String(employee))
     .sort((a, b) => Number(b.updatedAt || b.createdAt || 0) - Number(a.updatedAt || a.createdAt || 0) || String(a.id).localeCompare(String(b.id)));
   const leaves = absences.filter(row => String(row.userId) === String(employee));
@@ -183,7 +184,8 @@ export function buildPointDays({ month, today, now = at(today), rows, schedules,
     const attendance = leaves.filter(row => includesDate(row, date)
       || (end && pointDay.format(end - 1) !== date && includesDate(row, shiftCalendarDate(date, 1))));
     const periods = periodsFor(date, end, attendance);
-    if (!dayShifts.length && !attendance.length && !data.rows.length) continue;
+    const holiday = holidayDates.has(date) || dayShifts.some(row => row.status === 'Feriado');
+    if (!holiday && !dayShifts.length && !attendance.length && !data.rows.length) continue;
     const records = classifyRecords(data.rows, planned);
     const marks = records.filter(effective);
     const pending = records.filter(row => row.kind === 'adjustment' && row.status === 'pending').length;
@@ -231,7 +233,7 @@ export function buildPointDays({ month, today, now = at(today), rows, schedules,
     if (!date.startsWith(month)) continue;
     days.push({
       reviewReady, differenceReady, review,
-      date, records: records.reverse(), shifts: dayShifts, attendance, planned, pending, contingencyPending, confirmed: marks.length,
+      date, holiday, records: records.reverse(), shifts: dayShifts, attendance, planned, pending, contingencyPending, confirmed: marks.length,
       missedMinutes: missed, hasAbsence: attendance.length > 0, missing: issues.includes('missing'), missingMarks: past ? missingMarks : [], issues,
       plannedMinutes, worked, justified, balance: worked + justified - plannedMinutes, past, end: end || 0,
     });

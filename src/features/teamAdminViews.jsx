@@ -168,6 +168,12 @@ export function TeamManagementView({
                   </div>}
 
                   <div className="bg-slate-50 p-3 rounded-2xl border border-slate-200 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3">
+                    <label className="grid gap-1 text-xs font-semibold text-slate-700">Quadro
+                      <select className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2" value={employeeAttention} onChange={event => { setEmployeeAttention(event.target.value); setHeadcountEmployeeIds(null); }}>
+                        <option value="">Todos os quadros</option>
+                        {Object.entries(employeeViews).map(([key, [label]]) => <option key={key} value={key}>{label}</option>)}
+                      </select>
+                    </label>
                     <div className="relative">
                       <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                       <input

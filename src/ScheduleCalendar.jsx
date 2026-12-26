@@ -25,7 +25,7 @@ export default function ScheduleCalendar({
   companyName, today, selectedDate, onSelectDate, schedules, absences, events, employees, departments, getDepartments,
   currentUser, canManage, canManageSwapRequests = canManage, canWrite, deletingScheduleId, onDeleteSchedule, onEditSchedule, onSwapSchedule, onRequestSwap, swapRequests = [], swapRequestBusy = false, onSwapRequestAction, onReviewSwapRequest, onDeleteAbsence, canDeleteRecordedUnavailability, onDeleteEvent,
   careerAgenda, activityAgenda, onPlan, onAbsence, onEvent, onPresence, presence = [], modalOpen, formatDuration, onReviewRule,
-  dailyPresence = [], presenceReady, schedulesLoading = false, onReviewAttendance, coverageHistory = null, coverageRequirements = [], coverageReady = true, coverageError = '', canConfigureCoverage = false, onSaveCoverage,
+  dailyPresence = [], presenceReady, schedulesLoading = false, onReviewAttendance, attendanceReport, coverageHistory = null, coverageRequirements = [], coverageReady = true, coverageError = '', canConfigureCoverage = false, onSaveCoverage,
 }) {
   const [agendaOpen, setAgendaOpen] = useState(false);
   const [agendaDate, setAgendaDate] = useState(selectedDate || today);
@@ -171,6 +171,11 @@ export default function ScheduleCalendar({
         </div>
       </header>
 
+      {!showAgenda && attendanceReport && <details className="sc-attendance-report">
+        <summary className="cursor-pointer font-semibold">Relatório de ocorrências de jornada</summary>
+        {attendanceReport}
+      </details>}
+
       {careerAgenda && <div className="sc-toolbar">
         <div className="sc-segment" aria-label="Área de calendários e escalas">
           <button type="button" aria-pressed={!showAgenda} onClick={() => setAgendaOpen(false)}>Escalas e eventos</button>
@@ -207,8 +212,8 @@ export default function ScheduleCalendar({
         <label>Setor<select value={department} onChange={event => { setDetailEmployee(''); setDepartment(event.target.value); setEmployee('all'); }}>
           <option value="all">Todos os setores</option>{departments.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         <label>Colaborador<PurchaseSelect searchPlaceholder="Buscar por nome" label="Colaborador" value={employee} onChange={selectedId => { setDetailEmployee(''); setEmployee(selectedId); }} pinnedOptions={[["all", "Todos os colaboradores"]]} options={eligibleEmployees.map(user => [user.id, user.name])} /></label>
-        <label>Situação da escala<select value={status} onChange={event => { setDetailEmployee(''); setStatus(event.target.value); }}>
-          <option value="all">Todas as situações</option>{statuses.map(value => <option key={value}>{value}</option>)}</select></label>
+        <label>Situação da escala<select value={status} onChange={event => { setDetailEmployee(''); setStatus(event.target.value); if (event.target.value === 'missed-work') setShowAbsences(true); }}>
+          <option value="all">Todas as situações</option><option value="missed-work">Falta registrada</option>{statuses.map(value => <option key={value}>{value}</option>)}</select></label>
         <label>Buscar pessoa<div className="sc-search"><Search size={15} /><input value={search} type="search" placeholder="Nome ou cargo" onChange={event => { setDetailEmployee(''); setSearch(event.target.value); }} /></div></label>
         {hasFilters && <button type="button" className="sc-link" onClick={clearFilters}>Limpar filtros</button>}
       </div>}
@@ -225,11 +230,11 @@ export default function ScheduleCalendar({
         {coverageError ? <span className="sc-coverage-warning" role="alert">{coverageError}</span> : !coverageReady ? <span role="status">Carregando necessidades...</span> : !coverageRequirements.length ? <span>Defina o mínimo de pessoas para destacar os horários com falta de equipe.</span> : <><span className="sc-sufficient-text">● Suficiente</span><span className="sc-shortage-text">● Falta de equipe</span><span className="sc-coverage-warning">● Dados a revisar</span><span>Usa toda a equipe do setor, mesmo com filtros por pessoa.</span></>}
         {coverageReady && coverageRequirements.length > 0 && <button type="button" className="sc-link" onClick={() => { setDetailsOpen(true); setDayTab('coverage'); }}>Ver cobertura do dia</button>}
       </div>}
-      {hasFilters && <div className="sc-filter-note">Visualização filtrada{department !== 'all' ? ` · ${departments.find(item => item.id === department)?.name || department}` : ''}{employee !== 'all' ? ` · ${employees.find(item => String(item.id) === String(employee))?.name || ''}` : ''}{status !== 'all' ? ` · ${status}` : ''}{search.trim() ? ` · “${search.trim()}”` : ''}<button type="button" onClick={clearFilters}>Limpar</button></div>}
+      {hasFilters && <div className="sc-filter-note">Visualização filtrada{department !== 'all' ? ` · ${departments.find(item => item.id === department)?.name || department}` : ''}{employee !== 'all' ? ` · ${employees.find(item => String(item.id) === String(employee))?.name || ''}` : ''}{status !== 'all' ? ` · ${status === 'missed-work' ? 'Falta registrada' : status}` : ''}{search.trim() ? ` · “${search.trim()}”` : ''}<button type="button" onClick={clearFilters}>Limpar</button></div>}
 
       <div className={`sc-workspace ${detailsOpen ? 'sc-with-details' : ''}`}>
         <div className="sc-grid-area">
-          {view === 'employee' ? <ScheduleEmployeeManagement days={dates.filter(date => date.startsWith(month)).map(date => calendarRecordsForDay(date, data, { ...filters, status: 'all' }))} employees={employees} filters={{ ...filters, status: 'all' }} getDepartments={getDepartments} onSelectDay={(date, person) => { setDayTab('schedules'); chooseDate(date, person); }} /> : view === 'team' ? <ScheduleTeamMonth companyName={companyName} days={days.filter(day => day.date.startsWith(month))} employees={employees} departments={departments} filters={filters} getDepartments={getDepartments} today={today} selectedDate={selectedDate} selectedPerson={detailEmployee} onSelectCell={(date, person, category, options) => { setDayTab(category); chooseDate(date, person, options); }} onSelectCoverage={date => { chooseDate(date); setDayTab('coverage'); }} showAbsences={showAbsences} showEvents={showEvents} showCoverage={showCoverage} coverageReady={coverageReady} coverageError={coverageError} /> : <>
+          {view === 'employee' ? <ScheduleEmployeeManagement days={dates.filter(date => date.startsWith(month)).map(date => calendarRecordsForDay(date, data, { ...filters, status: 'all' }))} employees={employees} filters={{ ...filters, status: 'all' }} getDepartments={getDepartments} calendarStatus={status} onSelectDay={(date, person) => { setDayTab('schedules'); chooseDate(date, person); }} /> : view === 'team' ? <ScheduleTeamMonth companyName={companyName} days={days.filter(day => day.date.startsWith(month))} employees={employees} departments={departments} filters={filters} getDepartments={getDepartments} today={today} selectedDate={selectedDate} selectedPerson={detailEmployee} onSelectCell={(date, person, category, options) => { setDayTab(category); chooseDate(date, person, options); }} onSelectCoverage={date => { chooseDate(date); setDayTab('coverage'); }} showAbsences={showAbsences} showEvents={showEvents} showCoverage={showCoverage} coverageReady={coverageReady} coverageError={coverageError} /> : <>
           <div className="sc-grid-scroll" tabIndex={0} aria-label="Grade do calendário; role horizontalmente em telas pequenas">
             <div className={`sc-grid sc-${view}-view`}>
               {weekdays.map(day => <div key={day} className="sc-weekday">{day}</div>)}
