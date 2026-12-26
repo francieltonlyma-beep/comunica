@@ -1,3 +1,4 @@
+import PointMonthlyReview from './PointMonthlyReview.jsx';
 import { canEditPublishedSchedule } from './publishedScheduleEdit.js';
 import { BankRules, BankSummary } from './BankRules.jsx';
 import PointJourney from './PointJourney.jsx';
@@ -545,6 +546,74 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
     download(`comunica-resumo-ponto-${month}.csv`, ['\uFEFF', brandedCsvRows(csv).map(row => row.map(csvCell).join(';')).join('\r\n')], 'text/csv;charset=utf-8');
   }
 
+  const renderPointDay = date => (
+    <section key={date.date} className="mb-3 rounded-xl border border-slate-200 p-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h3 className="font-bold">{day.format(new Date(date.date + 'T12:00:00-03:00'))}</h3>
+          {date.issues.length > 0 && <ul className="mt-2 flex flex-wrap gap-2">
+            {date.issues.map(issue => <li key={issue} className="rounded-lg bg-amber-50 px-2 py-1 text-sm font-semibold text-amber-900">{pointIssues[issue]}</li>)}
+          </ul>}
+          {!!date.review.flags.length && <ul className="mt-2 flex flex-wrap gap-2">
+            {date.review.flags.map(flag => <li key={flag} className="rounded-lg bg-blue-50 px-2 py-1 text-sm font-semibold text-blue-900">
+              {pointReviewLabels[flag]}{flag === 'night' ? ` · ${hours(date.review.night)}` : flag === 'rest'
+                ? ` · ${hours(date.review.rest)}` : flag === 'meal' ? ` · ${hours(date.review.longestPause)} de ${hours(date.review.minimumPause)}`
+                  : flag === 'extra' ? ` · ${hours(date.review.abovePlan)} acima` : ''}
+            </li>)}
+          </ul>}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {onCalendar && <button type="button" className={button} onClick={() => onCalendar(date.date)}>Ver dia na escala</button>}
+          {isTeam && person && onReviewAttendance && <button type="button" className={button} onClick={()=>onReviewAttendance(date.date,target)}>Presença e faltas do dia</button>}
+        </div>
+      </div>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <div className="rounded-xl bg-slate-50 p-3">
+          <h4 className="mb-2 text-sm font-bold">Previsto</h4>
+          {date.holiday && <p className="mb-2 text-sm font-semibold">{date.planned.length ? 'Feriado com jornada publicada' : 'Feriado'}</p>}
+          {date.planned.length ? <ul className="space-y-1 text-sm">{date.planned.map(mark => <li key={mark.type}>{punchTypes[mark.type]} · {clock.format(mark.at)}{calendar.format(mark.at) !== date.date ? ' (+1 dia)' : ''}</li>)}</ul>
+            : <p className="text-sm text-slate-600">{date.shifts[0]?.status || (date.holiday ? 'Sem carga prevista' : 'Sem jornada publicada')}</p>}
+          {isTeam && !closed && canEditJourney?.(target) && date.shifts.filter(canEditPublishedSchedule).map(shift =>
+            <button key={shift.id} type="button" className={button} onClick={() => onEditJourney(shift, date.date)}>Ajustar jornada publicada</button>)}
+          {isTeam && !closed && canEditJourney?.(target) && onRegisterAttendance && date.date <= today &&
+            <button type="button" className={button} onClick={() => onRegisterAttendance(date.date, target)}>Registrar ocorrência</button>}
+          {date.attendance.map((item, index) => <p key={item.id || index} className="mt-2 text-sm text-slate-600">{attendanceLabel(item, medicalKinds)}</p>)}
+          {date.past && complete && <p className="mt-2 text-sm text-slate-600">{hours(date.worked)} trabalhadas · {hours(date.justified)} justificadas{date.differenceReady && <> · Saldo do dia <strong>{hours(date.balance, true)}</strong></>}</p>}
+          {!isTeam && date.date <= today && complete && <div className="mt-2 flex flex-wrap gap-2">
+            {date.missingMarks.length ? date.missingMarks.map(mark => <button type="button" className={button} key={mark.type}
+              onClick={() => startAdjustment(date.date, mark)}>Ajustar {punchTypes[mark.type].toLocaleLowerCase('pt-BR')}</button>)
+              : <button type="button" className={button} onClick={() => startAdjustment(date.date)}>Pedir ajuste deste dia</button>}
+          </div>}
+        </div>
+        <div className="rounded-xl border border-slate-100 p-3">
+          <h4 className="mb-2 text-sm font-bold">Registrado</h4>
+          {!date.records.length && <p className="text-sm text-slate-600">Sem registros.</p>}
+          <ul className="divide-y divide-slate-200">{date.records.map(row => (
+              <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                <div className="min-w-0">
+                  <p className="font-semibold">{time.format(row.occurredAt.toDate())}{calendar.format(row.at) !== date.date ? ' (+1 dia)' : ''}</p>
+                  {pointVerificationLabel(row) && <small>{pointVerificationLabel(row)}</small>}
+                  <p className="break-words text-sm text-slate-600">{row.kind === 'punch' ? ((punchTypes[row.punchType || row.inferredType] || 'Batida original') + (row.superseded ? ' · Original preservado, ajustado' : '')) : `${row.replacesId ? 'Alteração' : 'Ajuste'} · ${punchTypes[row.punchType || row.inferredType] || 'Sem tipo informado'} · ${states[row.status]} · ${row.reason}`}</p>
+                  {row.replacesId && <p className="break-words text-sm text-slate-600">Original: {(() => { const original = rows?.find(item => item.id === row.replacesId); return original ? datetime.format(original.occurredAt.toDate()) : row.replacesId; })()}{row.superseded ? ' · Alteração anterior' : ''}</p>}
+                  {row.verification === 'contingency' && <p className="break-words text-sm font-semibold">{row.contingencyReview ? 'Conferida pelo RH · ' + row.contingencyReview.reviewReason : 'Pendente de conferência pelo RH'}</p>}
+                  {row.reviewReason && <p className="break-words text-sm text-slate-600">Motivo da decisão · {row.reviewReason}</p>}
+                </div>
+                {row.kind === 'punch' && !isTeam && <div className="flex flex-wrap gap-2">
+                  <button type="button" className={button} onClick={() => receipt(row)}>Comprovante de teste</button>
+                  {row.punchType && !correctionPending(row.id) && !closed && <button type="button" className={button} onClick={() => requestCorrection(row)}>Solicitar alteração</button>}
+                </div>}
+                {isTeam && !closed && row.kind === 'punch' && row.verification === 'contingency' && !row.contingencyReview && target !== uid && <button className={primary} type="button" disabled={saving} onClick={() => openDecision('contingencyReviewed', row)}>Conferir contingência</button>}
+                {isTeam && !closed && row.status === 'pending' && <div className="flex gap-2">
+                  <button className={primary} type="button" disabled={saving} onClick={() => openDecision('approved', row)}>Aprovar</button>
+                  <button className={button} type="button" disabled={saving} onClick={() => openDecision('rejected', row)}>Recusar</button>
+                </div>}
+              </li>
+          ))}</ul>
+        </div>
+      </div>
+    </section>
+  );
+
   return (
     <section className="mx-auto max-w-6xl space-y-5 text-slate-900">
       <header className="rounded-2xl border border-slate-200 bg-white px-4 py-3 sm:px-5">
@@ -740,7 +809,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
         {(isTeam || selfTab === 'history') && <div className={panel}>
           <div className="mb-4 flex flex-wrap justify-between gap-3">
             <div>
-              <h2 className="flex items-center gap-2 font-bold"><CalendarDays size={19} aria-hidden="true" /> Conferência mensal</h2>
+              <h2 className="flex items-center gap-2 font-bold"><CalendarDays size={19} aria-hidden="true" /> {isTeam ? 'Apuração mensal' : 'Conferência mensal'}</h2>
               <p className="mt-1 text-sm text-slate-600">Compare a escala publicada com as batidas e os pedidos de ajuste.</p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -879,72 +948,12 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
                   </select>
                 </label>
               </div>
-              {!visibleDays.length && <p className="text-sm text-slate-600">Nenhum dia neste filtro.</p>}
-              {visibleDays.map(date => <section key={date.date} className="mb-3 rounded-xl border border-slate-200 p-3">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <h3 className="font-bold">{day.format(new Date(date.date + 'T12:00:00-03:00'))}</h3>
-                    {date.issues.length > 0 && <ul className="mt-2 flex flex-wrap gap-2">
-                      {date.issues.map(issue => <li key={issue} className="rounded-lg bg-amber-50 px-2 py-1 text-sm font-semibold text-amber-900">{pointIssues[issue]}</li>)}
-                    </ul>}
-                    {!!date.review.flags.length && <ul className="mt-2 flex flex-wrap gap-2">
-                      {date.review.flags.map(flag => <li key={flag} className="rounded-lg bg-blue-50 px-2 py-1 text-sm font-semibold text-blue-900">
-                        {pointReviewLabels[flag]}{flag === 'night' ? ` · ${hours(date.review.night)}` : flag === 'rest'
-                          ? ` · ${hours(date.review.rest)}` : flag === 'meal' ? ` · ${hours(date.review.longestPause)} de ${hours(date.review.minimumPause)}`
-                            : flag === 'extra' ? ` · ${hours(date.review.abovePlan)} acima` : ''}
-                      </li>)}
-                    </ul>}
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {onCalendar && <button type="button" className={button} onClick={() => onCalendar(date.date)}>Ver dia na escala</button>}
-                    {isTeam && person && onReviewAttendance && <button type="button" className={button} onClick={()=>onReviewAttendance(date.date,target)}>Presença e faltas do dia</button>}
-                  </div>
-                </div>
-                <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                  <div className="rounded-xl bg-slate-50 p-3">
-                    <h4 className="mb-2 text-sm font-bold">Previsto</h4>
-                    {date.holiday && <p className="mb-2 text-sm font-semibold">{date.planned.length ? 'Feriado com jornada publicada' : 'Feriado'}</p>}
-                    {date.planned.length ? <ul className="space-y-1 text-sm">{date.planned.map(mark => <li key={mark.type}>{punchTypes[mark.type]} · {clock.format(mark.at)}{calendar.format(mark.at) !== date.date ? ' (+1 dia)' : ''}</li>)}</ul>
-                      : <p className="text-sm text-slate-600">{date.shifts[0]?.status || (date.holiday ? 'Sem carga prevista' : 'Sem jornada publicada')}</p>}
-                    {isTeam && !closed && canEditJourney?.(target) && date.shifts.filter(canEditPublishedSchedule).map(shift =>
-                      <button key={shift.id} type="button" className={button} onClick={() => onEditJourney(shift, date.date)}>Ajustar jornada publicada</button>)}
-                    {isTeam && !closed && canEditJourney?.(target) && onRegisterAttendance && date.date <= today &&
-                      <button type="button" className={button} onClick={() => onRegisterAttendance(date.date, target)}>Registrar ocorrência</button>}
-                    {date.attendance.map((item, index) => <p key={item.id || index} className="mt-2 text-sm text-slate-600">{attendanceLabel(item, medicalKinds)}</p>)}
-                    {date.past && complete && <p className="mt-2 text-sm text-slate-600">{hours(date.worked)} trabalhadas · {hours(date.justified)} justificadas{date.differenceReady && <> · Saldo do dia <strong>{hours(date.balance, true)}</strong></>}</p>}
-                    {!isTeam && date.date <= today && complete && <div className="mt-2 flex flex-wrap gap-2">
-                      {date.missingMarks.length ? date.missingMarks.map(mark => <button type="button" className={button} key={mark.type}
-                        onClick={() => startAdjustment(date.date, mark)}>Ajustar {punchTypes[mark.type].toLocaleLowerCase('pt-BR')}</button>)
-                        : <button type="button" className={button} onClick={() => startAdjustment(date.date)}>Pedir ajuste deste dia</button>}
-                    </div>}
-                  </div>
-                  <div className="rounded-xl border border-slate-100 p-3">
-                    <h4 className="mb-2 text-sm font-bold">Registrado</h4>
-                    {!date.records.length && <p className="text-sm text-slate-600">Sem registros.</p>}
-                    <ul className="divide-y divide-slate-200">{date.records.map(row => (
-                  <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
-                    <div className="min-w-0">
-                      <p className="font-semibold">{time.format(row.occurredAt.toDate())}{calendar.format(row.at) !== date.date ? ' (+1 dia)' : ''}</p>
-                      {pointVerificationLabel(row) && <small>{pointVerificationLabel(row)}</small>}
-                      <p className="break-words text-sm text-slate-600">{row.kind === 'punch' ? ((punchTypes[row.punchType || row.inferredType] || 'Batida original') + (row.superseded ? ' · Original preservado, ajustado' : '')) : `${row.replacesId ? 'Alteração' : 'Ajuste'} · ${punchTypes[row.punchType || row.inferredType] || 'Sem tipo informado'} · ${states[row.status]} · ${row.reason}`}</p>
-                      {row.replacesId && <p className="break-words text-sm text-slate-600">Original: {(() => { const original = rows?.find(item => item.id === row.replacesId); return original ? datetime.format(original.occurredAt.toDate()) : row.replacesId; })()}{row.superseded ? ' · Alteração anterior' : ''}</p>}
-                      {row.verification === 'contingency' && <p className="break-words text-sm font-semibold">{row.contingencyReview ? 'Conferida pelo RH · ' + row.contingencyReview.reviewReason : 'Pendente de conferência pelo RH'}</p>}
-                      {row.reviewReason && <p className="break-words text-sm text-slate-600">Motivo da decisão · {row.reviewReason}</p>}
-                    </div>
-                    {row.kind === 'punch' && !isTeam && <div className="flex flex-wrap gap-2">
-                      <button type="button" className={button} onClick={() => receipt(row)}>Comprovante de teste</button>
-                      {row.punchType && !correctionPending(row.id) && !closed && <button type="button" className={button} onClick={() => requestCorrection(row)}>Solicitar alteração</button>}
-                    </div>}
-                    {isTeam && !closed && row.kind === 'punch' && row.verification === 'contingency' && !row.contingencyReview && target !== uid && <button className={primary} type="button" disabled={saving} onClick={() => openDecision('contingencyReviewed', row)}>Conferir contingência</button>}
-                    {isTeam && !closed && row.status === 'pending' && <div className="flex gap-2">
-                      <button className={primary} type="button" disabled={saving} onClick={() => openDecision('approved', row)}>Aprovar</button>
-                      <button className={button} type="button" disabled={saving} onClick={() => openDecision('rejected', row)}>Recusar</button>
-                    </div>}
-                  </li>
-                    ))}</ul>
-                  </div>
-                </div>
-              </section>)}
+              {!isTeam && !visibleDays.length && <p className="text-sm text-slate-600">Nenhum dia neste filtro.</p>}
+              {isTeam
+                ? <PointMonthlyReview key={scope + '|' + filter} days={visibleDays} month={month} today={today}
+                    complete={complete} showEmpty={filter === 'all'} renderDetails={renderPointDay} />
+                : visibleDays.map(renderPointDay)}
+
             </>}
         </div>}
         </>}
