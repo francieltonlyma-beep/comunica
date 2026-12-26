@@ -17,6 +17,8 @@ import './TeamManagement.css';
 import { teamHeadcount, employeeInRoleHeadcount } from './teamHeadcount.js';
 import { coverageDayFocus } from './scheduleDayFocus.js';
 import { confirmedDailyPresence } from './scheduleDailyPresence.js';
+import { createVacationRecord, planBulkAttendance } from './scheduleBulkAttendance.js';
+import ScheduleBulkAttendance from './ScheduleBulkAttendance.jsx';
 import { activeRecordedUnavailability, createMedicalAttendance, createMissedWorkRecord, isMissedWork, isRecordedUnavailability, MEDICAL_ATTENDANCE_LABELS, DAILY_PRESENCE_STATUSES, dayPresenceId } from './employeeAttendance.js';
 import EmployeeChecklist from './EmployeeChecklist.jsx';
 import PurchaseSelect from './PurchaseSelect.jsx';
@@ -2795,15 +2797,13 @@ const getStatusEmTempoReal = (colaborador) => {
   const unavailable = activeRecordedUnavailability(absences, colaborador.id, todayStr, attendanceTime);
   if (unavailable) return MEDICAL_ATTENDANCE_LABELS[medicalKinds.get(unavailable.id)] || unavailable.reason;
   if (absences.some(record => isMissedWork(record) && record.userId === String(colaborador.id) && record.startDate === todayStr)) return 'Falta';
-  const timedStatus = scheduledAttendance.get(String(colaborador.id));
-  if (timedStatus) return timedStatus.status;
   const hoje = new Date();
   hoje.setHours(0, 0, 0, 0);
 
   // 1. CHECAGEM DE FÉRIAS NO CALENDÁRIO
   // Blinda ID e checa se o motivo é férias, ignorando maiúsculas
   const feriasDoUser = absences.filter(abs => {
-    const isMesmoUser = String(abs.userId) === String(colaborador.id) || String(abs.userName).toLowerCase() === String(colaborador.name).toLowerCase();
+    const isMesmoUser = abs.userId ? String(abs.userId) === String(colaborador.id) : normalizedText(abs.userName) === normalizedText(colaborador.name);
     const isFerias = abs.reason && abs.reason.trim().toLowerCase() === 'férias';
     return isMesmoUser && isFerias;
   });
@@ -2824,6 +2824,8 @@ const getStatusEmTempoReal = (colaborador) => {
     }
   }
 
+  const timedStatus = scheduledAttendance.get(String(colaborador.id));
+  if (timedStatus) return timedStatus.status;
   const dailyPresence = presenceForDate(colaborador, todayStr);
   if (dailyPresence?.status) return dailyPresence.status;
 
@@ -4643,6 +4645,20 @@ const submitPresence = async (e) => {
         triggerNotification('Conexão indisponível. Tente registrar a falta novamente.', 'error');
         return;
       }
+      const latest = await getDocsFromServer(getTenantCollection('absences'));
+      try {
+        const plan = planBulkAttendance({ employees: [targetUser], actor: currentUser, kind: 'Falta',
+          startDate: absence.startDate, endDate: absence.endDate, today: todayStr,
+          records: latest.docs.map(item => ({ ...item.data(), id: item.id })), departmentFor: () => absence.dept });
+        if (!plan.records.length) {
+          triggerNotification('Já existe uma falta registrada para este colaborador nessa data.');
+          setShowPresenceModal(false);
+          return;
+        }
+      } catch (error) {
+        triggerNotification(error.message, 'error');
+        return;
+      }
       const reference = doc(getTenantCollection('absences'), absence.id);
       const registered = await runTransaction(db, async transaction => {
         const snapshot = await transaction.get(reference);
@@ -4715,23 +4731,31 @@ const submitPresence = async (e) => {
     if (String(newPresence?.status || '').includes('Férias') && newPresence.startDate && newPresence.endDate) {
       // A mesma programação de férias deve ter um único registro e um único
       // comunicado. Reaproveitar o registro impede posts repetidos no canal.
-      const existingVacation = absences.find(absence =>
-        (String(absence.userId) === String(targetUser.id) || normalizedText(absence.userName) === normalizedText(targetUser.name)) &&
+      if (!dbUser || dbUser.uid !== currentUser.id || !activeCompany?.id) {
+        triggerNotification('Conexão indisponível. Tente registrar as férias novamente.', 'error');
+        return;
+      }
+      const vacationSnapshot = await getDocsFromServer(getTenantCollection('absences'));
+      const latestAbsences = vacationSnapshot.docs.map(item => ({ ...item.data(), id: item.id }));
+      try {
+        const plannedVacation = planBulkAttendance({ employees: [targetUser], actor: currentUser, kind: 'Férias', startDate: newPresence.startDate,
+          endDate: newPresence.endDate, today: todayStr, records: latestAbsences });
+        if (!plannedVacation.records.length) {
+          triggerNotification('Este período de férias já está publicado no calendário.');
+          setShowPresenceModal(false);
+          return;
+        }
+      } catch (error) {
+        triggerNotification(error.message, 'error');
+        return;
+      }
+      const existingVacation = latestAbsences.find(absence =>
+        (absence.userId ? String(absence.userId) === String(targetUser.id) : normalizedText(absence.userName) === normalizedText(targetUser.name)) &&
         isVacationAbsence(absence) && absence.startDate === newPresence.startDate && absence.endDate === newPresence.endDate
       );
       const absId = existingVacation?.id || `abs-ferias-${targetUser.id}-${newPresence.startDate}-${newPresence.endDate}`;
-      createdAbsence = {
-        id: absId,
-        userId: targetUser.id,
-        userName: targetUser.name,
-        createdBy: currentUser.id,
-        createdByName: currentUser.name,
-        startDate: newPresence.startDate,
-        endDate: newPresence.endDate,
-        startTime: '08:00',
-        endTime: '18:00',
-        reason: 'Férias'
-      };
+      createdAbsence = createVacationRecord({ employee: targetUser, actor: currentUser,
+        startDate: newPresence.startDate, endDate: newPresence.endDate, existingId: absId });
 
       const postAbsId = `post-abs-${absId}`;
 
@@ -4771,7 +4795,7 @@ const submitPresence = async (e) => {
       // Limpa duplicações antigas que tenham exatamente o mesmo período, sem
       // apagar férias de outros dias do mesmo colaborador.
       absences.filter(absence => absence.id !== absId &&
-        (String(absence.userId) === String(targetUser.id) || normalizedText(absence.userName) === normalizedText(targetUser.name)) &&
+        (absence.userId ? String(absence.userId) === String(targetUser.id) : normalizedText(absence.userName) === normalizedText(targetUser.name)) &&
         isVacationAbsence(absence) && absence.startDate === newPresence.startDate && absence.endDate === newPresence.endDate
       ).forEach(duplicate => {
         records.push({ collection: 'absences', id: duplicate.id, data: {}, operation: 'delete' });
@@ -4786,13 +4810,13 @@ const submitPresence = async (e) => {
       : [...prev, updatedPresence]);
     if (createdAbsence) {
       setAbsences(prev => [createdAbsence, ...prev.filter(absence => absence.id !== createdAbsence.id && !(
-        (String(absence.userId) === String(createdAbsence.userId) || normalizedText(absence.userName) === normalizedText(createdAbsence.userName)) &&
+        (absence.userId ? String(absence.userId) === String(createdAbsence.userId) : normalizedText(absence.userName) === normalizedText(createdAbsence.userName)) &&
         isVacationAbsence(absence) && absence.startDate === createdAbsence.startDate && absence.endDate === createdAbsence.endDate
       ))]);
       const vacationPostIds = new Set([
         `post-abs-${createdAbsence.id}`,
         ...absences.filter(absence =>
-          (String(absence.userId) === String(createdAbsence.userId) || normalizedText(absence.userName) === normalizedText(createdAbsence.userName)) &&
+          (absence.userId ? String(absence.userId) === String(createdAbsence.userId) : normalizedText(absence.userName) === normalizedText(createdAbsence.userName)) &&
           isVacationAbsence(absence) && absence.startDate === createdAbsence.startDate && absence.endDate === createdAbsence.endDate
         ).map(absence => `post-abs-${absence.id}`),
       ]);
@@ -5338,6 +5362,74 @@ const submitPresence = async (e) => {
       setShowBulkScheduleModal(false);
       triggerNotification(deficitAnalysis ? 'Escala publicada com déficit autorizado. A justificativa e os horários foram registrados no histórico.' : 'Escala publicada. Dias manuais e marcações fora do período foram preservados.');
     } finally { setIsSavingScheduleProposal(false); }
+  };
+
+  const saveBulkAttendance = async ({ kind, startDate, endDate, userIds }) => {
+    if (bulkScheduleSaveInFlight.current) return false;
+    if (!isScheduleManager || !canEditTeamAttendance || !schedulePlanningDataReady() || !activeCompany?.id || dbUser?.uid !== currentUser?.id) {
+      triggerNotification('Aguarde a conexão e confira as permissões de calendário.', 'error');
+      return false;
+    }
+    if (kind === 'Falta' ? !canRegisterMissedWork : kind !== 'Férias' || !mayRegisterCompanyMissedWork) {
+      triggerNotification('Seu perfil não pode publicar essa ocorrência.', 'error');
+      return false;
+    }
+    const chosenIds = new Set(userIds.map(String));
+    const selectedIds = new Set(bulkSchedule.userIds.map(String));
+    const targets = scheduleScope.employees.filter(user => chosenIds.has(String(user.id)));
+    const delegated = schedulePublicationDepartments(scheduleUser);
+    const departmentFor = user => mayRegisterCompanyMissedWork ? getUserDepts(user)[0] :
+      scopedAttendanceManager ? attendanceDepartmentFor(user) : getUserDepts(user).find(department => delegated.includes(department));
+    if (kind === 'Falta' && !mayRegisterCompanyMissedWork && targets.some(user => !departmentFor(user))) {
+      triggerNotification('Há colaboradores fora dos setores autorizados.', 'error');
+      return false;
+    }
+    if (!targets.length || targets.length !== chosenIds.size || [...chosenIds].some(id => !selectedIds.has(id))) {
+      triggerNotification('Revise os colaboradores selecionados.', 'error');
+      return false;
+    }
+    const reference = getTenantCollection('absences');
+    bulkScheduleSaveInFlight.current = true;
+    setIsSavingBulkSchedule(true);
+    let saved = 0;
+    let skipped = 0;
+    let total = 0;
+    try {
+      const fresh = await getDocsFromServer(reference);
+      const plan = planBulkAttendance({ employees: targets, actor: currentUser, kind, startDate, endDate,
+        today: todayStr, records: fresh.docs.map(item => ({ ...item.data(), id: item.id })), departmentFor });
+      skipped = plan.skipped;
+      total = plan.records.length;
+      // Small groups respect Firestore's rules access-call budget.
+      for (let index = 0; index < plan.records.length; index += 4) {
+        const group = plan.records.slice(index, index + 4);
+        const references = group.map(record => doc(reference, record.id));
+        const created = await runTransaction(db, async transaction => {
+          const snapshots = await Promise.all(references.map(target => transaction.get(target)));
+          const inserted = [];
+          group.forEach((record, position) => {
+            if (!snapshots[position].exists()) {
+              transaction.set(references[position], record);
+              inserted.push(record);
+            }
+          });
+          return inserted;
+        });
+        saved += created.length;
+        skipped += group.length - created.length;
+        await Promise.all(created.map(record => recordAuditEvent({ action: 'record.created', collectionName: 'absences', documentId: record.id, fields: Object.keys(record) })));
+      }
+      triggerNotification(`${saved} ocorrência(s) publicada(s) no calendário. ${skipped} já existente(s), sem duplicação.`);
+      return true;
+    } catch (error) {
+      console.error('Falha ao publicar ocorrências em lote', error);
+      triggerNotification(saved ? `${saved} de ${total} nova(s) ocorrência(s) publicada(s); ${skipped} já existente(s). Confira o calendário e tente novamente para concluir.` :
+        error?.code === 'permission-denied' ? 'Sem autorização para publicar as ocorrências.' : error.message || 'Não foi possível publicar as ocorrências.', 'error');
+      return false;
+    } finally {
+      bulkScheduleSaveInFlight.current = false;
+      setIsSavingBulkSchedule(false);
+    }
   };
 
   const saveBulkSchedule = async (event, markings = null, journey = null) => {
@@ -12715,8 +12807,8 @@ const notificationsToShow = [...notificationItems]
         <div className="fixed inset-0 z-[999] flex items-center justify-center bg-slate-950/60 p-4">
           <div className="max-h-[92vh] w-full max-w-6xl overflow-y-auto rounded-2xl bg-white shadow-2xl">
             <div className="flex items-center justify-between bg-slate-900 px-6 py-4 text-white">
-              <div><h3 className="flex items-center gap-2 text-sm font-extrabold"><Calendar className="h-5 w-5 text-violet-200" /> Escala em lote</h3><p className="mt-0.5 text-[10px] text-slate-300">Planeje folgas, presencial ou home office diretamente no calendário.</p></div>
-              <button type="button" disabled={isSavingScheduleProposal} onClick={() => setShowBulkScheduleModal(false)} className="rounded p-1 hover:bg-slate-800"><X className="h-5 w-5" /></button>
+              <div><h3 className="flex items-center gap-2 text-sm font-extrabold"><Calendar className="h-5 w-5 text-violet-200" /> Escala em lote</h3><p className="mt-0.5 text-[10px] text-slate-300">Planeje escalas e registre faltas ou férias diretamente no calendário.</p></div>
+              <button type="button" disabled={isSavingScheduleProposal || isSavingBulkSchedule} onClick={() => setShowBulkScheduleModal(false)} className="rounded p-1 hover:bg-slate-800"><X className="h-5 w-5" /></button>
             </div>
             <form onSubmit={event => { if (bulkScheduleMode === 'manual') { if (!manualByDay) return saveBulkSchedule(event); event.preventDefault(); return; } event.preventDefault(); generateAutomaticSchedule(); }} className="space-y-4 p-5 sm:p-6"><fieldset disabled={isSavingScheduleProposal || isSavingBulkSchedule} className="contents">
               <div className="grid grid-cols-2 gap-2 rounded-2xl border border-slate-200 bg-slate-100 p-1.5"><button type="button" onClick={() => setBulkScheduleMode('smart')} className={`rounded-xl px-4 py-2.5 text-xs font-extrabold transition ${bulkScheduleMode === 'smart' ? 'bg-white text-cyan-900 shadow-sm' : 'text-slate-500'}`}><Sparkles className="mr-1.5 inline h-4 w-4" />Escala inteligente</button><button type="button" onClick={() => { setBulkScheduleMode('manual'); setAutomaticScheduleProposal([]); }} className={`rounded-xl px-4 py-2.5 text-xs font-extrabold transition ${bulkScheduleMode === 'manual' ? 'bg-white text-violet-900 shadow-sm' : 'text-slate-500'}`}><Edit2 className="mr-1.5 inline h-4 w-4" />Marcação simples</button></div>
@@ -12855,11 +12947,16 @@ const notificationsToShow = [...notificationItems]
                 {bulkScheduleVisibleEmployees.length === 0 ? <p className="p-3 text-center text-xs text-slate-500">Nenhum colaborador encontrado para esse filtro.</p> : bulkScheduleVisibleEmployees.map(user => <label key={user.id} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-2 text-xs hover:bg-slate-50"><input type="checkbox" checked={bulkSchedule.userIds.includes(user.id)} onChange={event => { setBulkSchedule(previous => ({ ...previous, userIds: event.target.checked ? [...new Set([...previous.userIds, user.id])] : previous.userIds.filter(id => id !== user.id) })); setAutomaticScheduleProposal([]); }} className="accent-violet-600" /><span className="min-w-0"><strong className="block truncate text-slate-800">{user.name}</strong><small className="text-slate-500">{scheduleScope.departments.find(dept => dept.id === getUserDepts(user)[0])?.name || user.role}</small></span></label>)}
               </div>
               <label className="block text-[10px] font-bold uppercase text-slate-500">Observação da escala (opcional)<input maxLength="250" value={bulkSchedule.notes} onChange={event => setBulkSchedule(previous => ({ ...previous, notes: event.target.value }))} placeholder="Ex.: Cobertura de feriado" className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-xs text-slate-700" /></label>
+              {bulkScheduleMode === 'manual' && !manualByDay && canEditTeamAttendance && (canRegisterMissedWork || mayRegisterCompanyMissedWork) &&
+                <ScheduleBulkAttendance key={activeCompany?.id} employees={scheduleScope.employees.filter(user => bulkSchedule.userIds.includes(user.id))}
+                  initialDate={selectedCalendarDay} today={todayStr} busy={isSavingBulkSchedule}
+                  canMissedWork={canRegisterMissedWork} canVacation={mayRegisterCompanyMissedWork} onSave={saveBulkAttendance} />}
               <div hidden={bulkScheduleMode !== 'manual' || !manualByDay}>
                 <Suspense fallback={<p role="status">Carregando calendário…</p>}>
                   <ScheduleManualMonth initialMonth={selectedCalendarDay.slice(0, 7)}
                     employees={scheduleScope.employees.filter(user => bulkSchedule.userIds.includes(user.id))}
-                    history={scheduleScopedSchedules} busy={isSavingBulkSchedule} onSave={saveBulkSchedule} />
+                    history={scheduleScopedSchedules} absences={scheduleScopedAbsences} today={todayStr} canMissedWork={canRegisterMissedWork}
+                    canVacation={canEditTeamAttendance && mayRegisterCompanyMissedWork} busy={isSavingBulkSchedule} onSave={saveBulkSchedule} onSaveAttendance={saveBulkAttendance} />
                 </Suspense>
               </div>
               <div className="flex flex-wrap justify-end gap-2"><button type="button" onClick={() => setShowBulkScheduleModal(false)} className="px-4 py-2 text-xs font-bold text-slate-500">Cancelar</button>{bulkScheduleMode === 'manual' ? (!manualByDay && <button type="submit" disabled={isSavingBulkSchedule} className="rounded-xl bg-violet-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-violet-800 disabled:cursor-not-allowed disabled:opacity-50">{isSavingBulkSchedule ? 'Salvando...' : `Salvar escala para ${bulkSchedule.userIds.length} pessoa(s)`}</button>) : !automaticScheduleProposal.length ? <button type="button" onClick={generateAutomaticSchedule} className="rounded-xl bg-cyan-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-cyan-900"><Sparkles className="mr-1.5 inline h-4 w-4" />Gerar quadro da equipe</button> : null}</div>

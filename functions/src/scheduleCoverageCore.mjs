@@ -89,7 +89,8 @@ export function coverageForDay(date, requirements, { schedules = [], absences = 
     for (const absence of absences) {
       const a = minutes(absence.startTime), b = minutes(absence.endTime);
       const id = String(absence.userId || absence.userName);
-      if (a == null || b == null || a === b) { if (active(absence, date)) addBlock(id, 0, 1440); continue; }
+      const vacation = String(absence.reason || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim() === 'ferias';
+      if (vacation || a == null || b == null || a === b) { if (active(absence, date)) addBlock(id, 0, 1440); continue; }
       if (active(absence, date)) addBlock(id, a, b < a ? 1440 : b);
       if (b < a && active(absence, yesterday)) addBlock(id, 0, b);
     }
