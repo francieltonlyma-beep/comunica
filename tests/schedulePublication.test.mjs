@@ -22,6 +22,7 @@ function publicationContext(saved = true) {
   const writes = [], notifications = [], modal = [];
   const rows = ['2026-11-02', '2026-11-03', '2026-11-04'].map(date => ({ key: 'u-' + date, userId: 'u', userName: 'Pessoa', dept: 'op', date, weekKey: '2026-11-02', status: 'Presencial', shiftStart: '08:00', shiftEnd: '17:00', breakStart: '12:00', breakEnd: '13:00', breakMinutes: 60, extraHours: 0 }));
   const context = {
+    confirmHolidayWork: () => true,
     crypto: webcrypto, dbUser: { uid: 'admin' }, absences: [], buildCoverageApproval, scheduleDraftHash, serverTimestamp: () => 'server-time', isSavingScheduleProposal: false, isScheduleManager: true, currentUser: { isAdmin: true, name: 'Admin' },
     scheduleScope: { allDepartments: true, departmentIds: ['op'] },
     scheduleAccessProfile: {}, schedulePlanningDataReady: () => true,

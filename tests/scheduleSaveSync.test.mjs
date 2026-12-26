@@ -10,13 +10,14 @@ const source = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
 const body = source.split('  const saveBulkSchedule = async (event, markings = null, journey = null) => {')[1].split('\n  };')[0];
 const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor;
 const date = '2026-11-17';
-function fixture({ syncBefore = true, success = true, pause, ready = true, requirements = [], events = [] } = {}) {
+function fixture({ syncBefore = true, success = true, pause, ready = true, requirements = [], events = [], confirmHolidayWork = () => true } = {}) {
   const old = { id: 'old', userId: 'a', startDate: date, endDate: date, status: 'Folga' };
   let state = [old], writes = 0, closed = false, pending = false;
   let snapshot, issue;
   const ref = { current: false };
   const notifications = [];
   const context = {
+    confirmHolidayWork,
     planningJourney: true, canOpenModule: () => true, canReviewCompanyPoint: true, scheduleAccessProfile: {},
     scheduleCoverageSources: { range: '|' }, scheduleRangeKey: '|', liveTenantStatus: { events: 'ready' }, savedScheduleRules: {},
     isScheduleManager: true, bulkScheduleSaveInFlight: ref, setIsSavingBulkSchedule: value => { pending = value; },
@@ -107,4 +108,13 @@ test('point journey cannot replace a schedule already published', async () => {
   await f.run({periods:[{startDate:date,endDate:date}],form:{userIds:['a'],status:'Presencial',shift:'Personalizado',customShiftStart:'08:00',customShiftEnd:'17:00',pointJourney:true}});
   assert.equal(f.writes,0);
   assert.match(f.notifications[0][0], /escala mudou/);
+});
+
+
+test('cancelar o aviso de jornada em feriado preserva as marcações para nova revisão', async () => {
+  const f = fixture({ confirmHolidayWork: () => false });
+  await f.run();
+  assert.equal(f.writes, 0);
+  assert.equal(f.closed, false);
+  assert.equal(f.pending, false);
 });

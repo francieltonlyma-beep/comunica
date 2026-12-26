@@ -4,9 +4,31 @@ import CareerStageTiming from '../CareerStageTiming.jsx';
 import CareerVacancyHistory from '../CareerVacancyHistory.jsx';
 import { CareerVacancyPublishedDetails } from '../CareerVacancyDetails.jsx';
 import { HiredList } from '../PeopleFlow.jsx';
-import { Suspense } from 'react';
+import { Suspense, useState } from 'react';
 import { canEditCareerVacancy, careerVacancyEditDeadline, isCareerVacancyOpen } from '../../functions/src/careerVacancyAvailability.mjs';
 import { doc } from 'firebase/firestore';
+
+const CareerShareLink = ({ url, storageKey, copy }) => {
+  const [greeting, setGreeting] = useState(() => {
+    try { return localStorage.getItem(storageKey) ?? 'Olá! Confira nossas vagas abertas e envie seu currículo pelo link abaixo.'; }
+    catch { return 'Olá! Confira nossas vagas abertas e envie seu currículo pelo link abaixo.'; }
+  });
+  return <div className="mt-4 space-y-2 rounded-xl border border-blue-100 bg-blue-50 p-3">
+    <label className="block text-sm font-bold text-blue-950">Saudação para compartilhar
+      <textarea value={greeting} maxLength={600} rows={2} onChange={event => {
+        setGreeting(event.target.value);
+        try { localStorage.setItem(storageKey, event.target.value); } catch { /* Remains available for this session. */ }
+      }} className="mt-1 block w-full rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm text-blue-950" />
+    </label>
+    <label className="block text-sm font-bold text-blue-950">Link de inscrição nas vagas da empresa
+      <input readOnly value={url} onFocus={event => event.target.select()} className="mt-1 block w-full rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm text-blue-950" />
+    </label>
+    <div className="flex flex-wrap gap-2">
+      <button type="button" onClick={() => copy(greeting)} className="rounded-lg bg-blue-700 px-3 py-2 text-sm font-bold text-white">Copiar mensagem e link</button>
+      <a href={url} target="_blank" rel="noreferrer" className="rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm font-bold text-blue-800">Abrir página de vagas</a>
+    </div>
+  </div>;
+};
 
 // Components receive the parent workspace state, guards and element keys.
 export function CareersView({
@@ -119,17 +141,9 @@ export function CareersView({
                     title={careerOpportunityTitle} onAdmission={prepareHiredAdmission}
                     onProfile={id=>{setCareerWorkspace('triage');openCareerApplicationDetail(id);}} />
                 )}
-                {careerRegistrationUrl && (
-                  <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50 p-3">
-                    <label htmlFor="career-registration-link" className="text-sm font-bold text-blue-950">Link de inscrição nas vagas da empresa</label>
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      <input id="career-registration-link" readOnly value={careerRegistrationUrl} onFocus={event => event.target.select()}
-                        className="min-w-0 flex-1 basis-52 rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm text-blue-950" />
-                      <button type="button" onClick={copyCareerRegistrationUrl} className="rounded-lg bg-blue-700 px-3 py-2 text-sm font-bold text-white">Copiar link</button>
-                      <a href={careerRegistrationUrl} target="_blank" rel="noreferrer" className="rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm font-bold text-blue-800">Abrir página de vagas</a>
-                    </div>
-                  </div>
-                )}
+                {careerRegistrationUrl && <CareerShareLink key={careerRegistrationUrl + dbUser.uid}
+                  url={careerRegistrationUrl} storageKey={`career-share-greeting:${activeCompany.id}:${dbUser.uid}`}
+                  copy={copyCareerRegistrationUrl} />}
                 <nav aria-label="Banco de Talentos" className="mt-3 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
                   {[['vacancies', 'Vagas'], ['triage', 'Triagem']].map(([value, label]) => (
                     <button key={value} type="button" aria-pressed={careerWorkspace === value} onClick={() => {

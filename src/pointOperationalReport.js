@@ -24,6 +24,7 @@ export function pointOperationalReport({ companyName, employeeName, month, statu
       return stamp.format(row.at) + ' · ' + (pointLabels[row.punchType || row.inferredType] || 'Sem tipo') + ' · ' + kind + (pointVerificationLabel(row) ? ' · ' + pointVerificationLabel(row) : '') + (row.verification === 'contingency' ? (row.contingencyReview ? ' · Conferida pelo RH' : ' · Pendente de conferência') : '');
     });
     const notes = [...day.issues.map(key => pointIssues[key]), ...day.review.flags.map(key => pointReviewLabels[key])];
+    if (day.holiday) notes.push(day.planned.length ? 'Feriado com jornada publicada' : 'Feriado');
     if (!day.past) notes.push('Em andamento ou futura');
     if (day.hasAbsence) notes.push('Ocorrência de frequência registrada');
     const cell = list => list.map(escape).join('<br>') || '—';
