@@ -14,6 +14,7 @@ import './ScheduleCalendar.css';
 import ScheduleExplanation from './ScheduleExplanation.jsx';
 import CareerInterviewAgenda from './CareerInterviewAgenda.jsx';
 import { isMissedWork, isRecordedUnavailability } from './employeeAttendance.js';
+import { isFullDayAbsence } from './scheduleAbsences.js';
 
 const weekdays = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const shortDate = date => new Date(`${date}T12:00:00`).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
@@ -300,7 +301,7 @@ export default function ScheduleCalendar({
             </article>) : <div className="sc-empty"><Users size={27} /><strong>{hasFilters ? 'Nenhum resultado' : 'Dia sem escala planejada'}</strong><p>{hasFilters ? 'Ajuste os filtros para ver outros registros.' : 'Use “Planejar este dia” para organizar a equipe.'}</p></div>)}
             {dayTab === 'absences' && (activeDay.absences.length ? activeDay.absences.map(item => <article className="sc-record sc-absence" key={item.id}>
               <div className="sc-record-title"><strong>{item.userName}</strong>{canWrite && (isRecordedUnavailability(item) ? canDeleteRecordedUnavailability : currentUser.isAdmin || (!isMissedWork(item) && String(item.userId) === String(currentUser.id))) && <button type="button" className="sc-icon-button" onClick={() => onDeleteAbsence(item.id, item.userId)} aria-label={`Remover ausência de ${item.userName}`}><Trash2 size={15} /></button>}</div>
-              <p>{(isMissedWork(item) || (isRecordedUnavailability(item) && !item.startTime)) ? 'Dia inteiro' : `${item.startTime} – ${item.endTime}`}</p><p>{item.reason}</p>
+              <p>{isFullDayAbsence(item, selectedDate) ? 'Dia inteiro' : `${item.startTime} – ${item.endTime}`}</p><p>{item.reason}</p>
             </article>) : <p className="sc-muted">Nenhuma ausência neste dia{hasFilters ? ' para os filtros selecionados' : ''}.</p>)}
             {dayTab === 'activities' && activityAgenda && (dayActivities.length ? dayActivities.map(row => (
               <article className="sc-record sc-event" key={row.key}>

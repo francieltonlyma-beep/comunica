@@ -1,10 +1,12 @@
 import { useMemo, useRef, useState } from 'react';
+import { attendanceMarkForDay } from './scheduleBulkAttendance.js';
+import ScheduleBulkAttendance from './ScheduleBulkAttendance.jsx';
 
 const marks = { Presencial: 'P', 'Home Office': 'HO', Folga: 'F', Feriado: 'FE' };
-const dateLabel = date => date.split('-').reverse().join('/');
+const dateLabel = date => String(date || '').split('-').reverse().join('/');
 const weekday = new Intl.DateTimeFormat('pt-BR', { weekday: 'short', timeZone: 'UTC' });
 
-export default function ScheduleManualMonth({ initialMonth, employees, history, busy, onSave }) {
+export default function ScheduleManualMonth({ initialMonth, employees, history, absences = [], today, canMissedWork, canVacation, busy, onSave, onSaveAttendance }) {
   const editor = useRef(null);
   const [month, setMonth] = useState(initialMonth);
   const [changes, setChanges] = useState({});
@@ -35,6 +37,16 @@ export default function ScheduleManualMonth({ initialMonth, employees, history, 
     });
   };
   const activePerson = selected && employees.find(person => String(person.id) === String(selected.userId));
+  const activeAttendance = activePerson && attendanceMarkForDay(absences, activePerson, selected.date);
+  const absencesByEmployee = useMemo(() => {
+    const result = new Map();
+    for (const record of absences) {
+      const id = String(record.userId || '');
+      if (!result.has(id)) result.set(id, []);
+      result.get(id).push(record);
+    }
+    return result;
+  }, [absences]);
 
   return <section className="space-y-3 rounded-xl border border-violet-200 bg-white p-3 text-sm text-slate-900" aria-label="Marcação por dia">
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -57,25 +69,29 @@ export default function ScheduleManualMonth({ initialMonth, employees, history, 
               const key = person.id + '|' + date;
               const edited = changes[key];
               const existing = (byEmployee.get(String(person.id)) || []).find(row => (row.startDate || row.date) <= date && date <= (row.endDate || row.date || row.startDate));
-              const status = edited?.status || existing?.status;
+              const attendance = attendanceMarkForDay([...(absencesByEmployee.get(String(person.id)) || []), ...(absencesByEmployee.get('') || [])], person, date);
+              const status = attendance?.status || edited?.status || existing?.status;
               const active = selected?.userId === person.id && selected?.date === date;
               return <td key={date} className="border-b border-l p-0.5"><button type="button" disabled={busy} aria-pressed={active}
                 aria-label={person.name + ', ' + dateLabel(date) + ', ' + (status || 'sem escala') + (edited ? ', alteração pendente' : '')}
                 onClick={() => { setSelected({ userId: person.id, date }); requestAnimationFrame(() => editor.current?.focus()); }}
-                className={'min-h-10 w-full rounded font-semibold ' + (active ? 'bg-violet-800 text-white' : edited ? 'bg-violet-200 text-violet-950' : 'hover:bg-slate-100')}>
-                {marks[status] || status?.slice(0, 3) || '—'}
+                className={'min-h-10 w-full rounded font-semibold ' + (active ? 'bg-violet-800 text-white' : attendance?.status === 'Falta' ? 'bg-red-100 text-red-800' : attendance?.status === 'Férias' ? 'bg-amber-100 text-amber-900' : edited ? 'bg-violet-200 text-violet-950' : 'hover:bg-slate-100')}>
+                {attendance ? (attendance.status === 'Falta' ? 'FA' : 'V') : marks[status] || status?.slice(0, 3) || '—'}
               </button></td>;
             })}
           </tr>)}</tbody>
         </table>
       </div>
-      <p className="text-xs">P Presencial · HO Home Office · F Folga · FE Feriado</p>
+      <p className="text-xs">P Presencial · HO Home Office · F Folga · FE Feriado · FA Falta · V Férias</p>
       {activePerson && <div ref={editor} tabIndex={-1} role="group" aria-label="Tipo de escala" className="flex flex-wrap items-center gap-2 rounded-lg bg-violet-50 p-3">
         <strong className="basis-full">{activePerson.name} · {dateLabel(selected.date)}</strong>
-        {Object.keys(marks).map(status => <button key={status} type="button" disabled={busy} onClick={() => choose(status)} className="rounded border bg-white px-3 py-2">{status}</button>)}
+        {activeAttendance ? <p className="text-xs text-slate-700">Ocorrência publicada de {dateLabel(activeAttendance.record.startDate)} a {dateLabel(activeAttendance.record.endDate)}. Confira ou remova no calendário; a escala prevista permanece preservada.</p> : Object.keys(marks).map(status => <button key={status} type="button" disabled={busy} onClick={() => choose(status)} className="rounded border bg-white px-3 py-2">{status}</button>)}
         <button type="button" disabled={busy || !changes[selected.userId + '|' + selected.date]} onClick={() => choose('')} className="rounded border px-3 py-2">Desfazer alteração</button>
       </div>}
     </>}
+    {(canMissedWork || canVacation) && <ScheduleBulkAttendance key={activePerson ? String(activePerson.id) + '|' + selected.date : month}
+      employees={employees} singleEmployee={activePerson || undefined} today={today} initialDate={activePerson ? selected.date : month === today.slice(0, 7) ? today : month + '-01'}
+      canMissedWork={canMissedWork} canVacation={canVacation} busy={busy} onSave={onSaveAttendance} />}
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span role="status">{pending.length} alteração(ões) para salvar</span>
       <button type="button" disabled={busy || !pending.length} onClick={event => onSave(event, pending)}
