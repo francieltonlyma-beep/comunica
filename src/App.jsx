@@ -5364,74 +5364,6 @@ const submitPresence = async (e) => {
     } finally { setIsSavingScheduleProposal(false); }
   };
 
-  const saveBulkAttendance = async ({ kind, startDate, endDate, userIds }) => {
-    if (bulkScheduleSaveInFlight.current) return false;
-    if (!isScheduleManager || !canEditTeamAttendance || !schedulePlanningDataReady() || !activeCompany?.id || dbUser?.uid !== currentUser?.id) {
-      triggerNotification('Aguarde a conexão e confira as permissões de calendário.', 'error');
-      return false;
-    }
-    if (kind === 'Falta' ? !canRegisterMissedWork : kind !== 'Férias' || !mayRegisterCompanyMissedWork) {
-      triggerNotification('Seu perfil não pode publicar essa ocorrência.', 'error');
-      return false;
-    }
-    const chosenIds = new Set(userIds.map(String));
-    const selectedIds = new Set(bulkSchedule.userIds.map(String));
-    const targets = scheduleScope.employees.filter(user => chosenIds.has(String(user.id)));
-    const delegated = schedulePublicationDepartments(scheduleUser);
-    const departmentFor = user => mayRegisterCompanyMissedWork ? getUserDepts(user)[0] :
-      scopedAttendanceManager ? attendanceDepartmentFor(user) : getUserDepts(user).find(department => delegated.includes(department));
-    if (kind === 'Falta' && !mayRegisterCompanyMissedWork && targets.some(user => !departmentFor(user))) {
-      triggerNotification('Há colaboradores fora dos setores autorizados.', 'error');
-      return false;
-    }
-    if (!targets.length || targets.length !== chosenIds.size || [...chosenIds].some(id => !selectedIds.has(id))) {
-      triggerNotification('Revise os colaboradores selecionados.', 'error');
-      return false;
-    }
-    const reference = getTenantCollection('absences');
-    bulkScheduleSaveInFlight.current = true;
-    setIsSavingBulkSchedule(true);
-    let saved = 0;
-    let skipped = 0;
-    let total = 0;
-    try {
-      const fresh = await getDocsFromServer(reference);
-      const plan = planBulkAttendance({ employees: targets, actor: currentUser, kind, startDate, endDate,
-        today: todayStr, records: fresh.docs.map(item => ({ ...item.data(), id: item.id })), departmentFor });
-      skipped = plan.skipped;
-      total = plan.records.length;
-      // Small groups respect Firestore's rules access-call budget.
-      for (let index = 0; index < plan.records.length; index += 4) {
-        const group = plan.records.slice(index, index + 4);
-        const references = group.map(record => doc(reference, record.id));
-        const created = await runTransaction(db, async transaction => {
-          const snapshots = await Promise.all(references.map(target => transaction.get(target)));
-          const inserted = [];
-          group.forEach((record, position) => {
-            if (!snapshots[position].exists()) {
-              transaction.set(references[position], record);
-              inserted.push(record);
-            }
-          });
-          return inserted;
-        });
-        saved += created.length;
-        skipped += group.length - created.length;
-        await Promise.all(created.map(record => recordAuditEvent({ action: 'record.created', collectionName: 'absences', documentId: record.id, fields: Object.keys(record) })));
-      }
-      triggerNotification(`${saved} ocorrência(s) publicada(s) no calendário. ${skipped} já existente(s), sem duplicação.`);
-      return true;
-    } catch (error) {
-      console.error('Falha ao publicar ocorrências em lote', error);
-      triggerNotification(saved ? `${saved} de ${total} nova(s) ocorrência(s) publicada(s); ${skipped} já existente(s). Confira o calendário e tente novamente para concluir.` :
-        error?.code === 'permission-denied' ? 'Sem autorização para publicar as ocorrências.' : error.message || 'Não foi possível publicar as ocorrências.', 'error');
-      return false;
-    } finally {
-      bulkScheduleSaveInFlight.current = false;
-      setIsSavingBulkSchedule(false);
-    }
-  };
-
   const saveBulkSchedule = async (event, markings = null, journey = null) => {
     event.preventDefault();
     const form = journey?.form || bulkSchedule;
@@ -8511,6 +8443,74 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
     : getUserDepts(user)[0] || '';
   const attendanceEmployees = scopedAttendanceManager && !mayRegisterCompanyMissedWork && !canRegisterMedicalAttendance
     ? scheduleScope.employees : employeesList;
+  const saveBulkAttendance = async ({ kind, startDate, endDate, userIds }) => {
+    if (bulkScheduleSaveInFlight.current) return false;
+    if (!isScheduleManager || !canEditTeamAttendance || !schedulePlanningDataReady() || !activeCompany?.id || dbUser?.uid !== currentUser?.id) {
+      triggerNotification('Aguarde a conexão e confira as permissões de calendário.', 'error');
+      return false;
+    }
+    if (kind === 'Falta' ? !canRegisterMissedWork : kind !== 'Férias' || !mayRegisterCompanyMissedWork) {
+      triggerNotification('Seu perfil não pode publicar essa ocorrência.', 'error');
+      return false;
+    }
+    const chosenIds = new Set(userIds.map(String));
+    const selectedIds = new Set(bulkSchedule.userIds.map(String));
+    const targets = scheduleScope.employees.filter(user => chosenIds.has(String(user.id)));
+    const delegated = schedulePublicationDepartments(scheduleUser);
+    const departmentFor = user => mayRegisterCompanyMissedWork ? getUserDepts(user)[0] :
+      scopedAttendanceManager ? attendanceDepartmentFor(user) : getUserDepts(user).find(department => delegated.includes(department));
+    if (kind === 'Falta' && !mayRegisterCompanyMissedWork && targets.some(user => !departmentFor(user))) {
+      triggerNotification('Há colaboradores fora dos setores autorizados.', 'error');
+      return false;
+    }
+    if (!targets.length || targets.length !== chosenIds.size || [...chosenIds].some(id => !selectedIds.has(id))) {
+      triggerNotification('Revise os colaboradores selecionados.', 'error');
+      return false;
+    }
+    const reference = getTenantCollection('absences');
+    bulkScheduleSaveInFlight.current = true;
+    setIsSavingBulkSchedule(true);
+    let saved = 0;
+    let skipped = 0;
+    let total = 0;
+    try {
+      const fresh = await getDocsFromServer(reference);
+      const plan = planBulkAttendance({ employees: targets, actor: currentUser, kind, startDate, endDate,
+        today: todayStr, records: fresh.docs.map(item => ({ ...item.data(), id: item.id })), departmentFor });
+      skipped = plan.skipped;
+      total = plan.records.length;
+      // Small groups respect Firestore's rules access-call budget.
+      for (let index = 0; index < plan.records.length; index += 4) {
+        const group = plan.records.slice(index, index + 4);
+        const references = group.map(record => doc(reference, record.id));
+        const created = await runTransaction(db, async transaction => {
+          const snapshots = await Promise.all(references.map(target => transaction.get(target)));
+          const inserted = [];
+          group.forEach((record, position) => {
+            if (!snapshots[position].exists()) {
+              transaction.set(references[position], record);
+              inserted.push(record);
+            }
+          });
+          return inserted;
+        });
+        saved += created.length;
+        skipped += group.length - created.length;
+        await Promise.all(created.map(record => recordAuditEvent({ action: 'record.created', collectionName: 'absences', documentId: record.id, fields: Object.keys(record) })));
+      }
+      triggerNotification(`${saved} ocorrência(s) publicada(s) no calendário. ${skipped} já existente(s), sem duplicação.`);
+      return true;
+    } catch (error) {
+      console.error('Falha ao publicar ocorrências em lote', error);
+      triggerNotification(saved ? `${saved} de ${total} nova(s) ocorrência(s) publicada(s); ${skipped} já existente(s). Confira o calendário e tente novamente para concluir.` :
+        error?.code === 'permission-denied' ? 'Sem autorização para publicar as ocorrências.' : error.message || 'Não foi possível publicar as ocorrências.', 'error');
+      return false;
+    } finally {
+      bulkScheduleSaveInFlight.current = false;
+      setIsSavingBulkSchedule(false);
+    }
+  };
+
   const openPresenceForDate = date => {
     const canRecordToday = date === todayStr && canUpdateDailyPresence;
     const employee = scopedAttendanceManager && canRecordToday
