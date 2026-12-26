@@ -17,7 +17,7 @@ import './TeamManagement.css';
 import { teamHeadcount, employeeInRoleHeadcount } from './teamHeadcount.js';
 import { coverageDayFocus } from './scheduleDayFocus.js';
 import { confirmedDailyPresence } from './scheduleDailyPresence.js';
-import { createVacationRecord, planBulkAttendance } from './scheduleBulkAttendance.js';
+import { createVacationRecord, isSameMissedWorkForUndo, planBulkAttendance } from './scheduleBulkAttendance.js';
 import ScheduleBulkAttendance from './ScheduleBulkAttendance.jsx';
 import { activeRecordedUnavailability, createMedicalAttendance, createMissedWorkRecord, isMissedWork, isRecordedUnavailability, MEDICAL_ATTENDANCE_LABELS, DAILY_PRESENCE_STATUSES, dayPresenceId } from './employeeAttendance.js';
 import EmployeeChecklist from './EmployeeChecklist.jsx';
@@ -8511,6 +8511,45 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
     }
   };
 
+  const undoBulkMissedWork = async records => {
+    if (bulkScheduleSaveInFlight.current) return false;
+    if (!currentUser?.isAdmin || !canEditTeamAttendance || !schedulePlanningDataReady() || !activeCompany?.id || dbUser?.uid !== currentUser?.id) {
+      triggerNotification('Somente administradores com o calendário sincronizado podem remover faltas.', 'error');
+      return false;
+    }
+    const selectedIds = new Set(bulkSchedule.userIds.map(String));
+    const allowedIds = new Set(scheduleScope.employees.map(user => String(user.id)));
+    const unique = [...new Map(records.map(record => [record.id, record])).values()];
+    if (!unique.length || unique.length > 100 || unique.some(record => !selectedIds.has(String(record.userId)) ||
+      !allowedIds.has(String(record.userId)) || !isSameMissedWorkForUndo(record, record))) {
+      triggerNotification('Selecione até 100 faltas individuais de colaboradores autorizados.', 'error');
+      return false;
+    }
+    if (!window.confirm(`Remover ${unique.length} falta(s) publicada(s) do calendário e da consulta do RH? A escala prevista será preservada.`)) return false;
+    const references = unique.map(record => doc(getTenantCollection('absences'), record.id));
+    bulkScheduleSaveInFlight.current = true;
+    setIsSavingBulkSchedule(true);
+    try {
+      await runTransaction(db, async transaction => {
+        const snapshots = await Promise.all(references.map(reference => transaction.get(reference)));
+        if (snapshots.some((snapshot, index) => !snapshot.exists() ||
+          !isSameMissedWorkForUndo(unique[index], { ...snapshot.data(), id: snapshot.id }))) {
+          throw new Error('As faltas mudaram desde a seleção. Atualize a grade e revise a operação.');
+        }
+        references.forEach(reference => transaction.delete(reference));
+      });
+      await Promise.all(unique.map(record => recordAuditEvent({ action: 'record.deleted', collectionName: 'absences', documentId: record.id })));
+      triggerNotification(`${unique.length} falta(s) removida(s). A escala prevista foi preservada.`);
+      return true;
+    } catch (error) {
+      triggerNotification(error?.code === 'permission-denied' ? 'Sem autorização para remover as faltas.' : error.message || 'Não foi possível remover as faltas.', 'error');
+      return false;
+    } finally {
+      bulkScheduleSaveInFlight.current = false;
+      setIsSavingBulkSchedule(false);
+    }
+  };
+
   const openPresenceForDate = date => {
     const canRecordToday = date === todayStr && canUpdateDailyPresence;
     const employee = scopedAttendanceManager && canRecordToday
@@ -12956,7 +12995,8 @@ const notificationsToShow = [...notificationItems]
                   <ScheduleManualMonth initialMonth={selectedCalendarDay.slice(0, 7)}
                     employees={scheduleScope.employees.filter(user => bulkSchedule.userIds.includes(user.id))}
                     history={scheduleScopedSchedules} absences={scheduleScopedAbsences} today={todayStr} canMissedWork={canRegisterMissedWork}
-                    canVacation={canEditTeamAttendance && mayRegisterCompanyMissedWork} busy={isSavingBulkSchedule} onSave={saveBulkSchedule} onSaveAttendance={saveBulkAttendance} />
+                    canVacation={canEditTeamAttendance && mayRegisterCompanyMissedWork} canUndoMissedWork={currentUser.isAdmin && canEditTeamAttendance}
+                    busy={isSavingBulkSchedule} onSave={saveBulkSchedule} onSaveAttendance={saveBulkAttendance} onUndoMissedWork={undoBulkMissedWork} />
                 </Suspense>
               </div>
               <div className="flex flex-wrap justify-end gap-2"><button type="button" onClick={() => setShowBulkScheduleModal(false)} className="px-4 py-2 text-xs font-bold text-slate-500">Cancelar</button>{bulkScheduleMode === 'manual' ? (!manualByDay && <button type="submit" disabled={isSavingBulkSchedule} className="rounded-xl bg-violet-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-violet-800 disabled:cursor-not-allowed disabled:opacity-50">{isSavingBulkSchedule ? 'Salvando...' : `Salvar escala para ${bulkSchedule.userIds.length} pessoa(s)`}</button>) : !automaticScheduleProposal.length ? <button type="button" onClick={generateAutomaticSchedule} className="rounded-xl bg-cyan-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-cyan-900"><Sparkles className="mr-1.5 inline h-4 w-4" />Gerar quadro da equipe</button> : null}</div>

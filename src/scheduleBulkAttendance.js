@@ -64,3 +64,14 @@ export function planBulkAttendance({ employees, actor, kind, startDate, endDate,
   }
   return { records: planned, skipped };
 }
+
+// Only complete, published single-day missed-work records may be removed here.
+// The caller validates tenant, authorization and the current transaction snapshot.
+export function isSameMissedWorkForUndo(expected, actual) {
+  return isMissedWork(expected) && isMissedWork(actual) &&
+    Boolean(expected.id && expected.userId) && expected.id === actual.id &&
+    String(expected.userId) === String(actual.userId) &&
+    validDate(expected.startDate) && expected.startDate === expected.endDate &&
+    expected.startDate === actual.startDate && expected.endDate === actual.endDate &&
+    expected.createdBy === actual.createdBy;
+}

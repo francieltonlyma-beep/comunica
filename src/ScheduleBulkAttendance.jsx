@@ -2,10 +2,10 @@ import { useState } from 'react';
 
 const dateLabel = date => date.split('-').reverse().join('/');
 
-export default function ScheduleBulkAttendance({ employees, singleEmployee, today, initialDate, canMissedWork, canVacation, busy, onSave }) {
+export default function ScheduleBulkAttendance({ employees, singleEmployee, today, initialDate, initialEndDate = initialDate, canMissedWork, canVacation, busy, onSave }) {
   const [kind, setKind] = useState(canMissedWork ? 'Falta' : 'Férias');
   const [start, setStart] = useState(initialDate);
-  const [end, setEnd] = useState(initialDate);
+  const [end, setEnd] = useState(initialEndDate);
   const [applyAll, setApplyAll] = useState(!singleEmployee);
   const [confirmation, setConfirmation] = useState(null);
   const targets = applyAll || !singleEmployee ? employees : [singleEmployee];
