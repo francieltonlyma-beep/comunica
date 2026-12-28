@@ -122,6 +122,14 @@ jobs:
             initializeApp({ projectId: 'comunica-salvador' });
             const security = getSecurityRules();
             const source = readFileSync('../firestore.rules', 'utf8');
+            const active = await security.getFirestoreRuleset().catch((error) => {
+              if (error.code === 'security-rules/not-found') return null;
+              throw error;
+            });
+            if (active?.source.length === 1 && active.source[0].name === 'firestore.rules' && active.source[0].content === source) {
+              console.log(`Firestore rules already match the active ruleset: ${active.name}`);
+              return;
+            }
             const ruleset = await security.releaseFirestoreRulesetFromSource(source);
             const published = await security.getFirestoreRuleset();
             if (published.name !== ruleset.name) throw new Error('Firestore release does not match the uploaded ruleset.');

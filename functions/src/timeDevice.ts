@@ -42,6 +42,32 @@ export async function timeDevice(db: Firestore, request: CallableRequest) {
       throw new HttpsError('permission-denied', 'Registro de ponto indisponível nesta empresa.');
     }
 
+    // Use the already authenticated tenant endpoint to save policy. The
+    // Firestore ruleset is at its compiled-size limit; no new read/write grants.
+    if (data?.action === 'savePolicy') {
+      if (profile.get('isAdmin') !== true || (org.get('demoExpiresAt') ?? Number.MAX_SAFE_INTEGER) <= Date.now()) {
+        throw new HttpsError('permission-denied', 'Somente administradores ativos podem alterar parâmetros do ponto.');
+      }
+      const normalized = (value: FirebaseFirestore.DocumentData) => ({
+        adjustmentDays: value.adjustmentDays ?? 0, reasonLength: value.reasonLength ?? 4,
+        deviceVerification: value.deviceVerification !== false,
+        reminderFollowUp: value.reminderFollowUp ?? 0, attendanceTolerance: value.attendanceTolerance ?? 0,
+      });
+      const next = data.next;
+      const expected = data.expected;
+      if (!next || !expected || !Number.isInteger(next.adjustmentDays) || next.adjustmentDays < 0 || next.adjustmentDays > 365 ||
+          !Number.isInteger(next.reasonLength) || next.reasonLength < 4 || next.reasonLength > 500 ||
+          typeof next.deviceVerification !== 'boolean' || ![0, 5, 10].includes(next.reminderFollowUp) ||
+          !Number.isInteger(next.attendanceTolerance) || next.attendanceTolerance < 0 || next.attendanceTolerance > 30) {
+        throw new HttpsError('invalid-argument', 'Confira os parâmetros de ponto.');
+      }
+      if (JSON.stringify(normalized(policy.data() || {})) !== JSON.stringify(normalized(expected))) {
+        throw new HttpsError('aborted', 'Os parâmetros mudaram. Revise os valores atuais.');
+      }
+      tx.set(tenant.collection('timePilot').doc('parameters'), {...normalized(next), updatedAt: FieldValue.serverTimestamp(), updatedBy: uid});
+      return {saved: true};
+    }
+
     const requiresDevice = policy.get('deviceVerification') !== false;
 
     async function writePunch(verified: boolean) {

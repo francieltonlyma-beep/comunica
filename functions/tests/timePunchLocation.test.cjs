@@ -95,4 +95,12 @@ test('contingency records original server-time punch once and cannot be represen
   equal(row.position, undefined);
   equal(row.status, undefined);
   deepEqual(await timeDevice(db, request), result);
+  const next={adjustmentDays:7,reasonLength:8,deviceVerification:true,reminderFollowUp:5,attendanceTolerance:3};
+  const save={...request,data:{company:'demo',action:'savePolicy',next,expected:{deviceVerification:true}}};
+  await rejects(timeDevice(db,save), /Somente administradores/);
+  documents.set(root+'/users/person',{isAdmin:true});
+  await rejects(timeDevice(db,{...save,data:{...save.data,next:{...next,reminderFollowUp:1}}}),/Confira os parâmetros/);
+  equal((await timeDevice(db,save)).saved,true);
+  equal(documents.get(root+'/timePilot/parameters').reminderFollowUp,5);
+  await rejects(timeDevice(db,save),/Os parâmetros mudaram/);
 });

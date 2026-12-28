@@ -32,7 +32,7 @@ export default function PointTeamOverview({db,appId,company,roster,absences,abse
           const [marks,shifts,diagnostics]=await Promise.all([
             getDocsFromServer(query(collection(db,...base,'timePilotUsers',id,'records'),where('occurredAt','>=',from),where('occurredAt','<',to))),
             getDocsFromServer(query(collection(db,...base,'schedules'),where('userId','==',id))),
-            getDocFromServer(doc(db,...base,'timePilotUsers',id,'reminders','diagnostics')).catch(()=>null),
+            getDocFromServer(doc(db,...base,'timePilotUsers',id,'records','_reminderDiagnostics')).catch(()=>null),
           ]);
           const entries=snap=>snap.docs.map(row=>({...row.data(),id:row.id}));
           return {id,rows:entries(marks),schedules:entries(shifts),diagnostics:diagnostics?Object.values(diagnostics.data()||{}):null};

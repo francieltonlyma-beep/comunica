@@ -261,12 +261,8 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
 
   function savePolicy(next) {
     if (!window.confirm('Aplicar aos novos pedidos de toda a empresa? Prazo: ' + (next.adjustmentDays || 'sem limite') + (next.adjustmentDays ? ' dias' : '') + '. Justificativa mínima: ' + next.reasonLength + ' caracteres. Verificação pelo aparelho: ' + (next.deviceVerification ? 'ativada' : 'desativada') + '.')) return;
-    const ref = doc(db, ...base, 'timePilot', 'parameters');
-    void save(() => runTransaction(db, async transaction => {
-      const latest = (await transaction.get(ref)).data() || defaultPolicy;
-      if (latest.adjustmentDays !== policy.adjustmentDays || latest.reasonLength !== policy.reasonLength || (latest.deviceVerification !== false) !== (policy.deviceVerification !== false) || (latest.reminderFollowUp || 0) !== (policy.reminderFollowUp || 0) || (latest.attendanceTolerance || 0) !== (policy.attendanceTolerance || 0)) throw new Error('stale');
-      transaction.set(ref, { ...next, updatedAt: serverTimestamp(), updatedBy: uid });
-    }), 'Parâmetros salvos.');
+    const call = httpsCallable(functionsClient, 'timeDeviceVerification');
+    void save(async()=>{await call({company,action:'savePolicy',next,expected:policy});},'Parâmetros salvos.');
   }
 
   async function saveBankRule(selected, policy, group) {
