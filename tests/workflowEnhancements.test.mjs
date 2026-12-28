@@ -31,7 +31,11 @@ test('conversation and standalone activities share the service center', () => {
   for (const permission of ['canManageActivities', 'canManageActivityTemplates', 'canViewActivityInsights']) assert.match(app, new RegExp(permission));
   assert.match(rules, /kind == 'activities'/);
   assert.match(rules, /kind == 'activityTemplates'/);
-  assert.match(publishWorkflow, /--only firestore:rules/);
+  assert.match(publishWorkflow, /--only firestore:indexes/);
+  assert.match(publishWorkflow, /releaseFirestoreRulesetFromSource\(source\)/);
+  assert.match(publishWorkflow, /getFirestoreRuleset\(\)/);
+  assert.match(publishWorkflow, /published\.name !== ruleset\.name/);
+  assert.ok(publishWorkflow.indexOf('name: Deploy Firestore rules') < publishWorkflow.indexOf('name: Deploy Firebase Hosting'));
 });
 
 test('public careers always derives talent pool opportunities from company roles', () => {
