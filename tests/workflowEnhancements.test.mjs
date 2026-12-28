@@ -34,6 +34,7 @@ test('conversation and standalone activities share the service center', () => {
   assert.match(publishWorkflow, /--only firestore:indexes/);
   assert.match(publishWorkflow, /releaseFirestoreRulesetFromSource\(source\)/);
   assert.match(publishWorkflow, /getFirestoreRuleset\(\)/);
+  assert.match(publishWorkflow, /active\.source\[0\]\.content === source/);
   assert.match(publishWorkflow, /published\.name !== ruleset\.name/);
   assert.ok(publishWorkflow.indexOf('name: Deploy Firestore rules') < publishWorkflow.indexOf('name: Deploy Firebase Hosting'));
 });

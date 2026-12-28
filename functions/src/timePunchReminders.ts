@@ -93,7 +93,9 @@ async function dispatchSlot(db: Firestore, tenant: DocumentReference, slot: DueS
   const from = new Date(shiftStartAt.getTime() - (type === 'entry' ? 120 * minuteMs : 0));
   const events = employee.collection('records').where('occurredAt', '>=', from).where('occurredAt', '<=', new Date());
   const receipt = employee.collection('reminders').doc('recent');
-  const health = employee.collection('reminders').doc('diagnostics');
+  // Reuse the point-record read guard. The diagnostic document never has an occurredAt
+  // field and therefore never enters punch queries or payroll totals.
+  const health = employee.collection('records').doc('_reminderDiagnostics');
   const baseKey = workDate + ':' + type;
   const key = baseKey + ':' + clock.format(scheduledAt).replace(':','') + ':' + phase;
   const eventId = 'point-' + hash(tenant.path + '/' + uid + '/' + key).slice(0, 32);
