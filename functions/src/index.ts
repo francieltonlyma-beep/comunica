@@ -1924,7 +1924,7 @@ export const notifyTimePunchReminders = onSchedule({
   const minute = new Date(event.scheduleTime);
   if (!Number.isFinite(minute.getTime()) || Date.now() - minute.getTime() > 300_000) return;
   const {sendDuePunchReminders} = await import('./timePunchReminders.js');
-  await sendDuePunchReminders(getFirestore(), minute);
+  await sendDuePunchReminders(getFirestore(), new Date());
 });
 
 import {editUnusedRubric} from './editPayrollRubric';

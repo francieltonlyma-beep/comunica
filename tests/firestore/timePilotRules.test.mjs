@@ -62,6 +62,15 @@ try {
   await assertFails(getDoc(tabs(outside)));
   await assertFails(setDoc(config(admin), pilot('admin', true)));
   await assertSucceeds(setDoc(config(support), pilot(supportId, true)));
+  const diagnostics = db => doc(db, base, 'timePilotUsers', 'person', 'reminders', 'diagnostics');
+  await env.withSecurityRulesDisabled(async context => setDoc(diagnostics(context.firestore()), {example:{status:'sent'}}));
+  await assertSucceeds(getDoc(diagnostics(person)));
+  await assertSucceeds(getDoc(diagnostics(manager)));
+  await assertFails(getDoc(diagnostics(peer)));
+  await assertFails(getDoc(diagnostics(outside)));
+  await assertFails(setDoc(diagnostics(admin), {example:{status:'sent'}}));
+  await assertFails(getDoc(doc(person,base,'timePilotUsers','person','reminders','recent')));
+
   await assertFails(setDoc(record(person, 'peer', 'mark'), punch()));
   await assertFails(setDoc(record(outside, 'person', 'mark'), punch()));
   await assertFails(setDoc(record(person, 'person', 'invalid'), { ...punch(), occurredAt: new Date(0) }));
@@ -89,6 +98,9 @@ try {
   await assertFails(setDoc(parameters(person), { ...limits, updatedBy: 'person' }));
   await assertFails(setDoc(parameters(admin), { ...limits, adjustmentDays: -1 }));
   await assertSucceeds(setDoc(parameters(admin), limits));
+  await assertFails(setDoc(parameters(admin), {...limits, reminderFollowUp: 1}));
+  await assertFails(setDoc(parameters(admin), {...limits, attendanceTolerance: 31}));
+  await assertSucceeds(setDoc(parameters(admin), {...limits, reminderFollowUp:5, attendanceTolerance:5}));
   await assertFails(getDoc(parameters(outside)));
   const recent = { ...adjustment(), occurredAt: new Date(Date.now() - 60000) };
   await assertFails(setDoc(record(person, 'person', 'short'), { ...recent, reason: 'curto' }));
