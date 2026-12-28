@@ -1,11 +1,16 @@
 import { canEditPublishedSchedule } from './publishedScheduleEdit.js';
 import { BankRules, BankSummary } from './BankRules.jsx';
 import PointJourney from './PointJourney.jsx';
+import PointTeamOverview from './PointTeamOverview.jsx';
+import PointTeamClosing from './PointTeamClosing.jsx';
+import { pointClosureSignature, pointBlockingIssues as blockingIssues } from './pointTeamClosing.js';
 import PurchaseSelect from './PurchaseSelect.jsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CalendarDays, Clock, Download } from 'lucide-react';
 import { collection, doc, getDocsFromServer, onSnapshot, orderBy, query, runTransaction, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
+import { Capacitor } from '@capacitor/core';
+import { LocalNotifications } from '@capacitor/local-notifications';
 
 import TimeDeviceButton from './TimeDeviceButton.jsx';
 import TimePunchConfirmation from './TimePunchConfirmation.jsx';
@@ -22,7 +27,7 @@ import { pointReviewLabels, summarizePointReview } from './pointOperationalRevie
 import { openPointOperationalReport, pointHours as hours } from './pointOperationalReport.js';
 import { buildPointDays, pointIssues, pointLabels as punchTypes, summarizePointDays, pointVerificationLabel } from './timePilotReview.js';
 
-const defaultPolicy = { adjustmentDays: 0, reasonLength: 4, deviceVerification: true };
+const defaultPolicy = { adjustmentDays: 0, reasonLength: 4, deviceVerification: true, reminderFollowUp: 0, attendanceTolerance: 0 };
 const zone = 'America/Sao_Paulo';
 const calendar = new Intl.DateTimeFormat('sv-SE', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' });
 const datetime = new Intl.DateTimeFormat('pt-BR', { timeZone: zone, dateStyle: 'short', timeStyle: 'medium' });
@@ -42,7 +47,6 @@ function monthBounds(month) {
 
 const clock = new Intl.DateTimeFormat('pt-BR', { timeZone: zone, hourCycle: 'h23', hour: '2-digit', minute: '2-digit' });
 const summaryLabels = { planned: 'Previstas', worked: 'Trabalhadas', justified: 'Justificadas', balance: 'Saldo do mês' };
-const blockingIssues = new Set(['missing', 'entry', 'exit', 'break', 'sequence', 'absence', 'leave']);
 
 function csvCell(value) {
   if (typeof value === 'number') return String(value);
@@ -85,7 +89,7 @@ function receipt(row) {
     'text/plain;charset=utf-8');
 }
 
-export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGroups, onPlanning, journeyReady, journeyBusy, holidays = [], holidaysReady = true, onEditJourney, canEditJourney, onRegisterAttendance, canPlanJourney, publishJourney, functionsClient, db, appId, company, companyName, uid, admin, canReviewCompany, canClose, managerDepartments, employees, settings, absences, absencesReady, medicalKinds, departments, getDepartments, onCalendar, onEmployee, initialEmployee, initialMonth, dailyPresence = [], onReviewAttendance }) {
+export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGroups, onPlanning, journeyReady, journeyBusy, holidays = [], holidaysReady = true, onEditJourney, canEditJourney, onRegisterAttendance, canPlanJourney, publishJourney, functionsClient, db, appId, company, companyName, uid, admin, canReviewCompany, canClose, managerDepartments, employees, settings, absences, absencesReady, medicalKinds, departments, getDepartments, onCalendar, onEmployee, initialEmployee, initialMonth, dailyPresence = [], activeEmployeeIds, onReviewAttendance }) {
   const canReview = canReviewCompany || managerDepartments.length > 0;
   const managedDepartments = canReviewCompany ? departments : departments.filter(item => managerDepartments.includes(item.id));
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -98,6 +102,16 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
   const punchDialog = useRef(null);
   const contingencyDialog = useRef(null);
   const [contingencyReason, setContingencyReason] = useState('');
+  const [online, setOnline] = useState(()=>navigator.onLine);
+  const offlineKey = `comunica-point-draft:${company}:${uid}`;
+  const [offlineDraft,setOfflineDraft]=useState(()=>{
+    try{const stored=localStorage.getItem(offlineKey);return stored&&Number.isFinite(Date.parse(stored))?stored:null;}catch{return null;}
+  });
+  useEffect(()=>{
+    const update=()=>setOnline(navigator.onLine);
+    window.addEventListener('online',update);window.addEventListener('offline',update);
+    return()=>{window.removeEventListener('online',update);window.removeEventListener('offline',update);};
+  },[]);
   const [employee, setEmployee] = useState(initialEmployee || '');
   const [filter, setFilter] = useState('all');
   const [month, setMonth] = useState(() => /^\d{4}-(0[1-9]|1[0-2])$/.test(initialMonth || '') ? initialMonth : calendar.format(new Date()).slice(0, 7));
@@ -112,6 +126,9 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
   const [decision, setDecision] = useState(null);
   const [history, setHistory] = useState(null);
   const [teamQueue, setTeamQueue] = useState(null);
+  const [batchSelection, setBatchSelection] = useState([]);
+  const [batchReason, setBatchReason] = useState('');
+  const [batchStatus, setBatchStatus] = useState('approved');
   const queueRequest = useRef(0);
   const adjustmentForm = useRef(null);
   const decisionDialog = useRef(null);
@@ -149,6 +166,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
   const roster = configurableEmployees.filter(item => item.id !== uid && (!department || pointDepartments(item).includes(department)));
   const queueScope = JSON.stringify([department, month, roster.map(item => item.id).sort()]);
   const queue = teamQueue?.scope === queueScope ? teamQueue : null;
+  const batchItems = (queue?.rows || []).filter(item => !item.row.replacesId && batchSelection.includes(item.employee.id+'/'+item.row.id));
   const confirmedMonth = read?.scope === scope && read.confirmed;
   // Hoje and Manual never render the monthly review. Defer its diagnostics and
   // fingerprint until the user opens Espelho or the team view.
@@ -178,11 +196,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
     || (filter === 'review' && date.review.flags.some(flag => flag !== 'night'))
     || (filter === 'night' && date.review.night > 0)
     || date.issues.includes(filter));
-  const signature = needsMonthlyReview && complete ? JSON.stringify(days.map(date => [
-    date.date, date.planned, date.worked, date.justified, date.issues,
-    date.records.map(row => [row.id, row.at, row.status || '', row.punchType || '', ...(row.contingencyReview ? [row.contingencyReview.id] : [])]),
-    ...(date.holiday ? ['Feriado'] : []),
-  ])) : '';
+  const signature = needsMonthlyReview && complete ? pointClosureSignature(days) : '';
   const [fingerprintRead, setFingerprintRead] = useState(null);
   const fingerprint = fingerprintRead?.signature === signature ? fingerprintRead.value : '';
   const changedAfterClose = closed && fingerprint && fingerprint !== closure.fingerprint;
@@ -250,7 +264,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
     const ref = doc(db, ...base, 'timePilot', 'parameters');
     void save(() => runTransaction(db, async transaction => {
       const latest = (await transaction.get(ref)).data() || defaultPolicy;
-      if (latest.adjustmentDays !== policy.adjustmentDays || latest.reasonLength !== policy.reasonLength || (latest.deviceVerification !== false) !== (policy.deviceVerification !== false)) throw new Error('stale');
+      if (latest.adjustmentDays !== policy.adjustmentDays || latest.reasonLength !== policy.reasonLength || (latest.deviceVerification !== false) !== (policy.deviceVerification !== false) || (latest.reminderFollowUp || 0) !== (policy.reminderFollowUp || 0) || (latest.attendanceTolerance || 0) !== (policy.attendanceTolerance || 0)) throw new Error('stale');
       transaction.set(ref, { ...next, updatedAt: serverTimestamp(), updatedBy: uid });
     }), 'Parâmetros salvos.');
   }
@@ -333,6 +347,24 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
   }
 
   const recordsFor = user => collection(db, ...base, 'timePilotUsers', user, 'records');
+  async function testPointAlert() {
+    try {
+      if(Capacitor.isNativePlatform()){
+        const permission=await LocalNotifications.requestPermissions();
+        if(permission.display!=='granted')throw new Error('permission');
+        await LocalNotifications.schedule({notifications:[{id:Math.floor(Math.random()*1000000000),title:'Teste de lembrete de ponto',body:'Alerta local do Comunica. Nenhuma batida foi registrada.',extra:{point:true},schedule:{at:new Date(Date.now()+1000)}}]});
+      }else{
+        if(!('Notification' in window)||!('serviceWorker' in navigator))throw new Error('unsupported');
+        const permission=await Notification.requestPermission();
+        if(permission!=='granted')throw new Error('permission');
+        const registration=await navigator.serviceWorker.getRegistration();
+        if(!registration?.active)throw new Error('unsupported');
+        await registration.showNotification('Teste de lembrete de ponto',{body:'Alerta local do Comunica. Nenhuma batida foi registrada.',icon:'/pwa/icon-192.png',tag:'point-local-test'});
+      }
+      setMessage('Teste local solicitado. Confira se o aparelho exibiu o alerta. Este teste não confirma o recebimento de push pelo servidor.');
+    }catch{setMessage('Não foi possível apresentar o alerta local. Verifique a permissão de notificações e a instalação do aplicativo.');}
+  }
+
   function showPunch(result) {
     const confirmed = confirmedPunchResult(result);
     if (!confirmed) return 'Não foi possível confirmar uma nova batida. Consulte o espelho antes de tentar novamente.';
@@ -341,7 +373,24 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
     return '';
   }
 
+  function clearOfflineDraft(){
+    try{localStorage.removeItem(offlineKey);}catch{/* Storage may be unavailable. */}
+    setOfflineDraft(null);
+  }
+  function openOfflineDraft(value){
+    const date=new Date(value);
+    startAdjustment(calendar.format(date),null,true);
+    setAdjustmentHour(clock.format(date));
+    setMessage('Horário anotado no dispositivo. Selecione o tipo da batida e envie o pedido após reconectar. Nenhuma batida foi confirmada.');
+  }
+  function recordOfflineDraft(){
+    if(offlineDraft){openOfflineDraft(offlineDraft);return;}
+    const value=new Date().toISOString();
+    try{localStorage.setItem(offlineKey,value);setOfflineDraft(value);}catch{setMessage('Não foi possível salvar o rascunho no dispositivo. Mantenha o formulário aberto.');}
+    openOfflineDraft(value);
+  }
   function registerContingency() {
+    if(!online){contingencyDialog.current?.close();recordOfflineDraft();return;}
     if (locked.current || !contingencyReason) return;
     contingencyDialog.current?.close();
     void save(async () => {
@@ -355,6 +404,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
   }
 
   function registerPunch() {
+    if(!online){punchDialog.current?.close();recordOfflineDraft();return;}
     if (locked.current) return;
     punchDialog.current?.close();
     void save(async () => {
@@ -397,6 +447,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
       punchType: adjustmentType, workStart: new Date(workDate + 'T00:00:00-03:00'), ...(correction ? { replacesId: correction.id } : {}),
     }), 'Solicitação enviada para aprovação. Acompanhe a decisão em Hoje ou Espelho.');
     if (sent) {
+      if(offlineDraft&&calendar.format(new Date(offlineDraft))===adjustmentDate&&clock.format(new Date(offlineDraft))===adjustmentHour)clearOfflineDraft();
       setMonth(workDate.slice(0, 7));
       setSelfTab(workDate === today ? 'today' : 'history');
       setCorrection(null);
@@ -477,6 +528,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
 
   async function loadTeamQueue() {
     const request = ++queueRequest.current;
+    setBatchSelection([]);
     setTeamQueue({ scope: queueScope, loading: true });
     const items = [];
     let failures = 0;
@@ -500,6 +552,47 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
     if (request === queueRequest.current) setTeamQueue({
       scope: queueScope, failures, rows: items.sort((a, b) => a.row.occurredAt.toMillis() - b.row.occurredAt.toMillis()),
     });
+  }
+
+  async function submitBatchDecision(event) {
+    event.preventDefault();
+    const reason=batchReason.trim();
+    const selected=batchItems.filter(({row})=>batchStatus==='contingencyReviewed'?row.verification==='contingency':row.kind==='adjustment');
+    if(!selected.length||reason.length<4||reason.length>500||!window.confirm(`Confirmar ${selected.length} decisão(ões) com a justificativa informada? As batidas originais serão preservadas.`))return;
+    const completed=[];
+    const failed=[];
+    await save(async()=>{
+      for(const {employee:person,row} of selected){
+        const key=person.id+'/'+row.id;
+        try{
+          await runTransaction(db,async tx=>{
+            const records=recordsFor(person.id);
+            const reference=doc(records,row.id);
+            const latest=await tx.get(reference);
+            const data=latest.data();
+            if(!data||data.replacesId)throw new Error('stale');
+            const workMonth=calendar.format((data.workStart||data.occurredAt).toDate()).slice(0,7);
+            const civilMonth=calendar.format(data.occurredAt.toDate()).slice(0,7);
+            const previousMonth=shiftCalendarDate(calendar.format(data.occurredAt.toDate()),-1).slice(0,7);
+            const periods=await Promise.all([...new Set([workMonth,civilMonth,previousMonth])].map(value=>tx.get(doc(db,...base,'timePilotUsers',person.id,'closures',value))));
+            if(periods.some(period=>period.data()?.status==='closed'))throw new Error('closed');
+            if(batchStatus==='contingencyReviewed'){
+              if(data.kind!=='punch'||data.verification!=='contingency')throw new Error('stale');
+              const reviewRef=doc(records,'contingencyReview_'+row.id);
+              if((await tx.get(reviewRef)).exists())throw new Error('stale');
+              tx.set(reviewRef,{kind:'contingencyReview',originalId:row.id,occurredAt:data.occurredAt,status:'reviewed',reviewedAt:serverTimestamp(),reviewedBy:uid,reviewReason:reason});
+            }else{
+              if(data.kind!=='adjustment'||data.status!=='pending')throw new Error('stale');
+              tx.update(reference,{status:batchStatus,reviewedAt:serverTimestamp(),reviewedBy:uid,reviewReason:reason});
+            }
+          });
+          completed.push(key);
+        }catch{failed.push(person.name);}
+      }
+      return `${completed.length} de ${selected.length} decisões registradas.${failed.length?' Confira individualmente: '+failed.join(', '):''}`;
+    },'');
+    setTeamQueue(previous=>previous?.scope===queueScope&&previous.rows?{...previous,rows:previous.rows.filter(item=>!completed.includes(item.employee.id+'/'+item.row.id))}:previous);
+    setBatchSelection(previous=>previous.filter(key=>!completed.includes(key)));
   }
 
   async function loadClosureHistory() {
@@ -565,7 +658,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
           </div>
         )}
       {admin && (!canReviewCompany || !enabled) && <details className={panel}><summary className="cursor-pointer font-bold">Parâmetros do ponto</summary>
-        {policy ? <TimeRecordParameters key={JSON.stringify([policy.adjustmentDays, policy.reasonLength, policy.deviceVerification])} policy={policy} busy={saving} onSave={savePolicy} /> : <p>Parâmetros indisponíveis.</p>}
+        {policy ? <TimeRecordParameters key={JSON.stringify([policy.adjustmentDays, policy.reasonLength, policy.deviceVerification, policy.reminderFollowUp, policy.attendanceTolerance])} policy={policy} busy={saving} onSave={savePolicy} /> : <p>Parâmetros indisponíveis.</p>}
       </details>}
       {configuring && <section className={panel}>
         <h2 className="mb-3 font-bold">Parâmetros do ponto</h2>
@@ -594,6 +687,15 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
           </div>
           {isTeam && !target && !(configuring && settingTab==='bank') && <p className="mt-2 text-sm text-slate-600">Selecione um colaborador para continuar.</p>}
         </section>}
+        {isTeam && !configuring && <PointTeamOverview db={db} appId={appId} company={company}
+          roster={activeEmployeeIds ? roster.filter(item=>activeEmployeeIds.has(item.id)) : roster}
+          absences={absences} absencesReady={absencesReady} holidays={holidays} holidaysReady={holidaysReady}
+          tolerance={policy?.attendanceTolerance || 0} onEmployee={id=>{setEmployee(id);setMonth(currentMonth);setFilter('all');}}
+          onAttendance={onReviewAttendance} />}
+        {isTeam && !configuring && onCalendar && <button className={button} onClick={()=>onCalendar(today)}>Ocorrências e ajustes em massa nas Escalas</button>}
+        {isTeam && !configuring && canClose && <PointTeamClosing key={queueScope} db={db} appId={appId} company={company} uid={uid} roster={roster} month={month}
+          absences={absences} holidays={holidays} ready={absencesReady&&holidaysReady} onEmployee={id=>{setEmployee(id);setFilter('all');}} />}
+        {configuring && settingTab==='journey' && manageBankGroups && <button className={button} onClick={manageBankGroups}>Configurar jornadas e turmas nas Escalas</button>}
         {configuring && settingTab==='bank' && canReviewCompany && (month < currentMonth
           ? <p className={panel}>Para criar uma regra, selecione o mês atual ou futuro. O histórico permanece disponível abaixo.</p>
           : <BankRules key={JSON.stringify([target,month,bankSchedule?.version,Boolean(activeBalanceRead?.ready),configurableEmployees.map(item=>item.id)])}
@@ -602,7 +704,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
         {configuring && settingTab==='areas' && <>{isTeam && <TimePunchAreas
           db={db} appId={appId} company={company} uid={uid} departments={managedDepartments}
           allDepartments={canReviewCompany} employees={configurableEmployees} busy={saving} save={save} />}</>}
-        {configuring && settingTab==='rules' && admin && (policy ? <TimeRecordParameters key={JSON.stringify([policy.adjustmentDays, policy.reasonLength, policy.deviceVerification])} policy={policy} busy={saving} onSave={savePolicy} /> : <p>Parâmetros indisponíveis.</p>)}
+        {configuring && settingTab==='rules' && admin && (policy ? <TimeRecordParameters key={JSON.stringify([policy.adjustmentDays, policy.reasonLength, policy.deviceVerification, policy.reminderFollowUp, policy.attendanceTolerance])} policy={policy} busy={saving} onSave={savePolicy} /> : <p>Parâmetros indisponíveis.</p>)}
         {configuring && ['journey','bank'].includes(settingTab) && target && person && roster.some(row=>row.id===target) && (
           settingTab==='journey' ? (
             canPlanJourney?.(target) ? <PointJourney key={target} person={person} today={today} schedules={schedules || []} closures={closures || []}
@@ -637,6 +739,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
         {isTeam && !canReviewCompany && <>{isTeam && <TimePunchAreas
           db={db} appId={appId} company={company} uid={uid} departments={managedDepartments}
           allDepartments={canReviewCompany} employees={configurableEmployees} busy={saving} save={save} />}</>}
+        {!isTeam&&offlineDraft&&<div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"><span className="flex-1">Rascunho local: {datetime.format(new Date(offlineDraft))}. Não é uma batida confirmada.</span><button type="button" className={button} onClick={()=>openOfflineDraft(offlineDraft)}>Abrir pedido</button><button type="button" className={button} onClick={()=>{if(window.confirm('Descartar o horário anotado neste dispositivo?'))clearOfflineDraft();}}>Descartar</button></div>}
         {!isTeam && <nav aria-label="Meu ponto" className="grid grid-cols-3 gap-1 rounded-2xl border border-slate-200 bg-white p-1.5">{[['today', 'Hoje'], ['history', 'Espelho'], ['adjustment', 'Manual']].map(([id, label]) => <button key={id} type="button" aria-pressed={selfTab === id} onClick={() => { setSelfTab(id); if (id === 'today') setMonth(currentMonth); }} className={`min-h-11 rounded-xl px-2 text-sm font-bold ${selfTab === id ? 'bg-blue-700 text-white' : 'text-slate-700 hover:bg-slate-100'}`}>{label}</button>)}</nav>}
         {person && (isTeam || selfTab === 'today') && <details className="rounded-2xl border border-slate-200 bg-white p-4" open={isTeam || undefined}><summary className="cursor-pointer text-sm font-bold">{isTeam ? 'Jornada e escala' : 'Minha jornada e escala'} · {person.name}</summary><section className="mt-3 space-y-1">
           <h2 className="font-bold">{person.name}</h2>
@@ -685,6 +788,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
                 </dialog>
                 <button type="button" className={button} disabled={saving} onClick={() => startAdjustment(calendar.format(new Date()), null, true)}>Solicitar batida manual</button>
                 <button type="button" className={button} onClick={() => setSelfTab('history')}>Ver espelho do mês</button>
+                <button type="button" className={button} onClick={testPointAlert}>Testar alerta neste aparelho</button>
               </div>
               <div className="mx-auto mt-6 w-full max-w-lg border-t border-slate-200 pt-4 text-left">
                 <h3 className="font-bold">Registros de hoje</h3>
@@ -733,7 +837,8 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
               <label className="grid gap-1 text-sm font-medium">Justificativa
                 <textarea className={field} required minLength={policy?.reasonLength || 4} maxLength="500" rows="2" value={reason} onChange={event => setReason(event.target.value)} />
               </label>
-              <button className={`${button} justify-self-start`} disabled={saving || !policy} type="submit">Enviar para aprovação</button>
+              {!online&&<p role="status" className="text-sm text-amber-800">Offline: aguarde a conexão. O horário anotado não é um registro de ponto confirmado; justificativas ainda não enviadas não são salvas.</p>}
+              <button className={`${button} justify-self-start`} disabled={saving || !policy || !online} type="submit">Enviar para aprovação</button>
             </form>}
           </div>
         )}
@@ -757,8 +862,17 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
               {queue?.loading ? 'Consultando colaboradores…' : queue ? 'Atualizar fila' : 'Consultar pendências do mês'}
             </button>
             {queue?.failures > 0 && <p className="mt-2 text-sm text-amber-800" role="status">Falha ao consultar {queue.failures} colaborador(es). Atualize para tentar novamente.</p>}
+            {!!queue?.rows?.length && <form className="my-3 grid gap-2 rounded-xl border p-3" onSubmit={submitBatchDecision}>
+              <h3 className="font-semibold">Tratamento em massa</h3>
+              <p className="text-xs text-slate-600">Selecione solicitações do mesmo tipo. Alterações de uma batida original exigem revisão individual.</p>
+              <select aria-label="Decisão em massa" className={field} value={batchStatus} onChange={event=>{setBatchStatus(event.target.value);setBatchSelection([]);}}><option value="approved">Aprovar batidas manuais</option><option value="rejected">Recusar batidas manuais</option><option value="contingencyReviewed">Conferir contingências</option></select>
+              <button type="button" className={button} onClick={()=>setBatchSelection(queue.rows.filter(({row})=>!row.replacesId&&(batchStatus==='contingencyReviewed'?row.verification==='contingency':row.kind==='adjustment')).map(item=>item.employee.id+'/'+item.row.id))}>Selecionar todos do tipo</button>
+              <textarea className={field} aria-label="Justificativa comum" placeholder="Justificativa comum da decisão" required minLength={4} maxLength={500} value={batchReason} onChange={event=>setBatchReason(event.target.value)} />
+              <button className={primary} disabled={saving||!batchItems.length||batchReason.trim().length<4}>Confirmar {batchItems.length} selecionado(s)</button>
+            </form>}
             {queue?.rows && (queue.rows.length ? <ul className="mt-2 divide-y divide-slate-200">{queue.rows.map(({ employee: applicant, row }) => (
               <li className="flex flex-wrap items-center justify-between gap-2 py-2" key={applicant.id + '/' + row.id}>
+                {!row.replacesId&&(batchStatus==='contingencyReviewed'?row.verification==='contingency':row.kind==='adjustment')&&<input type="checkbox" aria-label={'Selecionar solicitação de '+applicant.name} checked={batchSelection.includes(applicant.id+'/'+row.id)} onChange={event=>{const key=applicant.id+'/'+row.id;setBatchSelection(previous=>event.target.checked?[...previous,key]:previous.filter(item=>item!==key));}} />}
                 <span className="text-sm"><strong>{applicant.name}</strong> · {row.verification === 'contingency' ? 'Contingência · ' : ''}{punchTypes[row.punchType] || 'Ajuste de batida'} · {datetime.format(row.occurredAt.toDate())}</span>
                 <button className={button} type="button" onClick={() => { setEmployee(applicant.id); setFilter('pending'); setDecision(null); }}>Ver pendências</button>
               </li>

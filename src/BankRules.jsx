@@ -71,6 +71,9 @@ export function BankSummary({closures,config,month}) {
   const rule = bankRuleAt(config,month);
   if (!rule) return null;
   const ledger = bankStatement(closures,config,month);
+  const [year,number]=month.split('-').map(Number);
+  const nextMonth=new Date(Date.UTC(year,number,1)).toISOString().slice(0,7);
+  const expiring=ledger.open.filter(lot=>lot.amount>0&&lot.due&&lot.due<=nextMonth).reduce((sum,lot)=>sum+lot.amount,0);
   return <div className="my-3 rounded-xl border border-slate-200 p-3 text-sm">
     <h3 className="font-bold">{rule.name} {rule.group && ' · '+rule.group}</h3>
     <p>{orders[rule.order]} · {rule.months ? rule.months+' meses' : 'Sem vencimento'} · {rule.limit ? rule.limit+' h de limite' : 'Sem limite'} · {rule.negative==='review'?'Débito para análise':'Transporta débito'}</p>
@@ -79,6 +82,7 @@ export function BankSummary({closures,config,month}) {
       {Object.entries({credit:'Crédito disponível',debt:'Débito aberto',offset:'Compensado',expired:'Vencido',excess:'Excedente',pendingDebit:'Débito em análise'}).map(([key,label])=>
         <div key={key} className="rounded-lg bg-slate-50 p-2">{label}<strong className="block">{hours(ledger[key])}</strong></div>)}
     </div>
+    {expiring>0&&<p className="my-2 rounded-lg bg-amber-50 p-2 font-semibold text-amber-900">{hours(expiring)} de crédito com vencimento neste mês ou no próximo.</p>}
     {ledger.open.map(lot=><p key={lot.month}>{date(lot.month)} · {hours(lot.amount)} {lot.due && ' · vence no fim de '+date(lot.due)}</p>)}
     <details><summary className="cursor-pointer font-semibold">Histórico de regras</summary>
       {Object.entries(config.policies).sort(([a],[b])=>b.localeCompare(a)).map(([from,item])=><p key={from}>{date(from)} · {item.name} · {item.group || 'Individual'} · {orders[item.order]}</p>)}

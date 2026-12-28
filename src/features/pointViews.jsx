@@ -89,6 +89,7 @@ export function PointView({
                 company={timePilotCompany} companyName={activeCompany?.id === timePilotCompany ? activeCompany.name : ''} uid={dbUser.uid} employees={employeesList}
                 absences={absences} absencesReady={scheduleCoverageSources.companyId === timePilotCompany && scheduleCoverageSources.absences === 'ready'}
                 medicalKinds={confidentialPersonnel ? medicalKinds : null} departments={departmentsList} getDepartments={getUserDepts}
+                activeEmployeeIds={activeEmployeeIds}
                 dailyPresence={timePilotCompany === activeCompany?.id ? operationalPresence : []}
                 onReviewAttendance={canUsePersonnel && canOpenModule('management') ? reviewAttendanceFrom : undefined}
                 onCalendar={canOpenModule('scale') ? date => { setSelectedCalendarDay(date); setActiveTab('scale'); } : null}

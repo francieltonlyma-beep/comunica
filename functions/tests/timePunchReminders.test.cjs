@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const { deepEqual } = require('node:assert/strict');
-const { duePunchSlots } = require('../lib/timePunchReminders.js');
+const { duePunchSlots, reminderMinutes, reminderPhases } = require('../lib/timePunchReminders.js');
 
 const schedule = {
   userId: 'employee', status: 'Presencial', startDate: '2026-12-09', endDate: '2026-12-10',
@@ -26,4 +26,14 @@ test('uses the prior workday for the part of a night shift after midnight', () =
   deepEqual(due(night, '02:00', '2026-12-10'), [['employee', 'breakStart', '2026-12-09']]);
   deepEqual(due(night, '06:00', '2026-12-10'), [['employee', 'exit', '2026-12-09']]);
   deepEqual(due(night, '06:00'), []);
+});
+
+ test('recovers missed minutes across midnight and bounds the optional follow-up', () => {
+  const minutes = reminderMinutes(new Date('2026-12-10T00:02:41-03:00'));
+  deepEqual(minutes.slice(0,4).map(x=>x.toISOString()), ['2026-12-10T03:02:00.000Z','2026-12-10T03:01:00.000Z','2026-12-10T03:00:00.000Z','2026-12-10T02:59:00.000Z']);
+  deepEqual(reminderPhases(3, 0), ['initial']);
+  deepEqual(reminderPhases(4, 0), []);
+  deepEqual(reminderPhases(5, 5), ['followup']);
+  deepEqual(reminderPhases(13, 10), ['followup']);
+  deepEqual(reminderPhases(14, 10), []);
 });
