@@ -1,3 +1,5 @@
+import PlatformStorageUsage from './PlatformStorageUsage.jsx';
+import { INBOX_ATTACHMENT_EXPIRED, INBOX_ATTACHMENT_RETENTION_MS, inboxMessageAttachments, inboxAttachmentExpired, inboxAttachmentSelectionError } from './inboxAttachments.js';
 import EmployeeAbsenceReport from './EmployeeAbsenceReport.jsx';
 import { officialHolidayDates, holidaysWithScheduledWork } from './scheduleCalendarModel.js';
 import { useScheduledAttendance } from './useScheduledAttendance.js';
@@ -645,6 +647,24 @@ async function downloadWithTemporarySession({ token, storagePath, name }) {
   }
 }
 
+// New inbox objects require a short-lived, path-specific read credential.
+async function readRetainedInboxBlob(file) {
+  const response = await httpsCallable(functionsClient, 'authorizeInboxAttachmentRead')({
+    storagePath: file.storagePath, messageId: file.messageId,
+  });
+  const { token, storagePath } = response.data || {};
+  if (!token || storagePath !== file.storagePath) throw new Error('Anexo indisponível.');
+  const temporaryApp = initializeApp(firebaseConfig, 'inbox-read-' + globalThis.crypto.randomUUID());
+  try {
+    const temporaryAuth = getAuth(temporaryApp);
+    await setPersistence(temporaryAuth, inMemoryPersistence);
+    await signInWithCustomToken(temporaryAuth, token);
+    return await getBlob(ref(getStorage(temporaryApp), storagePath));
+  } finally {
+    await deleteApp(temporaryApp);
+  }
+}
+
 const handleDownload = async (fileOrUrl, fallbackName = "anexo") => {
   let previewWindow = null;
   const waitForFileAccess = promise => new Promise((resolve, reject) => {
@@ -665,6 +685,7 @@ const handleDownload = async (fileOrUrl, fallbackName = "anexo") => {
     const file = typeof fileOrUrl === 'string' ? { data: fileOrUrl, name: fallbackName } : (fileOrUrl || {});
     const fileUrl = file.data || file.url || '';
     const fileName = file.name || fallbackName;
+    if (inboxAttachmentExpired(file)) { triggerNotification(INBOX_ATTACHMENT_EXPIRED, 'warning'); return; }
     if (!fileUrl && !file.storagePath) {
       triggerNotification('Este anexo não possui um arquivo disponível.', 'error');
       return;
@@ -682,7 +703,8 @@ const handleDownload = async (fileOrUrl, fallbackName = "anexo") => {
         || normalizedType.startsWith('image/')
         || /\.(?:pdf|png|jpe?g|gif|webp|bmp|svg|avif)(?:$|[?#])/i.test(fileName);
 
-      const hasDirectFirebaseUrl = /^https:\/\//i.test(fileUrl)
+      const isRetainedInboxFile = /\/inbox-attachments\//.test(file.storagePath || '');
+      const hasDirectFirebaseUrl = !isRetainedInboxFile && /^https:\/\//i.test(fileUrl)
         && /firebasestorage\.googleapis\.com|storage\.googleapis\.com/i.test(fileUrl)
         && /[?&]token=/.test(fileUrl);
 
@@ -712,7 +734,7 @@ const handleDownload = async (fileOrUrl, fallbackName = "anexo") => {
       // No celular, só criamos uma nova aba para formatos que o navegador
       // realmente consegue visualizar. Documentos de escritório e outros
       // formatos seguem direto para download, sem deixar uma aba em branco.
-      if (isMobileBrowser && (isNativeContainer || expectsInlinePreview)) {
+      if (!isRetainedInboxFile && isMobileBrowser && (isNativeContainer || expectsInlinePreview)) {
         if (!isNativeContainer) {
           previewWindow = window.open('about:blank', '_blank');
           if (previewWindow) {
@@ -752,7 +774,7 @@ const handleDownload = async (fileOrUrl, fallbackName = "anexo") => {
         }
       }
 
-      const blob = await waitForFileAccess(getBlob(fileRef));
+      const blob = await waitForFileAccess(isRetainedInboxFile ? readRetainedInboxBlob(file) : getBlob(fileRef));
       const objectUrl = window.URL.createObjectURL(blob);
       const canPreviewInline = expectsInlinePreview || blob.type === 'application/pdf' || blob.type.startsWith('image/');
 
@@ -1096,7 +1118,10 @@ const handleDownload = async (fileOrUrl, fallbackName = "anexo") => {
     applyMessageStyle(style.bit);
     return true;
   };
-  const [msgAttachment, setMsgAttachment] = useState(null);
+  const [msgAttachments, setMsgAttachments] = useState([]);
+  const msgAttachment = msgAttachments[0] || null;
+  const messageAttachmentDraftVersion = useRef(0);
+  const resetMessageAttachments = () => { messageAttachmentDraftVersion.current += 1; setMsgAttachments([]); };
   const [replyingToMessage, setReplyingToMessage] = useState(null);
   const [checklistDrafts, setChecklistDrafts] = useState({});
   const [messageFocusFilter, setMessageFocusFilter] = useState('all');
@@ -1584,6 +1609,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
       setSupportCompanyHealth({
         generatedAt: Number(payload.generatedAt || Date.now()),
         companies: Array.isArray(payload.companies) ? payload.companies : [],
+        storageInventory: payload.storageInventory || null,
       });
     } catch (error) {
       console.error('Não foi possível carregar a saúde das empresas.', error);
@@ -2871,7 +2897,7 @@ const getStatusEmTempoReal = (colaborador) => {
             if (typeof onProgress === 'function') onProgress(progress);
           }, reject, () => resolve(uploadTask.snapshot));
         });
-        return { url: accessMetadata.purchaseId || accessMetadata.activityId ? '' : await getDownloadURL(snapshot.ref), storagePath: snapshot.ref.fullPath };
+        return { url: accessMetadata.purchaseId || accessMetadata.activityId || folder === 'inbox-attachments' ? '' : await getDownloadURL(snapshot.ref), storagePath: snapshot.ref.fullPath, timeCreated: snapshot.metadata.timeCreated };
       };
 
       beginCloudActivity('Validando sua sessão para o envio...');
@@ -2891,6 +2917,7 @@ const getStatusEmTempoReal = (colaborador) => {
           size: file.size,
           contentType: uploadContentType,
           purchaseId: accessMetadata.purchaseId || '',
+          messageId: folder === 'inbox-attachments' ? accessMetadata.messageId : '',
         });
         const uploadToken = authorization.data?.token;
         if (!uploadToken) throw new Error('O servidor não liberou uma sessão segura para o arquivo.');
@@ -7223,7 +7250,7 @@ try {
     setMsgSearchText('');
     setMsgSubject(subject);
     setMsgText('');
-    setMsgAttachment(null);
+    resetMessageAttachments();
     setMsgDueDate('');
     setShowMsgSuggestions(false);
     setShowArchivedThreads(false);
@@ -7234,56 +7261,57 @@ try {
   const openPlatformSupport = () => openPrivateDraft(PLATFORM_SUPPORT.id, `Suporte — ${activeCompany?.name || 'Minha empresa'}`);
 
   const handleMessageAttachment = async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    if (!isComposingMsg && activeThreadId && getThreadMetadata(activeThreadId).completedAt) {
-      triggerNotification('Esta conversa foi concluída. A pessoa que a abriu pode reabri-la durante a avaliação.', 'error');
-      e.target.value = '';
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length || messageUploadInFlight.current) return;
+    if (!isComposingMsg && (!activeThreadId || getThreadMetadata(activeThreadId).completedAt)) {
+      triggerNotification('Esta conversa não aceita novos anexos.', 'error');
       return;
     }
-    if (messageUploadInFlight.current) return;
+    const selectionError = inboxAttachmentSelectionError(files, msgAttachments);
+    if (selectionError) { triggerNotification(selectionError, 'error'); return; }
     messageUploadInFlight.current = true;
     setIsUploadingMessageAttachment(true);
-    const previousAttachment = msgAttachment;
-    setMsgAttachment(null);
+    const threadId = isComposingMsg
+      ? conversationDraftThreadId || `thread-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+      : activeThreadId;
+    if (isComposingMsg && !conversationDraftThreadId) setConversationDraftThreadId(threadId);
+    const messageId = msgAttachment?.messageId || (isComposingMsg
+      ? `msg-${String(threadId).replace(/^thread-/, '')}`
+      : `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+    const draftVersion = messageAttachmentDraftVersion.current;
+    const uploadedFiles = [];
     try {
-      triggerNotification('Enviando anexo para a nuvem...');
-      let attachmentThreadId = activeThreadId;
-      if (isComposingMsg) {
-        attachmentThreadId = conversationDraftThreadId || `thread-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-        if (!conversationDraftThreadId) setConversationDraftThreadId(attachmentThreadId);
-      }
-      const messageId = isComposingMsg
-        ? `msg-${String(attachmentThreadId).replace(/^thread-/, '')}`
-        : `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      const uploaded = await uploadFileToStorage(file, 'attachments', { messageId, threadId: attachmentThreadId });
-      if (uploaded?.url) {
-        setMsgAttachment({
-          name: file.name || 'arquivo_anexo',
-          type: resolveUploadContentType(file),
-          data: uploaded.url,
-          storagePath: uploaded.storagePath,
-          messageId,
+      for (const file of files) {
+        const uploaded = await uploadFileToStorage(file, 'inbox-attachments', { messageId, threadId });
+        if (!uploaded?.storagePath) throw new Error('Armazenamento de anexos indisponível.');
+        uploadedFiles.push({
+          name: file.name.slice(0, 180) || 'arquivo_anexo',
+          type: resolveUploadContentType(file), size: file.size,
+          storagePath: uploaded.storagePath, messageId, threadId,
+          expiresAt: (Date.parse(uploaded.timeCreated || '') || Date.now()) + INBOX_ATTACHMENT_RETENTION_MS,
         });
-        if (previousAttachment) await deleteStoredFile(previousAttachment);
-        triggerNotification('Anexo salvo na nuvem com sucesso!');
+      }
+      if (draftVersion !== messageAttachmentDraftVersion.current) {
+        await Promise.all(uploadedFiles.map(deleteStoredFile));
         return;
       }
-      throw new Error('Armazenamento de anexos indisponível.');
+      setMsgAttachments(previous => [...previous, ...uploadedFiles]);
+      triggerNotification('Anexos adicionados. Disponíveis por 120 dias.');
     } catch (error) {
-      console.error('Erro no envio do anexo:', error);
-      if (previousAttachment) setMsgAttachment(previousAttachment);
-      triggerNotification('Não foi possível salvar o anexo na nuvem.', 'error');
+      await Promise.all(uploadedFiles.map(deleteStoredFile));
+      console.error('Erro no envio dos anexos:', error);
+      triggerNotification('Não foi possível adicionar os anexos selecionados. Os anteriores foram preservados.', 'error');
     } finally {
       messageUploadInFlight.current = false;
       setIsUploadingMessageAttachment(false);
     }
   };
 
-  const discardPendingMessageAttachment = async () => {
-    const pendingAttachment = msgAttachment;
-    setMsgAttachment(null);
-    if (pendingAttachment && !await deleteStoredFile(pendingAttachment)) {
+  const discardPendingMessageAttachment = async (pendingAttachment) => {
+    if (messageUploadInFlight.current || messageSendInFlight.current) return;
+    setMsgAttachments(previous => previous.filter(file => file.storagePath !== pendingAttachment.storagePath));
+    if (!await deleteStoredFile(pendingAttachment)) {
       triggerNotification('O anexo foi retirado da mensagem, mas a limpeza na nuvem será concluída depois.', 'warning');
     }
   };
@@ -7336,6 +7364,11 @@ try {
       }
     }
 
+    if (msgAttachments.some(file => file.threadId !== threadId)) {
+      triggerNotification('Os anexos pertencem a outra conversa. Selecione-os novamente.', 'error');
+      resetMessageAttachments();
+      return;
+    }
     const msgId = msgAttachment?.messageId || (isComposingMsg
       ? `msg-${String(threadId).replace(/^thread-/, '')}`
       : `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
@@ -7353,6 +7386,7 @@ try {
       content: msgText,
       ...(msgFormatting.length ? { contentFormatting: msgFormatting } : {}),
       attachment: msgAttachment || null,
+      ...(msgAttachments.length ? { attachments: msgAttachments } : {}),
 date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
       timestamp: Date.now(),
       readBy: [currentUser.id],
@@ -7390,7 +7424,7 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
     }
 
     setMsgText('');
-    setMsgAttachment(null);
+    resetMessageAttachments();
     setReplyingToMessage(null);
     setMessageFocusFilter('all');
     if (isComposingMsg) {
@@ -7680,7 +7714,7 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
     setResolutionRating(0);
     setResolutionFeedback('');
     setMsgText('');
-    setMsgAttachment(null);
+    resetMessageAttachments();
     setReplyingToMessage(null);
     const openedMetadata = getThreadMetadata(threadId);
     setServiceDeliveryDraft(openedMetadata.servicePromisedDate || '');
@@ -9452,7 +9486,7 @@ const notificationsToShow = [...notificationItems]
     setIsComposingMsg(false);
     setActiveThreadId(ticket.threadId);
     setMsgText('');
-    setMsgAttachment(null);
+    resetMessageAttachments();
     setShowArchivedThreads(false);
     setActiveTab('inbox');
   };
@@ -9947,7 +9981,7 @@ const notificationsToShow = [...notificationItems]
     const metadata = getThreadMetadata(activeThreadId);
     const ticket = conversationAuditRows.find(row => row.id === activeThreadId);
     const deadline = getThreadDeadlineStatus(activeThreadId);
-    const attachments = metadata.messages.filter(message => message.attachment).sort((a, b) => getMessageTimestamp(b) - getMessageTimestamp(a));
+    const attachments = metadata.messages.slice().sort((a, b) => getMessageTimestamp(b) - getMessageTimestamp(a)).flatMap(message => inboxMessageAttachments(message).map(file => ({message, file})));
     const history = metadata.messages.filter(message => message.senderId === 'system').sort((a, b) => getMessageTimestamp(b) - getMessageTimestamp(a));
     const participants = (metadata.participants || []).map(id => messageContacts.find(user => user.id === id)).filter(Boolean);
     const opener = getThreadOpener(activeThreadId);
@@ -9964,7 +9998,7 @@ const notificationsToShow = [...notificationItems]
           <section className="rounded-2xl border border-slate-200 p-3"><span className="text-[8px] font-black uppercase text-slate-400">Participantes</span><div className="mt-2 space-y-2">{participants.map(user => <div key={user.id} className="flex items-center gap-2.5 rounded-xl border border-slate-100 bg-white p-2"><img src={user.avatar || DEFAULT_AVATAR} alt="" className="h-9 w-9 shrink-0 rounded-xl border border-slate-200 object-cover" /><span className="min-w-0"><strong className="block truncate text-[10px] text-slate-800">{user.id === currentUser.id ? `${user.name} (você)` : user.name}</strong><span className="block truncate text-[9px] text-slate-400">{[user.role, getMessageRecipientDepartments(user).join(', ')].filter(Boolean).join(' · ') || 'Colaborador'}</span></span></div>)}</div></section>
           <button type="button" onClick={() => handleBulkThreadAction([activeThreadId], 'unread')} className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-50">Marcar como não lida</button>
         </div>}
-        {threadInfoTab === 'files' && <div className="space-y-2">{attachments.map(message => <button key={message.id} type="button" onClick={() => handleDownload(message.attachment, message.attachment?.name || 'anexo')} className="flex w-full items-center gap-3 rounded-xl border border-slate-200 p-3 text-left hover:border-blue-200 hover:bg-blue-50/40"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-blue-50 text-blue-700"><File className="h-4 w-4" /></span><span className="min-w-0 flex-1"><strong className="block truncate text-xs text-slate-900">{message.attachment?.name || 'Arquivo anexo'}</strong><span className="mt-1 block text-[9px] text-slate-500">{message.senderName} · {formatMessageDateTime(message)}</span></span><Download className="h-4 w-4 shrink-0 text-slate-400" /></button>)}{attachments.length === 0 && <div className="py-10 text-center text-xs text-slate-400"><FileText className="mx-auto mb-2 h-8 w-8 opacity-30" />Nenhum arquivo compartilhado.</div>}</div>}
+        {threadInfoTab === 'files' && <div className="space-y-2">{attachments.map(({message, file}, index) => <button key={`${message.id}-${index}`} disabled={inboxAttachmentExpired(file)} type="button" onClick={() => handleDownload(file, file.name || 'anexo')} className="flex w-full items-center gap-3 rounded-xl border border-slate-200 p-3 text-left hover:border-blue-200 hover:bg-blue-50/40"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-blue-50 text-blue-700"><File className="h-4 w-4" /></span><span className="min-w-0 flex-1"><strong className="block truncate text-xs text-slate-900">{file.name || 'Arquivo anexo'}</strong><span className="mt-1 block text-[9px] text-slate-500">{inboxAttachmentExpired(file) ? INBOX_ATTACHMENT_EXPIRED : `${message.senderName} · ${formatMessageDateTime(message)}`}</span></span><Download className="h-4 w-4 shrink-0 text-slate-400" /></button>)}{attachments.length === 0 && <div className="py-10 text-center text-xs text-slate-400"><FileText className="mx-auto mb-2 h-8 w-8 opacity-30" />Nenhum arquivo compartilhado.</div>}</div>}
         {threadInfoTab === 'history' && <div className="space-y-2">{history.map(message => <article key={message.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3"><span className="text-[9px] font-bold text-slate-400">{formatMessageDateTime(message)}</span><p className="mt-1 whitespace-pre-wrap break-words text-[10px] leading-5 text-slate-700">{message.content}</p></article>)}{history.length === 0 && <div className="py-10 text-center text-xs text-slate-400"><Clock className="mx-auto mb-2 h-8 w-8 opacity-30" />Nenhuma alteração registrada.</div>}</div>}
       </div>
     </div>;
@@ -9982,11 +10016,11 @@ const notificationsToShow = [...notificationItems]
               </div>
               <div data-tour="inbox-actions" className="ml-auto flex shrink-0 items-center gap-2">
                 {!isComposingMsg && !activeThreadId && (
-                  <button type="button" onClick={() => { setIsComposingMsg(true); setMsgSearchText(''); setMsgRecipientIds([]); setConversationDraftThreadId(`thread-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`); setMsgSubject(''); setMsgDueDate(''); setMsgText(''); setMsgAttachment(null); }} className="inline-flex min-h-10 items-center gap-1.5 whitespace-nowrap rounded-xl bg-blue-700 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-600">
+                  <button type="button" onClick={() => { setIsComposingMsg(true); setMsgSearchText(''); setMsgRecipientIds([]); setConversationDraftThreadId(`thread-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`); setMsgSubject(''); setMsgDueDate(''); setMsgText(''); resetMessageAttachments(); }} className="inline-flex min-h-10 items-center gap-1.5 whitespace-nowrap rounded-xl bg-blue-700 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-600">
                     <Plus className="h-4 w-4" aria-hidden="true" /> Nova conversa
                   </button>
                 )}
-                {activeTab !== 'inbox' && <button type="button" aria-label="Fechar caixa de entrada" onClick={() => { setShowMessagesModal(false); setIsComposingMsg(false); setActiveThreadId(null); setMsgAttachment(null); }} className="ml-1 rounded-lg p-2 text-slate-500 hover:bg-slate-100">
+                {activeTab !== 'inbox' && <button type="button" aria-label="Fechar caixa de entrada" onClick={() => { setShowMessagesModal(false); setIsComposingMsg(false); setActiveThreadId(null); resetMessageAttachments(); }} className="ml-1 rounded-lg p-2 text-slate-500 hover:bg-slate-100">
                   <X className="h-5 w-5" />
                 </button>}
               </div>
@@ -10072,19 +10106,20 @@ const notificationsToShow = [...notificationItems]
                       <PreviaEmojis texto={msgText} />
                     </div>
 
-                    <div className="flex items-center gap-3 mt-1">
+                    <div className="flex flex-wrap items-center gap-3 mt-1">
                       <label className="flex items-center gap-1.5 cursor-pointer text-[10px] font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 px-3 py-2 rounded-xl transition-colors border border-slate-200 w-max">
                         <Paperclip className="h-4 w-4" />
-                        {isUploadingMessageAttachment ? 'Enviando anexo…' : msgAttachment ? 'Mudar Anexo' : 'Anexar Arquivo ou Foto'}
-                        <input type="file" onChange={handleMessageAttachment} disabled={isUploadingMessageAttachment} className="hidden" />
+                        {isUploadingMessageAttachment ? 'Enviando anexos…' : 'Adicionar arquivos ou fotos'}
+                        <input type="file" multiple onChange={handleMessageAttachment} disabled={isUploadingMessageAttachment} className="hidden" />
                       </label>
 
-                      {msgAttachment && (
-                        <div className="flex items-center gap-2 bg-blue-50 border border-blue-200 px-3 py-1.5 rounded-xl text-[10px] font-bold text-blue-800">
-                          <File className="h-3 w-3" /> <span className="truncate max-w-[120px]">{msgAttachment.name}</span>
-                          <button type="button" onClick={discardPendingMessageAttachment} className="text-rose-500 hover:text-rose-700 ml-1"><X className="h-3.5 w-3.5"/></button>
+                      {msgAttachments.map(file => (
+                        <div key={file.storagePath} className="flex items-center gap-2 bg-blue-50 border border-blue-200 px-3 py-1.5 rounded-xl text-[10px] font-bold text-blue-800">
+                          <File className="h-3 w-3" /> <span className="truncate max-w-[120px]">{file.name}</span>
+                          <button type="button" disabled={isUploadingMessageAttachment || isSendingMessage} onClick={() => discardPendingMessageAttachment(file)} className="text-rose-500 hover:text-rose-700 ml-1"><X className="h-3.5 w-3.5"/></button>
                         </div>
-                      )}
+                      ))}
+                      <p className="w-full text-[10px] text-slate-500">{msgAttachments.length}/10 anexos · 5 MB por arquivo · disponíveis por 120 dias</p>
                     </div>
 
                     <button type="submit" disabled={isSendingMessage || isUploadingMessageAttachment || !msgRecipientIds.length || (!msgText.trim() && !msgAttachment)} className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 py-3 text-sm font-semibold text-white shadow-md transition-all hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50">
@@ -10302,11 +10337,11 @@ const notificationsToShow = [...notificationItems]
                                 {msg.replyTo && <button type="button" className={`mb-2 block w-full rounded-xl border-l-4 px-3 py-2 text-left text-[10px] ${isMine ? 'border-blue-300 bg-white/70 text-slate-600' : 'border-blue-400 bg-slate-50 text-slate-600'}`}><strong className="block">Em resposta a {msg.replyTo.senderName}</strong><span className="mt-0.5 block truncate">{msg.replyTo.content || msg.replyTo.attachmentName || 'Mensagem'}</span></button>}
                                 {msg.content && <p className="whitespace-pre-wrap break-words text-[15px] leading-[1.35rem] text-slate-800 [overflow-wrap:anywhere] sm:text-[13px]"><InboxFormattedText text={msg.content} ranges={msg.contentFormatting} /></p>}
                                 {mentionedNames.length > 0 && <div className="mt-2 flex flex-wrap items-center gap-1 text-[9px] font-bold text-blue-700"><AtSign className="h-3 w-3" />{mentionedNames.map(name => <span key={name} className={`rounded-full px-1.5 py-0.5 ${isMine ? 'bg-white/70' : 'bg-blue-50'}`}>{name}</span>)}</div>}
-                                {msg.attachment && (
-                                  <button type="button" onClick={(e) => { e.preventDefault(); handleDownload(msg.attachment, msg.attachment.name); }} className="flex w-full sm:w-auto max-w-full items-center gap-2 mt-2.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 transition-colors">
-                                    <File className="h-4 w-4 shrink-0 text-blue-600" /><span className="min-w-0 break-all text-left">{msg.attachment.name}</span><Download className="ml-auto h-4 w-4 shrink-0" />
+                                {inboxMessageAttachments(msg).map((file, index) => (
+                                  <button key={file.storagePath || index} disabled={inboxAttachmentExpired(file)} type="button" onClick={(e) => { e.preventDefault(); handleDownload(file, file.name); }} className="flex w-full sm:w-auto max-w-full items-center gap-2 mt-2.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 transition-colors">
+                                    <File className="h-4 w-4 shrink-0 text-blue-600" /><span className="min-w-0 break-all text-left">{file.name}{inboxAttachmentExpired(file) && <span className="block text-slate-500">{INBOX_ATTACHMENT_EXPIRED}</span>}</span>{!inboxAttachmentExpired(file) && <Download className="ml-auto h-4 w-4 shrink-0" />}
                                   </button>
-                                )}
+                                ))}
                                 <div className="mt-0.5 flex items-center justify-end gap-1 text-[9px] text-slate-400">
                                   <time title={formatMessageDateTime(msg)}>{new Date(getMessageTimestamp(msg)).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</time>
                                   {isMine && <span title={messageReadCount ? (messageReadCount === 1 ? 'Lida por uma pessoa' : `Lida por ${messageReadCount} pessoas`) : 'Enviada; aguardando leitura'} aria-label={messageReadCount ? (messageReadCount === 1 ? 'Mensagem lida' : `Mensagem lida por ${messageReadCount} pessoas`) : 'Mensagem enviada'} className={`inline-flex items-center ${messageReadCount ? 'text-blue-600' : 'text-blue-400'}`}>{messageReadCount ? <CheckCheck className="h-3.5 w-3.5" strokeWidth={2.8} /> : <Check className="h-3.5 w-3.5" strokeWidth={2.8} />}{messageReadCount > 1 && <span className="ml-0.5 font-bold">{messageReadCount}</span>}</span>}
@@ -10349,12 +10384,12 @@ const notificationsToShow = [...notificationItems]
                         Novas mensagens ficam bloqueadas até que quem abriu a conversa escolha reabri-la na avaliação.
                       </div>
                     ) : <>
-                    {msgAttachment && (
-                      <div className="flex items-center justify-between bg-slate-50 border border-slate-200 p-2 rounded-lg mb-2 text-[10px] font-bold text-slate-700">
-                        <div className="flex items-center gap-1.5 overflow-hidden"><Paperclip className="h-3.5 w-3.5 text-blue-600" /><span className="truncate">{msgAttachment.name}</span></div>
-                        <button type="button" onClick={discardPendingMessageAttachment} className="text-rose-500 hover:text-rose-700"><X className="h-4 w-4"/></button>
+                    {msgAttachments.map(file => (
+                      <div key={file.storagePath} className="flex items-center justify-between bg-slate-50 border border-slate-200 p-2 rounded-lg mb-2 text-[10px] font-bold text-slate-700">
+                        <div className="flex items-center gap-1.5 overflow-hidden"><Paperclip className="h-3.5 w-3.5 text-blue-600" /><span className="truncate">{file.name}</span></div>
+                        <button type="button" disabled={isUploadingMessageAttachment || isSendingMessage} onClick={() => discardPendingMessageAttachment(file)} className="text-rose-500 hover:text-rose-700"><X className="h-4 w-4"/></button>
                       </div>
-                    )}
+                    ))}
                     {replyingToMessage && <div className="mx-auto mb-2 flex w-full max-w-4xl items-center gap-3 rounded-xl border-l-4 border-blue-600 bg-blue-50 px-3 py-2 text-xs text-slate-700"><Reply className="h-4 w-4 shrink-0 text-blue-700" /><span className="min-w-0 flex-1"><strong className="block text-blue-900">Respondendo a {replyingToMessage.senderName}</strong><span className="block truncate text-[10px]">{replyingToMessage.content || replyingToMessage.attachment?.name || 'Mensagem'}</span></span><button type="button" onClick={() => setReplyingToMessage(null)} className="rounded-lg p-1 text-slate-400 hover:bg-white hover:text-slate-700" aria-label="Cancelar resposta"><X className="h-4 w-4" /></button></div>}
                     {(() => {
                       const mentionMatch = msgText.match(/(?:^|\s)@([^\s@]*)$/u);
@@ -10370,7 +10405,7 @@ const notificationsToShow = [...notificationItems]
                     <form onSubmit={handleSendMessage} className="mx-auto flex w-full max-w-4xl min-w-0 items-end gap-2 rounded-2xl border border-slate-200 bg-slate-50 p-2 transition-all focus-within:border-blue-300 focus-within:ring-4 focus-within:ring-blue-50">
                       <label className="p-2.5 text-slate-400 hover:text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer transition-colors border border-slate-200">
                         <Paperclip className="h-5 w-5" />
-                        <input type="file" onChange={handleMessageAttachment} disabled={isUploadingMessageAttachment} className="hidden" />
+                        <input type="file" multiple onChange={handleMessageAttachment} disabled={isUploadingMessageAttachment} className="hidden" />
                       </label>
                       <textarea
                         ref={messageEditorRef}
@@ -11049,6 +11084,8 @@ const notificationsToShow = [...notificationItems]
                   { label: 'Contatos comerciais', value: newSalesLeads, detail: 'novas empresas', icon: PhoneCall, tone: 'text-emerald-700 bg-emerald-50' },
                 ].map(metric => { const MetricIcon = metric.icon; return <article key={metric.label} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><div className={`grid h-10 w-10 place-items-center rounded-xl ${metric.tone}`}><MetricIcon className="h-4.5 w-4.5" /></div><span className="mt-3 block text-[9px] font-black uppercase tracking-wide text-slate-400">{metric.label}</span><strong className="mt-1 block text-2xl font-black text-slate-900">{metric.value}</strong><span className="text-[9px] text-slate-500">{metric.detail}</span></article>; })}
               </div>
+
+              <PlatformStorageUsage inventory={supportCompanyHealth.storageInventory} companies={companies} />
 
               {!IS_STAGING && <Suspense fallback={<p role="status">Carregando manutenção de registros…</p>}><PlatformRecordMaintenance companies={companies} functionsClient={functionsClient} /></Suspense>}
 

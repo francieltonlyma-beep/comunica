@@ -40,6 +40,7 @@ export type PlatformCompanyHealthResponse = {
   generatedAt: number;
   companies: PlatformCompanyHealth[];
   cacheTtlMinutes: number;
+  storageInventory?: Record<string, unknown> | null;
 };
 
 const timestampValue = (value: unknown) => {
@@ -152,7 +153,8 @@ export async function getPlatformCompanyHealth(
   }
 
   companies.sort((a, b) => a.score - b.score || a.name.localeCompare(b.name, 'pt-BR'));
-  const data = {generatedAt: now, companies, cacheTtlMinutes: CACHE_MS / 60000};
+  const inventory = await database.doc('_platformMetrics/storageInventory').get();
+  const data = {generatedAt: now, companies, cacheTtlMinutes: CACHE_MS / 60000, storageInventory: inventory.data() || null};
   cachedHealth = {expiresAt: now + CACHE_MS, data};
   return data;
 }

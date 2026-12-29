@@ -133,6 +133,20 @@ service firebase.storage {
             || firestore.get(messagePath(companyId, messageId)).data.get('receiverId', '') == request.auth.uid));
     }
 
+    function authorizedInboxRead(companyId, userId, fileName) {
+      return request.auth != null
+        && request.auth.token.get('inboxReadCompanyId', '') == companyId
+        && request.auth.token.get('inboxReadMessageId', '') == resource.metadata.get('messageId', '')
+        && request.auth.token.get('inboxReadPath', '') == 'companies/' + companyId + '/users/' + userId + '/inbox-attachments/' + fileName
+        && request.auth.token.get('inboxReadUntil', 0) > request.time.toMillis()
+        && request.time < resource.timeCreated + duration.value(120, 'd')
+        && companyCodeActive(companyId)
+        && (activePlatformSupport() || (
+          request.auth.uid != 'platform-support-francielton'
+          && firestore.get(userPath(companyId, request.auth.uid)).data.get('terminationDate', '') == ''
+        ));
+    }
+
     function businessFileType() {
       return request.resource.contentType is string && (
         request.resource.contentType.matches('image/.*')
@@ -157,6 +171,7 @@ service firebase.storage {
           && request.resource.size <= 25 * 1024 * 1024
           && request.resource.contentType is string
           && request.resource.contentType.matches('image/.*'))
+        || (folder == 'inbox-attachments' && request.resource.size <= 5 * 1024 * 1024 && businessFileType())
         || ((folder == 'documents' || folder == 'attachments')
           && request.resource.size <= 50 * 1024 * 1024
           && businessFileType())
@@ -171,6 +186,11 @@ service firebase.storage {
           (folder == 'documents'
             && request.auth.token.get('isAdmin', false) == true
             && request.resource.metadata.get('documentId', '').matches('document-.+'))
+          || (folder == 'inbox-attachments'
+            && request.resource.metadata.get('messageId', '').matches('msg-.+')
+            && request.resource.metadata.get('messageId', '') == request.auth.token.get('uploadMessageId', '')
+            && request.resource.metadata.get('activityId', '') == ''
+            && request.resource.metadata.get('purchaseId', '') == '')
           || (folder == 'attachments'
             && (request.resource.metadata.get('messageId', '').matches('msg-.+')
               || request.resource.metadata.get('activityId', '').matches('(activity|recurring)-.+')
@@ -225,13 +245,15 @@ service firebase.storage {
       allow read: if (!companyId.matches('demo-[a-f0-9-]{36}') || demoStorageActive(companyId))
         && ((folder == 'documents' && canReadDocument(companyId))
         || (folder == 'attachments' && canReadAttachment(companyId,userId,fileName))
+        || (folder == 'inbox-attachments' && authorizedInboxRead(companyId,userId,fileName))
         || (folder in ['avatars', 'images', 'whistleblowing-poster']
           && (activeEmployee(companyId) || activePlatformSupport())));
 
       allow create: if request.auth != null
         && (!companyId.matches('demo-[a-f0-9-]{36}') || demoStorageActive(companyId))
         && (activeEmployee(companyId) || activePlatformSupport())
-        && boundUpload(companyId, userId, folder, fileName);
+        && boundUpload(companyId, userId, folder, fileName)
+        && (folder != 'inbox-attachments' || safeUpload(folder));
 
       // Objetos são imutáveis: uma troca cria outro nome e o anterior é removido.
       allow update: if false;
