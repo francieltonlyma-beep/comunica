@@ -91,8 +91,19 @@ try {
   await assertFails(uploadBytes(ref(inboxUploader.storage(bucket), inboxPath),new Uint8Array(3),
     {...inboxMetadata,customMetadata:{ownerUid:userId,messageId:'msg-other'}}));
   await assertSucceeds(uploadBytes(ref(inboxUploader.storage(bucket), inboxPath),new Uint8Array(3),inboxMetadata));
-  await assertSucceeds(getBytes(ref(env.authenticatedContext('recipient',{companyId}).storage(bucket),inboxPath)));
+
+  const readClaims = {inboxReadCompanyId:companyId,inboxReadMessageId:inboxId,inboxReadPath:inboxPath,inboxReadUntil:Date.now()+60_000};
+  const inboxReader = (claims = readClaims) => ref(env.authenticatedContext('recipient',claims).storage(bucket),inboxPath);
+  await assertFails(getBytes(inboxReader({companyId})));
+  await assertSucceeds(getBytes(inboxReader()));
+  await assertFails(getBytes(inboxReader({...readClaims,inboxReadMessageId:'msg-other'})));
+  await assertFails(getBytes(inboxReader({...readClaims,inboxReadPath:path})));
+  await assertFails(getBytes(inboxReader({...readClaims,inboxReadUntil:Date.now()-1})));
   await assertFails(getBytes(ref(env.authenticatedContext('unrelated',{companyId}).storage(bucket),inboxPath)));
+  await env.withSecurityRulesDisabled(async context => {
+    await updateDoc(doc(context.firestore(), `artifacts/comunica-salvador/public/data/companies/${companyId}/users/recipient`), {terminationDate:'2026-12-29'});
+  });
+  await assertFails(getBytes(inboxReader()));
   const oversizedName = 'oversized.txt';
   const oversized = env.authenticatedContext(userId,{...inboxClaims,uploadFileName:oversizedName,uploadSize:5*1024*1024+1});
   await assertFails(uploadBytes(ref(oversized.storage(bucket),`companies/${companyId}/users/${userId}/inbox-attachments/${oversizedName}`),

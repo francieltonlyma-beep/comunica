@@ -647,6 +647,24 @@ async function downloadWithTemporarySession({ token, storagePath, name }) {
   }
 }
 
+// New inbox objects require a short-lived, path-specific read credential.
+async function readRetainedInboxBlob(file) {
+  const response = await httpsCallable(functionsClient, 'authorizeInboxAttachmentRead')({
+    storagePath: file.storagePath, messageId: file.messageId,
+  });
+  const { token, storagePath } = response.data || {};
+  if (!token || storagePath !== file.storagePath) throw new Error('Anexo indisponível.');
+  const temporaryApp = initializeApp(firebaseConfig, 'inbox-read-' + globalThis.crypto.randomUUID());
+  try {
+    const temporaryAuth = getAuth(temporaryApp);
+    await setPersistence(temporaryAuth, inMemoryPersistence);
+    await signInWithCustomToken(temporaryAuth, token);
+    return await getBlob(ref(getStorage(temporaryApp), storagePath));
+  } finally {
+    await deleteApp(temporaryApp);
+  }
+}
+
 const handleDownload = async (fileOrUrl, fallbackName = "anexo") => {
   let previewWindow = null;
   const waitForFileAccess = promise => new Promise((resolve, reject) => {
@@ -756,7 +774,7 @@ const handleDownload = async (fileOrUrl, fallbackName = "anexo") => {
         }
       }
 
-      const blob = await waitForFileAccess(getBlob(fileRef));
+      const blob = await waitForFileAccess(isRetainedInboxFile ? readRetainedInboxBlob(file) : getBlob(fileRef));
       const objectUrl = window.URL.createObjectURL(blob);
       const canPreviewInline = expectsInlinePreview || blob.type === 'application/pdf' || blob.type.startsWith('image/');
 

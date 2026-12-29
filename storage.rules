@@ -133,6 +133,20 @@ service firebase.storage {
             || firestore.get(messagePath(companyId, messageId)).data.get('receiverId', '') == request.auth.uid));
     }
 
+    function authorizedInboxRead(companyId, userId, fileName) {
+      return request.auth != null
+        && request.auth.token.get('inboxReadCompanyId', '') == companyId
+        && request.auth.token.get('inboxReadMessageId', '') == resource.metadata.get('messageId', '')
+        && request.auth.token.get('inboxReadPath', '') == 'companies/' + companyId + '/users/' + userId + '/inbox-attachments/' + fileName
+        && request.auth.token.get('inboxReadUntil', 0) > request.time.toMillis()
+        && request.time < resource.timeCreated + duration.value(120, 'd')
+        && companyCodeActive(companyId)
+        && (activePlatformSupport() || (
+          request.auth.uid != 'platform-support-francielton'
+          && firestore.get(userPath(companyId, request.auth.uid)).data.get('terminationDate', '') == ''
+        ));
+    }
+
     function businessFileType() {
       return request.resource.contentType is string && (
         request.resource.contentType.matches('image/.*')
@@ -231,8 +245,7 @@ service firebase.storage {
       allow read: if (!companyId.matches('demo-[a-f0-9-]{36}') || demoStorageActive(companyId))
         && ((folder == 'documents' && canReadDocument(companyId))
         || (folder == 'attachments' && canReadAttachment(companyId,userId,fileName))
-        || (folder == 'inbox-attachments' && request.time < resource.timeCreated + duration.value(120, 'd')
-          && canReadAttachment(companyId,userId,fileName))
+        || (folder == 'inbox-attachments' && authorizedInboxRead(companyId,userId,fileName))
         || (folder in ['avatars', 'images', 'whistleblowing-poster']
           && (activeEmployee(companyId) || activePlatformSupport())));
 

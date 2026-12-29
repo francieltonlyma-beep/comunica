@@ -33,6 +33,7 @@ import {accessPlatformDemo, assertDemoSession, expirePlatformDemoLink, isPlatfor
 import {maintainPlatformRecord} from './platformRecordMaintenance';
 import {getPlatformCompanyHealth} from './platformCompanyHealth';
 import {refreshPlatformStorageInventory} from './platformStorageInventory';
+import {resolveInboxAttachment} from './inboxAttachmentRead';
 import {submitSalesLead} from './salesLeads';
 import {saveCoverageSettings} from './scheduleCoverage';
 import {isServiceOpeningMessage, isServiceRequestRecipient, canSeeSectorPost, notificationEnabled, notificationTab} from './notificationPreferences.mjs';
@@ -778,6 +779,47 @@ export const authorizeActivityAttachmentRead = onCall({invoker: 'public', maxIns
     activityReadId: activityId, activityReadPath: storagePath, activityReadPrivileged: administrator, activityReadUntil: Date.now() + 120_000,
   });
   return {token, storagePath, name: String(attachment.name || 'anexo')};
+});
+
+// Verify membership and the exact message record on the server. Storage rules
+// independently check the current company/profile and the object's 120-day age.
+export const authorizeInboxAttachmentRead = onCall({invoker: 'public', maxInstances: 5}, async request => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Entre novamente para acessar o anexo.');
+  const {uid, token: claims} = request.auth;
+  const storagePath = String(request.data?.storagePath || '');
+  const match = /^companies\/([a-zA-Z0-9_-]+)\/users\/([a-zA-Z0-9_-]+)\/inbox-attachments\/[a-zA-Z0-9._-]{1,220}$/.exec(storagePath);
+  const messageId = String(request.data?.messageId || '');
+  if (!match || !/^msg-[a-zA-Z0-9_-]+$/.test(messageId) || messageId.length > 200) {
+    throw new HttpsError('invalid-argument', 'Anexo de conversa inválido.');
+  }
+  const companyId = match[1];
+  const support = uid === SUPPORT_UID;
+  if (!support && (claims.isDeveloper === true || claims.companyId !== companyId)) {
+    throw new HttpsError('permission-denied', 'Acesso à empresa não autorizado.');
+  }
+  const database = getFirestore();
+  const base = 'artifacts/comunica-salvador/public/data/companies/' + companyId;
+  const [company, profile, message] = await Promise.all([
+    database.doc(base).get(),
+    database.doc(support ? '_platformSupport/' + uid : base + '/users/' + uid).get(),
+    database.doc(base + '/messages/' + messageId).get(),
+  ]);
+  const profileData = profile.data();
+  const profileActive = support
+    ? profileData?.enabled === true && profileData?.appId === 'comunica-salvador'
+    : profile.exists && !profileData?.terminationDate && profileData?.isDeveloper !== true;
+  const now = Date.now();
+  const attachment = resolveInboxAttachment(message.data(), uid, support, storagePath, now);
+  if (!company.exists || company.data()?.codeBlocked === true ||
+      Number(company.data()?.demoExpiresAt || Number.MAX_SAFE_INTEGER) <= now ||
+      !profileActive || !attachment) {
+    throw new HttpsError('permission-denied', 'Anexo indisponível ou sem autorização.');
+  }
+  const token = await getAuth().createCustomToken(uid, {
+    inboxReadCompanyId: companyId, inboxReadMessageId: messageId,
+    inboxReadPath: storagePath, inboxReadUntil: now + 60_000,
+  });
+  return {token, storagePath, name: attachment.name};
 });
 
 export const saveEmployeeIdentifiers = onCall({invoker: 'public'}, async request => {

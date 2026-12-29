@@ -10,7 +10,8 @@ const functionsSource = readFileSync(new URL('../functions/src/index.ts', import
 test('uploads carry owner and record identifiers used by storage authorization', () => {
   assert.match(appSource, /customMetadata = Object\.fromEntries\(Object\.entries\(\{ ownerUid: uploader\.uid, \.\.\.accessMetadata \}\)/);
   assert.match(appSource, /uploadFileToStorage\([\s\S]{0,160}file,[\s\S]{0,80}'documents',[\s\S]{0,80}\{ documentId \}/);
-  assert.match(appSource, /uploadFileToStorage\(file, 'attachments', \{ messageId, threadId: attachmentThreadId \}\)/);
+  assert.match(appSource, /uploadFileToStorage\(file, 'inbox-attachments', \{ messageId, threadId \}\)/);
+  assert.match(storageRules, /resource\.metadata\.get\('messageId', ''\) == request\.auth\.token\.get\('uploadMessageId', ''\)/);
   assert.match(storageRules, /resource\.metadata\.get\('documentId'/);
   assert.match(storageRules, /resource\.metadata\.get\('messageId'/);
   assert.match(storageRules, /uploadCompanyId/);
@@ -29,7 +30,11 @@ test('restricted files are downloaded through authenticated storage reads', () =
   assert.match(appSource, /const fileRef = ref\(storage, file\.storagePath \|\| fileUrl\)/);
   assert.match(appSource, /getBlob\(fileRef\)/);
   assert.match(appSource, /handleDownload\(item\.file, item\.file\?\.name\)/);
-  assert.match(appSource, /handleDownload\(msg\.attachment, msg\.attachment\.name\)/);
+  assert.match(appSource, /inboxMessageAttachments\(msg\)\.map\(\(file, index\)/);
+  assert.match(appSource, /handleDownload\(file, file\.name\)/);
+  assert.match(appSource, /httpsCallable\(functionsClient, 'authorizeInboxAttachmentRead'\)/);
+  assert.match(appSource, /await getBlob\(ref\(getStorage\(temporaryApp\), storagePath\)\)/);
+  assert.match(storageRules, /request\.auth\.token\.get\('inboxReadUntil', 0\) > request\.time\.toMillis\(\)/);
 });
 
 test('mobile attachments separate preview from direct downloads', () => {
@@ -37,7 +42,7 @@ test('mobile attachments separate preview from direct downloads', () => {
   assert.match(appSource, /isMobileBrowser && \(isNativeContainer \|\| expectsInlinePreview\)/);
   assert.match(appSource, /const authenticatedUrl = await waitForFileAccess\(getDownloadURL\(fileRef\)\)/);
   assert.match(appSource, /previewWindow\.location\.href = authenticatedUrl/);
-  assert.match(appSource, /const blob = await waitForFileAccess\(getBlob\(fileRef\)\)/);
+  assert.match(appSource, /const blob = await waitForFileAccess\(isRetainedInboxFile \? readRetainedInboxBlob\(file\) : getBlob\(fileRef\)\)/);
   assert.match(appSource, /link\.download = fileName/);
   assert.doesNotMatch(appSource, /window\.location\.assign\(authenticatedUrl\)/);
 });
@@ -47,7 +52,8 @@ test('file access has a timeout and closes the temporary preview on errors', () 
   assert.match(appSource, /if \(previewWindow && !previewWindow\.closed\) previewWindow\.close\(\)/);
 });
 test('Firebase download URLs open directly during the original click', () => {
-  assert.match(appSource, /const hasDirectFirebaseUrl = \/\^https:/);
+  assert.match(appSource, /const hasDirectFirebaseUrl = !isRetainedInboxFile && \/\^https:/);
+  assert.match(appSource, /if \(!isRetainedInboxFile && isMobileBrowser && \(isNativeContainer \|\| expectsInlinePreview\)\)/);
   assert.match(appSource, /const directWindow = window\.open\(fileUrl, '_blank'\)/);
   assert.match(appSource, /directLink\.href = fileUrl/);
   assert.doesNotMatch(appSource, /const isLegacyTokenUrl/);

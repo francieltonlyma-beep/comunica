@@ -19,3 +19,15 @@ test('inventory classifies companies, modules and unknown files',()=>{
  assert.deepEqual(storageClassification('companies/company-a/users/e/attachments/file',{purchaseId:'p1'}),{companyId:'company-a',module:'Compras'});
  assert.deepEqual(storageClassification('other/file'),{companyId:'',module:'Outros arquivos'});
 });
+
+const {resolveInboxAttachment} = require('../lib/inboxAttachmentRead');
+test('inbox authorization checks participant, exact stored path and expiry', () => {
+  const item = {name:'anexo.txt',storagePath:inbox,expiresAt:now+1000};
+  const message = {participants:['sender','recipient'],senderId:'sender',attachments:[item]};
+  assert.deepEqual(resolveInboxAttachment(message,'recipient',false,inbox,now),{name:'anexo.txt'});
+  assert.equal(resolveInboxAttachment(message,'unrelated',false,inbox,now),null);
+  assert.equal(resolveInboxAttachment(message,'recipient',false,inbox+'-other',now),null);
+  assert.equal(resolveInboxAttachment(message,'recipient',false,inbox,now+1000),null);
+  assert.equal(resolveInboxAttachment(undefined,'recipient',false,inbox,now),null);
+  assert.deepEqual(resolveInboxAttachment(message,'support',true,inbox,now),{name:'anexo.txt'});
+});

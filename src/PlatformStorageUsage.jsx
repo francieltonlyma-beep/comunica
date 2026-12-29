@@ -1,5 +1,3 @@
-import React from 'react';
-
 const formatBytes = value => {
   const bytes = Number(value || 0);
   if (bytes < 1024) return `${bytes} B`;
