@@ -832,8 +832,9 @@ const handleDownload = async (fileOrUrl, fallbackName = "anexo") => {
 };
   const [departmentsList, setDepartmentsList] = useState(INITIAL_DEPARTMENTS);
   const [usersList, setUsersList] = useState(INITIAL_USERS);
-  const employeesList = useCompanyEmployees(usersList);
-  const messageContacts = withPlatformSupport(usersList);
+  const employeeRecords = useCompanyEmployees(usersList);
+  const employeesList = useMemo(() => employeeRecords.filter(user => !user.terminationDate), [employeeRecords]);
+  const messageContacts = withPlatformSupport(usersList.filter(user => !user.terminationDate && user.isEmployee !== false));
   const [supportRequests, setSupportRequests] = useState({});
   const [supportLoadError, setSupportLoadError] = useState(false);
   const [supportTicketSearch, setSupportTicketSearch] = useState('');
@@ -3025,7 +3026,7 @@ const getStatusEmTempoReal = (colaborador) => {
   const saveDoc = async (colName, docId, data) => {
     const controlledCollections = ['announcements', 'posts', 'documents', 'polls', 'productivity', 'events', 'absences', 'presence', 'schedules', 'vacancies', 'careerVacancyLibrary', 'departments', 'roles', 'activities', 'activityTemplates'];
     const accessUser = typeof currentUser === 'undefined' ? null : currentUser;
-    const accessProfile = typeof effectiveAccessProfile === 'undefined' ? { canEdit: true, canManageCalendar: true } : effectiveAccessProfile;
+    const accessProfile = colName === 'schedules' && typeof scheduleAccessProfile !== 'undefined' ? scheduleAccessProfile : typeof effectiveAccessProfile === 'undefined' ? { canEdit: true, canManageCalendar: true } : effectiveAccessProfile;
     if (accessUser && !accessUser.isAdmin && !accessUser.isDeveloper && controlledCollections.includes(colName) && accessProfile.canEdit === false) {
       triggerNotification('Seu perfil possui acesso apenas para consulta nesta área.', 'error');
       return false;
@@ -3131,7 +3132,7 @@ const getStatusEmTempoReal = (colaborador) => {
   const updateDocField = async (colName, docId, data) => {
     const controlledCollections = ['announcements', 'posts', 'documents', 'polls', 'productivity', 'events', 'absences', 'presence', 'schedules', 'vacancies', 'careerVacancyLibrary', 'departments', 'roles', 'activities', 'activityTemplates'];
     const accessUser = typeof currentUser === 'undefined' ? null : currentUser;
-    const accessProfile = typeof effectiveAccessProfile === 'undefined' ? { canEdit: true, canManageCalendar: true } : effectiveAccessProfile;
+    const accessProfile = colName === 'schedules' && typeof scheduleAccessProfile !== 'undefined' ? scheduleAccessProfile : typeof effectiveAccessProfile === 'undefined' ? { canEdit: true, canManageCalendar: true } : effectiveAccessProfile;
     if (accessUser && !accessUser.isAdmin && !accessUser.isDeveloper && controlledCollections.includes(colName) && accessProfile.canEdit === false) {
       triggerNotification('Seu perfil possui acesso apenas para consulta nesta área.', 'error');
       return false;
@@ -3180,7 +3181,7 @@ const getStatusEmTempoReal = (colaborador) => {
   const removeDoc = async (colName, docId) => {
     const controlledCollections = ['announcements', 'posts', 'documents', 'polls', 'productivity', 'events', 'absences', 'presence', 'schedules', 'vacancies', 'careerVacancyLibrary', 'departments', 'roles', 'activities', 'activityTemplates'];
     const accessUser = typeof currentUser === 'undefined' ? null : currentUser;
-    const accessProfile = typeof effectiveAccessProfile === 'undefined' ? { canEdit: true, canManageCalendar: true } : effectiveAccessProfile;
+    const accessProfile = colName === 'schedules' && typeof scheduleAccessProfile !== 'undefined' ? scheduleAccessProfile : typeof effectiveAccessProfile === 'undefined' ? { canEdit: true, canManageCalendar: true } : effectiveAccessProfile;
     if (accessUser && !accessUser.isAdmin && !accessUser.isDeveloper && controlledCollections.includes(colName) && accessProfile.canEdit === false) {
       triggerNotification('Seu perfil possui acesso apenas para consulta nesta área.', 'error');
       return false;
@@ -5405,8 +5406,8 @@ const submitPresence = async (e) => {
     bulkScheduleSaveInFlight.current = true;
     setIsSavingBulkSchedule(true);
     try {
-      if (!isScheduleManager) {
-        triggerNotification('Apenas gestores podem alterar escalas em lote.', 'error');
+      if (!isScheduleManager || (!currentUser.isAdmin && !currentUser.isDeveloper && (scheduleAccessProfile.canEdit === false || scheduleAccessProfile.canManageCalendar === false))) {
+        triggerNotification('Seu perfil não tem permissão para alterar escalas em lote.', 'error');
         return;
       }
       if (!markings && form.endDate < form.startDate) {
@@ -8342,7 +8343,7 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
   const manageEmployment = activeTab === 'management' && canUsePersonnel;
   const employment = usePersonnelRows(dbUser ? db : null, activeCompany?.id, manageEmployment ? 'hrCases' : '', 'employment', dbUser?.uid);
   const employeeStatusDay = usePersonnelDay(activeTab === 'management');
-  const activeEmployees = activeHeadcount(employeesList, employment.rows, employeeStatusDay);
+  const activeEmployees = activeHeadcount(employeeRecords, employment.rows, employeeStatusDay);
   const activeEmployeeIds = new Set(activeEmployees.map(employee => employee.id));
   const sectorCounts = departmentsList.map(department => ({ ...department, count: employeesList.filter(employee => getUserDepts(employee).includes(department.id)).length }));
   const activeSectorCounts = departmentsList.map(department => ({ ...department, count: activeEmployees.filter(employee => getUserDepts(employee).includes(department.id)).length }));
@@ -8372,7 +8373,7 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
     first: ['Primeiro acesso pendente', user => activeEmployeeIds.has(user.id) && !employeeAccessMillis(user.lastLoginAt)],
     incomplete: ['Cadastro sem cargo ou setor', user => activeEmployeeIds.has(user.id) && (!user.role || !getUserDepts(user).length)],
   };
-  const filteredEmployees = employeesList.filter(u => {
+  const filteredEmployees = employeeRecords.filter(u => {
     const matchText = normalizedText(u.name).includes(normalizedText(empSearchText));
     const matchSector = empSectorFilter === 'Todos' || getUserDepts(u).includes(empSectorFilter);
     const matchRole = empRoleFilter === 'Todos' || u.role === empRoleFilter;
@@ -8637,7 +8638,9 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
       notes: existing?.notes || '',
     }));
   };
-  const scheduleAccessProfile = accessProfileForUser(scheduleUser);
+  const scheduleAccessProfile = { ...accessProfileForUser(scheduleUser),
+    ...(scheduleUser?.permissions?.canManageCalendar === true ? { canEdit: true } : {}),
+  };
   const canConfigureScheduleRules = Boolean(currentUser?.isAdmin || currentUser?.isDeveloper || (isManager && effectiveAccessProfile.canManageScheduleRules !== false));
   const canManageActivities = Boolean(currentUser?.isAdmin || currentUser?.isDeveloper || (effectiveAccessProfile.canEdit !== false && effectiveAccessProfile.canManageActivities !== false));
   const canEditMessageActivity = message => canEditServiceActivity(currentUser, normalizeMessageActivity(message?.activity), message, canManageActivities);
@@ -11982,7 +11985,7 @@ const notificationsToShow = [...notificationItems]
                 employeeAttention={employeeAttention}
                 employeeStatusDay={employeeStatusDay}
                 employeeViews={employeeViews}
-                employeesList={employeesList}
+                employeesList={employeeRecords}
                 employment={employment}
                 filteredEmployees={filteredEmployees}
                 getUserDepts={getUserDepts}

@@ -52,6 +52,7 @@ export async function removeEmployeeAccess(database: Firestore, appId: string, c
     if (!companyOpen(companyDoc.data()) || !allowed) throw new Error('Not authorized');
     if (prior.exists) {
       if ((await transaction.get(users.doc(targetId))).exists) throw new Error('Conflicting identity');
+      transaction.delete(company.collection('userDirectory').doc(targetId));
       return {presenceRemoved: 0, managerLinksRemoved: 0, alreadyOffboarded: true};
     }
     const [userSnapshots, presenceSnapshots, departmentSnapshots] = await Promise.all([

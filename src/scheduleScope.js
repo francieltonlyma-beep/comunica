@@ -7,7 +7,7 @@ export function schedulePublicationDepartments(user) {
 
 export function scheduleDepartmentScope(user, getDepartments) {
   const delegated = schedulePublicationDepartments(user);
-  const canEdit = user?.permissions?.canEdit !== false && user?.permissions?.canManageCalendar !== false;
+  const canEdit = user?.permissions?.canManageCalendar !== false && (user?.permissions?.canManageCalendar === true || user?.permissions?.canEdit !== false);
   return delegated.length && canEdit ? delegated : ids(getDepartments(user));
 }
 

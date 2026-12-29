@@ -58,6 +58,18 @@ try {
   batch.set(schedule(manager, 'sales-new'), { dept: 'sales', userId: 'employee' });
   await assertSucceeds(batch.commit());
   await assertFails(publish(manager, 'outside-scope', 'other'));
+  // A calendar-specific grant is independent of general editing, but stays sector-scoped.
+  await assertSucceeds(updateDoc(profile(auth('admin'), 'manager'), { 'permissions.canEdit': false, 'permissions.canManageCalendar': true }));
+  await assertSucceeds(publish(manager, 'calendar-only', 'sales'));
+  await assertSucceeds(updateDoc(schedule(manager, 'calendar-only'), { status: 'Folga' }));
+  await assertSucceeds(list(manager, ['sales']));
+  await assertFails(recordPresence(manager, 'employee', 'sales'));
+  await assertSucceeds(updateDoc(profile(auth('admin'), 'manager'), { 'permissions.canManageCalendar': false }));
+  await assertFails(publish(manager, 'calendar-revoked', 'sales'));
+  await assertSucceeds(updateDoc(profile(auth('admin'), 'manager'), { 'permissions.canManageCalendar': true }));
+  await assertFails(publish(manager, 'calendar-only-outside', 'other'));
+  await assertFails(publish(auth('manager', 'another-tenant'), 'calendar-only-cross-tenant', 'sales'));
+  await assertSucceeds(updateDoc(profile(auth('admin'), 'manager'), { 'permissions.canEdit': true }));
   await assertFails(updateDoc(schedule(manager, 'other-location'), { dept: 'sales' }));
   await assertFails(list(manager, ['sales', 'other']));
   await assertFails(publish(auth('manager', 'another-tenant'), 'wrong-company', 'sales'));
