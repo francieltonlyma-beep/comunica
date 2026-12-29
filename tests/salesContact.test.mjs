@@ -42,3 +42,21 @@ test('support receives leads and can contact or classify them', () => {
   assert.match(app, /supportLead/);
   assert.match(serviceWorker, /sales_lead/);
 });
+
+test('public commercial entry points prioritize Instagram and retain alternative contact', () => {
+  const demonstration = fs.readFileSync(new URL('../public/demonstracao.html', import.meta.url), 'utf8');
+  const tools = fs.readFileSync(new URL('../src/FreeTools.jsx', import.meta.url), 'utf8');
+  for (const page of [showcase, demonstration, tools]) {
+    assert.match(page, /href="https:\/\/ig\.me\/m\/comunica\.info\.web" target="_blank" rel="noopener noreferrer"/);
+    assert.match(page, /Solicitar demonstração pelo Instagram/);
+  }
+  for (const page of [showcase, demonstration]) {
+    assert.match(page, /href="https:\/\/www\.instagram\.com\/comunica\.info\.web\/" target="_blank" rel="noopener noreferrer"/);
+    assert.match(page, /href="https:\/\/wa\.me\//);
+    assert.ok(page.indexOf('https://ig.me/m/') < page.indexOf('https://wa.me/'));
+  }
+  assert.match(demonstration, /href="\/#fale-conosco"/);
+  assert.match(tools, /href="\/#fale-conosco"/);
+  assert.match(showcase, /<form onSubmit=\{submit\}/);
+  assert.match(showcase, /await onSubmit\(form\)/);
+});
