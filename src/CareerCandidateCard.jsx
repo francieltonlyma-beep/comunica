@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { candidateWhatsAppUrl } from './careerContact.js';
 import CareerInterviewDetails from './CareerInterviewDetails.jsx';
 import CareerInterviewReview from './CareerInterviewReview.jsx';
 import { careerUpcomingInterview } from './careerInterview.js';
@@ -38,6 +39,7 @@ export default function CareerCandidateCard({
   const stageStartedAt = application.stageStart?.status === stage.id ? careerDateMs(application.stageStart.at) : 0;
   const hasStageDate = stageStartedAt > 0 && Number.isFinite(new Date(stageStartedAt).getTime());
   const fit = careerFitScore(application.fit?.percentage);
+  const whatsappUrl = expired ? null : candidateWhatsAppUrl(application.phone);
   const isRejected = stage.id === 'rejected';
   const endedEarly = isRejected || ['withdrawn', 'no_show'].includes(stage.id);
   const canAssess = Boolean(vacancy) && !endedEarly;
@@ -68,6 +70,9 @@ export default function CareerCandidateCard({
         {expired ? 'Retenção encerrada em' : 'Currículo disponível até'} {retentionLabel}{application.retentionExtendedCount ? ' · prazo prorrogado' : ''}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
+        {whatsappUrl && <a href={whatsappUrl} target="_blank" rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-900 hover:bg-emerald-100 focus-visible:outline-emerald-700"
+          aria-label={`Abrir WhatsApp de ${application.name} (${application.phone})`}>WhatsApp · {application.phone}</a>}
         {onOpenProfile && <button type="button" onClick={onOpenProfile} className={actionClass} aria-label={`Abrir perfil de ${application.name}`}>Abrir perfil</button>}
         <button type="button" onClick={onDownload} className="rounded-lg bg-blue-700 px-3 py-2 text-xs font-bold text-white">Baixar currículo</button>
         {onAdmission && stage.id === 'hired' && <button type="button" onClick={onAdmission} className={actionClass}>Preparar admissão</button>}
