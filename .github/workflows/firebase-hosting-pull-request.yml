@@ -25,7 +25,7 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - run: node --test tests/*.test.mjs
+      # The PR CI runs the full unit suite; preview retains its configured build.
       - run: npm run build
       - name: Validate production configuration before deploying
         if: vars.FIREBASE_DEPLOY_ENABLED == 'true'
