@@ -63,3 +63,9 @@ test('consultas de lojas com mais de 30 setores cobrem todos os setores autoriza
   const api = { query: (_collection, filter) => filter, where: (_field, _operator, values) => values };
   assert.deepEqual(scopedScheduleSources('schedules', { departmentIds }, api).flat(), departmentIds);
 });
+
+test('permissão específica de calendário mantém o escopo delegado sem liberar edição geral', () => {
+  const manager = { ...employees[0], scheduleDepartmentIds: ['sales'], permissions: { canEdit: false, canManageCalendar: true } };
+  assert.deepEqual(scheduleScopeForUser(manager, employees, departments, getDepartments).departmentIds, ['sales']);
+  assert.deepEqual(scheduleScopeForUser({ ...manager, permissions: { canEdit: false } }, employees, departments, getDepartments).departmentIds, ['plant']);
+});

@@ -12,24 +12,44 @@ const db = getFirestore();
 
 (async () => {
   const companies = await db.collection('artifacts/comunica-salvador/public/data/companies').listDocuments();
-  let created = 0, alreadyPresent = 0;
+  let created = 0, alreadyPresent = 0, removed = 0;
   for (const company of companies) {
     const users = await company.collection('users').get();
-    for (let start = 0; start < users.docs.length; start += 200) {
-      const batch = db.batch();
-      let pending = 0;
-      const entries = users.docs.slice(start, start + 200);
-      for (const user of entries) {
-        if (user.id === 'platform-support-francielton' || user.data().isDeveloper === true) continue;
-        const directory = company.collection('userDirectory').doc(user.id);
-        const previous = await directory.get();
-        if (previous.exists) { alreadyPresent++; continue; }
-        batch.create(directory, publicDirectoryProfile({id:user.id,...user.data()}));
-        pending++;
-      }
-      if (pending) { await batch.commit(); created += pending; }
+    const directoryCollection = company.collection('userDirectory');
+    const existingDirectory = await directoryCollection.get();
+    const userIds = new Set(users.docs.map(user => user.id));
+    for (const entry of existingDirectory.docs) {
+      if (userIds.has(entry.id)) continue;
+      // Recheck membership transactionally: an admission may have happened since the list was read.
+      const didRemove = await db.runTransaction(async transaction => {
+        const [profile, current] = await transaction.getAll(company.collection('users').doc(entry.id), entry.ref);
+        if (profile.exists || !current.exists) return false;
+        transaction.delete(entry.ref);
+        return true;
+      });
+      if (didRemove) removed++;
+    }
+    // Confirm the profile still exists when writing; never recreate a just-deleted employee.
+    for (let start = 0; start < users.docs.length; start += 20) {
+      const results = await Promise.all(users.docs.slice(start, start + 20).map(user =>
+        db.runTransaction(async transaction => {
+          const directory = directoryCollection.doc(user.id);
+          const [profile, previous] = await transaction.getAll(user.ref, directory);
+          if (!profile.exists) return 'skipped';
+          const data = profile.data();
+          if (user.id === 'platform-support-francielton' || data.isDeveloper === true) return 'skipped';
+          if (data.terminationDate || data.isEmployee === false) {
+            if (previous.exists && previous.data().isEmployee !== false) transaction.update(directory, {isEmployee:false});
+            return 'skipped';
+          }
+          if (previous.exists) return 'present';
+          transaction.create(directory, publicDirectoryProfile({id:user.id,...data}));
+          return 'created';
+        })));
+      created += results.filter(result => result === 'created').length;
+      alreadyPresent += results.filter(result => result === 'present').length;
     }
   }
-  console.log(`Diretório: ${created} criados, ${alreadyPresent} já existentes, ${companies.length} empresas.`);
+  console.log(`Diretório: ${created} criados, ${alreadyPresent} já existentes, ${removed} órfãos removidos, ${companies.length} empresas.`);
 })().catch(error => {console.error('Falha na preparação do diretório:', error); process.exitCode = 1;})
   .finally(() => db.terminate());

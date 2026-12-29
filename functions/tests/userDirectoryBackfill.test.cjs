@@ -14,6 +14,10 @@ test('migração cria diretório idempotente sem copiar dados privados', async (
   await company.set({name:'Empresa fictícia'});
   await company.collection('users').doc('u1').set({name:'Pessoa',role:'Operação',birthDate:'2000-11-08',
     emergencyPhone:'999999999',pushTokens:['segredo'],isAdmin:false});
+  await company.collection('users').doc('inactive').set({name:'Inativo',terminationDate:'2026-01-01'});
+  await company.collection('userDirectory').doc('inactive').set({id:'inactive',name:'Inativo'});
+  await company.collection('userDirectory').doc('former').set({id:'former', name:'Ex-colaborador'});
+  await company.collection('employeeHistoryDirectory').doc('former').set({id:'former', name:'Ex-colaborador'});
   for(let index=0;index<2;index++){
     const run=spawnSync(process.execPath,['scripts/backfill-user-directory.cjs'],{
       cwd:require('node:path').resolve(__dirname,'..'),encoding:'utf8',
@@ -22,5 +26,9 @@ test('migração cria diretório idempotente sem copiar dados privados', async (
   }
   const directory=(await company.collection('userDirectory').doc('u1').get()).data();
   assert.deepEqual(directory,{id:'u1',name:'Pessoa',role:'Operação',isAdmin:false,birthMonthDay:'11-08'});
+  assert.equal((await company.collection('userDirectory').doc('former').get()).exists,false);
+  assert.equal((await company.collection('userDirectory').doc('inactive').get()).data().isEmployee,false);
+  assert.equal((await company.collection('users').doc('inactive').get()).exists,true);
+  assert.equal((await company.collection('employeeHistoryDirectory').doc('former').get()).exists,true);
   await db.terminate(); await deleteApp(app);
 });
