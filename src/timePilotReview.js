@@ -29,7 +29,7 @@ export function pointVerificationLabel(row) {
 const minute = 60000;
 const at = (date, time = '00:00') => Date.parse(date + 'T' + time + ':00-03:00');
 const includesDate = (row, date) => (row.startDate || row.date) <= date && date <= (row.endDate || row.date || row.startDate);
-const effective = row => !row.superseded && (row.kind === 'punch' || row.status === 'approved');
+export const isEffectivePointMark = row => !row.superseded && (row.kind === 'punch' || row.status === 'approved');
 const orderedTypes = Object.keys(pointLabels);
 
 function plannedMarks(date, shift) {
@@ -74,9 +74,9 @@ function justifiedDuration(planned, periods, worked) {
 }
 
 function classifyRecords(records, planned) {
-  const used = new Set(records.filter(row => effective(row) && row.punchType).map(row => row.punchType));
+  const used = new Set(records.filter(row => isEffectivePointMark(row) && row.punchType).map(row => row.punchType));
   return records.map(row => {
-    if (row.punchType || !effective(row)) return row;
+    if (row.punchType || !isEffectivePointMark(row)) return row;
     const remaining = planned.filter(item => !used.has(item.type)).sort((a, b) => Math.abs(a.at - row.at) - Math.abs(b.at - row.at));
     const inferred = remaining[0]?.type;
     if (inferred && (remaining.length === 1 || Math.abs(remaining[0].at - row.at) < Math.abs(remaining[1].at - row.at))) {
@@ -141,8 +141,8 @@ export function buildPointDays({ month, today, now = at(today), rows, schedules,
     const currentStart = calendar.get(civil)?.planned[0]?.at;
     const limit = Math.min((priorEnd || 0) + 6 * 60 * minute, currentStart || Infinity);
     const afterMidnight = priorEnd >= at(civil) && row.at < limit;
-    const hasPriorExit = prior?.rows.some(item => effective(item) && item.punchType === 'exit');
-    const currentStarted = calendar.get(civil)?.rows.some(item => effective(item) && item.punchType === 'entry');
+    const hasPriorExit = prior?.rows.some(item => isEffectivePointMark(item) && item.punchType === 'exit');
+    const currentStarted = calendar.get(civil)?.rows.some(item => isEffectivePointMark(item) && item.punchType === 'entry');
     const explicit = row.workStart?.toDate();
     const date = explicit ? pointDay.format(explicit) : afterMidnight && !hasPriorExit && !currentStarted && row.punchType !== 'entry' ? previous : civil;
     calendar.get(date)?.rows.push(row);
@@ -187,7 +187,7 @@ export function buildPointDays({ month, today, now = at(today), rows, schedules,
     const holiday = holidayDates.has(date) || dayShifts.some(row => row.status === 'Feriado');
     if (!holiday && !dayShifts.length && !attendance.length && !data.rows.length) continue;
     const records = classifyRecords(data.rows, planned);
-    const marks = records.filter(effective);
+    const marks = records.filter(isEffectivePointMark);
     const pending = records.filter(row => row.kind === 'adjustment' && row.status === 'pending').length;
     const contingencyPending = records.filter(row => row.verification === 'contingency' && !row.contingencyReview).length;
     const { intervals, inconsistent, open } = workedPeriods(marks);

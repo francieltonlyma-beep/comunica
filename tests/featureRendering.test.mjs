@@ -62,3 +62,40 @@ test('real lazy views render without a Firebase session using fictional inputs',
     await server.close();
   }
 });
+
+test('apuração mensal mantém originais, separa ajustes efetivos e sinaliza feriados', async () => {
+  const server = await createServer({
+    configFile: false, plugins: [react()], server: { middlewareMode: true, watch: null }, appType: 'custom',
+  });
+  try {
+    const { default: PointMonthlyReview } = await server.ssrLoadModule('/src/PointMonthlyReview.jsx');
+    const date = '2026-12-25';
+    const mark = (id, time, kind, status, superseded) => ({
+      id, kind, status, superseded, punchType: 'entry', at: Date.parse(date + 'T' + time + ':00-03:00'),
+    });
+    const entry = {
+      date, holiday: true, planned: [], shifts: [], past: true, issues: [], review: { flags: [] },
+      records: [
+        mark('original', '08:05', 'punch', '', true),
+        mark('approved', '08:00', 'adjustment', 'approved', false),
+        mark('pending', '08:33', 'adjustment', 'pending', false),
+        mark('historical', '08:22', 'adjustment', 'approved', true),
+      ],
+      pending: 1, plannedMinutes: 0, worked: 0, justified: 0, balance: 0, differenceReady: false,
+    };
+    const html = await renderAsync(createElement(PointMonthlyReview, {
+      days: [entry], month: '2026-12', today: '2026-12-26', complete: true, showEmpty: true, renderDetails: () => null,
+    }));
+    assert.match(html, /Feriado/);
+    assert.match(html, /Sem carga prevista/);
+    assert.match(html, /Original substituída/);
+    assert.match(html, /08:05/);
+    assert.match(html, /08:00/);
+    assert.doesNotMatch(html, /08:33|08:22/);
+    assert.match(html, /ajuste\(s\) pendente\(s\)/);
+    assert.match(html, /Sem jornada publicada ou registros/);
+    assert.match(html, /aria-expanded="false"/);
+  } finally {
+    await server.close();
+  }
+});
