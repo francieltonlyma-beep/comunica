@@ -50,7 +50,7 @@ export default function FreeTools(){
           return <label className="grid gap-1 text-sm" key={name}>{name}<Input type={type===4?undefined:'number'} step="any" className="w-full rounded-lg border border-slate-300 p-3" value={data[type][i]} onChange={event=>setData(data.map((row,k)=>k!==type?row:row.map((v,j)=>i===j?event.target.value:v)))}/></label>
         })}</div>
         <div aria-live="polite" className="rounded-xl bg-cyan-50 p-4 text-cyan-950"><Result type={type} values={data[type]}/></div>
-        <div className="mt-5 flex flex-wrap gap-4 print:hidden"><button className="font-bold text-blue-800" onClick={()=>window.print()}>Imprimir ou salvar PDF</button><a href="/#fale-conosco" className="rounded-lg bg-blue-800 px-4 py-2 text-white">Solicitar demonstração</a></div>
+        <div className="mt-5 flex flex-wrap gap-4 print:hidden"><button className="font-bold text-blue-800" onClick={()=>window.print()}>Imprimir ou salvar PDF</button><a href="https://ig.me/m/comunica.info.web" target="_blank" rel="noopener noreferrer" className="rounded-lg bg-blue-800 px-4 py-2 text-white">Solicitar demonstração pelo Instagram</a><a href="/#fale-conosco" className="self-center text-sm font-bold text-blue-800 underline">Outras formas de contato</a></div>
       </section>
     </div>
   </main>
