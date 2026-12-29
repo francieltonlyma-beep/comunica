@@ -630,17 +630,17 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data.get('scheduleDepartmentIds', []);
     }
     function delegatedSchedulePublisher(app, company) {
-      return member(company) && schedulePublicationDepartments(app, company).size() > 0
-        && canManageCalendar(app, company) && (canEdit(app, company)
-          || get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data.get('permissions', {}).get('canManageCalendar', false) == true);
+      let profile = get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data;
+      let permissions = profile.get('permissions', {});
+      return member(company) && profile.get('scheduleDepartmentIds', []).size() > 0
+        && (profile.get('isAdmin', false) == true || permissions.get('canManageCalendar', permissions.get('canEdit', true)) == true);
     }
     function memberCanWriteSchedules(app, company, departments) {
       let profile = get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data;
       let permissions = profile.get('permissions', {});
       let delegated = profile.get('scheduleDepartmentIds', []);
       return profile.get('isAdmin', false) == true || (
-        permissions.get('canManageCalendar', true) == true
-        && (permissions.get('canEdit', true) == true || permissions.get('canManageCalendar', false) == true)
+        permissions.get('canManageCalendar', permissions.get('canEdit', true)) == true
         && !('' in departments) && (delegated.size() > 0 ? departments.hasOnly(delegated)
           : schedulePlanningRole(profile.get('role', '')) && departments.hasOnly(
             profile.get('depts', []).concat(profile.get('departments', []))
