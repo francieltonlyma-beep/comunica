@@ -603,56 +603,56 @@ service cloud.firestore {
       return manages(app, company) || (member(company)
         && get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data.get('role', '').lower().matches('.*(encarregado.*produ|produ.*encarregado).*'));
     }
+    function scheduleActor(app, company) {
+      return get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data;
+    }
+    function scheduleProfileDepartments(profile) {
+      return profile.get('depts', []).concat(profile.get('departments', [])).concat([profile.get('dept', ''), profile.get('department', '')]);
+    }
     function scheduleManagerRole(role) { return role.lower().matches('.*(coordenador|encarregado|supervis|diretor|gestor|gest[aã]o|rh).*'); }
     function schedulePlanningRole(role) {
-      return scheduleManagerRole(role) || role.lower().matches('.*gerente.*');
+      return role.lower().matches('.*(coordenador|encarregado|supervis|diretor|gestor|gest[aã]o|rh|gerente).*');
     }
     function schedulePlanningManager(app, company) {
-      let role = get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data.get('role', '');
+      let role = scheduleActor(app, company).get('role', '');
       return manages(app, company) || (member(company) && schedulePlanningRole(role));
     }
     function scheduleManager(app, company) {
-      let role = get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data.get('role', '');
+      let role = scheduleActor(app, company).get('role', '');
       return manages(app, company) || (member(company) && scheduleManagerRole(role));
     }
     function scheduleDepartmentForMember(app, company, data) {
-      let profile = get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data;
+      let profile = scheduleActor(app, company);
       let department = data.get('dept', '');
-      return profile.get('isAdmin', false) == true || (department != '' && (
-        department == profile.get('dept', '') || department == profile.get('department', '')
-        || department in profile.get('depts', []) || department in profile.get('departments', [])
-      ));
+      return profile.get('isAdmin', false) == true || employeeHasDepartment(profile, department);
     }
     function scheduleDepartmentInScope(app, company, data) {
       return support() || (member(company) && scheduleDepartmentForMember(app, company, data));
     }
     function schedulePublicationDepartments(app, company) {
-      return get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data.get('scheduleDepartmentIds', []);
+      return scheduleActor(app, company).get('scheduleDepartmentIds', []);
     }
     function delegatedSchedulePublisher(app, company) {
-      let profile = get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data;
-      let permissions = profile.get('permissions', {});
-      return member(company) && profile.get('scheduleDepartmentIds', []).size() > 0
-        && (profile.get('isAdmin', false) == true || permissions.get('canManageCalendar', permissions.get('canEdit', true)) == true);
+      return member(company) && schedulePublicationDepartments(app, company).size() > 0
+        && memberCanWriteSchedules(app, company, []);
     }
     function memberCanWriteSchedules(app, company, departments) {
-      let profile = get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data;
+      let profile = scheduleActor(app, company);
       let permissions = profile.get('permissions', {});
       let delegated = profile.get('scheduleDepartmentIds', []);
       return profile.get('isAdmin', false) == true || (
         permissions.get('canManageCalendar', permissions.get('canEdit', true)) == true
         && !('' in departments) && (delegated.size() > 0 ? departments.hasOnly(delegated)
           : schedulePlanningRole(profile.get('role', '')) && departments.hasOnly(
-            profile.get('depts', []).concat(profile.get('departments', []))
-              .concat([profile.get('dept', ''), profile.get('department', '')]))));
+            scheduleProfileDepartments(profile))));
     }
     function canWriteSchedules(app, company, departments) {
       return support() || (member(company) && memberCanWriteSchedules(app, company, departments));
     }
     function scheduleDraftInScope(app, company, data) {
-      let profile = get(/databases/$(database)/documents/artifacts/$(app)/public/data/companies/$(company)/users/$(request.auth.uid)).data;
+      let profile = scheduleActor(app, company);
       let delegated = profile.get('scheduleDepartmentIds', []);
-      let allowed = delegated.size() > 0 ? delegated : profile.get('depts', []).concat(profile.get('departments', [])).concat([profile.get('dept', ''), profile.get('department', '')]);
+      let allowed = delegated.size() > 0 ? delegated : scheduleProfileDepartments(profile);
       return manages(app, company) || (member(company) && data.get('departmentIds', []).size() > 0 && data.get('departmentIds', []).hasOnly(allowed));
     }
     function validScheduleDraft(data) {
