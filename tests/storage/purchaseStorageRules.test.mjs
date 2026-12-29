@@ -73,6 +73,32 @@ try {
   await assertSucceeds(getBytes(activityReader('replacement')));
   console.log('PASS: anexo da atividade verifica arquivo, prazo e envolvimento atual do colaborador.');
 
+  // The inbox has its own path, a message-bound upload claim and a smaller limit.
+  const inboxId = 'msg-inbox-test';
+  const inboxName = 'inbox-test.txt';
+  const inboxPath = `companies/${companyId}/users/${userId}/inbox-attachments/${inboxName}`;
+  await env.withSecurityRulesDisabled(async context => {
+    const db = context.firestore();
+    const base = `artifacts/comunica-salvador/public/data/companies/${companyId}`;
+    await setDoc(doc(db, `${base}/users/recipient`), {isAdmin:false});
+    await setDoc(doc(db, `${base}/users/unrelated`), {isAdmin:false});
+    await setDoc(doc(db, `${base}/messages/${inboxId}`), {senderId:userId, participants:[userId,'recipient']});
+  });
+  const inboxClaims = {companyId, uploadAuthorized:true, uploadCompanyId:companyId, uploadFolder:'inbox-attachments',
+    uploadFileName:inboxName, uploadSize:3, uploadContentType:'text/plain', uploadMessageId:inboxId};
+  const inboxUploader = env.authenticatedContext(userId,inboxClaims);
+  const inboxMetadata = {contentType:'text/plain',customMetadata:{ownerUid:userId,messageId:inboxId}};
+  await assertFails(uploadBytes(ref(inboxUploader.storage(bucket), inboxPath),new Uint8Array(3),
+    {...inboxMetadata,customMetadata:{ownerUid:userId,messageId:'msg-other'}}));
+  await assertSucceeds(uploadBytes(ref(inboxUploader.storage(bucket), inboxPath),new Uint8Array(3),inboxMetadata));
+  await assertSucceeds(getBytes(ref(env.authenticatedContext('recipient',{companyId}).storage(bucket),inboxPath)));
+  await assertFails(getBytes(ref(env.authenticatedContext('unrelated',{companyId}).storage(bucket),inboxPath)));
+  const oversizedName = 'oversized.txt';
+  const oversized = env.authenticatedContext(userId,{...inboxClaims,uploadFileName:oversizedName,uploadSize:5*1024*1024+1});
+  await assertFails(uploadBytes(ref(oversized.storage(bucket),`companies/${companyId}/users/${userId}/inbox-attachments/${oversizedName}`),
+    new Uint8Array(5*1024*1024+1),inboxMetadata));
+  console.log('PASS: limites e autorização de anexos da caixa de entrada');
+
   await env.withSecurityRulesDisabled(async context => {
     await deleteDoc(doc(context.firestore(), `artifacts/comunica-salvador/public/data/companies/${companyId}/users/${userId}`));
   });

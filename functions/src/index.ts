@@ -32,6 +32,7 @@ import {managePlatformLab} from './platformLab';
 import {accessPlatformDemo, assertDemoSession, expirePlatformDemoLink, isPlatformDemoCompany} from './platformDemo';
 import {maintainPlatformRecord} from './platformRecordMaintenance';
 import {getPlatformCompanyHealth} from './platformCompanyHealth';
+import {refreshPlatformStorageInventory} from './platformStorageInventory';
 import {submitSalesLead} from './salesLeads';
 import {saveCoverageSettings} from './scheduleCoverage';
 import {isServiceOpeningMessage, isServiceRequestRecipient, canSeeSectorPost, notificationEnabled, notificationTab} from './notificationPreferences.mjs';
@@ -169,6 +170,10 @@ export const expirePlatformDemo = onSchedule({schedule: 'every 10 minutes', maxI
 export const platformRecordMaintenance = onCall({invoker: 'public', maxInstances: 1}, async request =>
   maintainPlatformRecord(getFirestore(), request.auth, request.data || {}));
 
+export const platformStorageInventory = onSchedule({schedule: '15 3 * * *', timeZone: 'America/Sao_Paulo', maxInstances: 1, timeoutSeconds: 540}, async () => {
+  await refreshPlatformStorageInventory();
+});
+
 export const platformCompanyHealth = onCall({invoker: 'public', maxInstances: 1}, async request =>
   getPlatformCompanyHealth(
     getFirestore(),
@@ -226,6 +231,7 @@ export const createConversation = onCall({invoker: 'public', maxInstances: 10}, 
       subject.length < 1 || subject.length > 180 || participants.length < 2 || participants.length > 25 ||
       !participants.includes(request.auth.uid) || String(message?.senderId || '') !== request.auth.uid ||
       (!content && !message?.attachment) || content.length > 12000 ||
+      (message?.attachments !== undefined && (!Array.isArray(message.attachments) || message.attachments.length > 10)) ||
       (isServiceRequest && (!allowedServiceCategories.has(serviceCategoryId) || !allowedServicePriorities.has(servicePriority) || message?.serviceStatus !== (message?.serviceRequiresApproval === true ? 'approval' : 'open')))) {
     throw new HttpsError('invalid-argument', 'Confira o assunto, os participantes e a mensagem.');
   }
@@ -604,7 +610,11 @@ export const refreshUploadSession = onCall({invoker: 'public', maxInstances: 5},
   const fileName = String(request.data?.fileName || '');
   const uploadSize = Number(request.data?.size || 0);
   const uploadContentType = String(request.data?.contentType || '').trim().toLowerCase();
-  const allowedFolders = ['documents', 'attachments', 'avatars', 'images', 'whistleblowing-poster'];
+  const messageId = String(request.data?.messageId || '');
+  const allowedFolders = ['documents', 'attachments', 'inbox-attachments', 'avatars', 'images', 'whistleblowing-poster'];
+  if (folder === 'inbox-attachments' && (!/^msg-[a-zA-Z0-9_-]+$/.test(messageId) || uploadSize > 5 * 1024 * 1024)) {
+    throw new HttpsError('invalid-argument', 'Anexo de conversa inválido ou maior que 5 MB.');
+  }
   if (appId !== 'comunica-salvador' || !/^[a-zA-Z0-9_-]+$/.test(companyId) ||
       !allowedFolders.includes(folder) || !/^[a-zA-Z0-9._-]{1,220}$/.test(fileName) ||
       !Number.isSafeInteger(uploadSize) || uploadSize <= 0) {
@@ -655,7 +665,7 @@ export const refreshUploadSession = onCall({invoker: 'public', maxInstances: 5},
     return {token: await getAuth().createCustomToken(SUPPORT_UID, {
       companyId, isAdmin: true, isDeveloper: true,
       uploadAuthorized: true, uploadCompanyId: companyId, uploadFolder: folder, uploadFileName: fileName,
-      uploadSize, uploadContentType, uploadPurchaseId: purchaseId,
+      uploadSize, uploadContentType, uploadPurchaseId: purchaseId, uploadMessageId: messageId,
     })};
   }
 
@@ -669,7 +679,7 @@ export const refreshUploadSession = onCall({invoker: 'public', maxInstances: 5},
   if (purchaseId && !isAdmin && purchaseRequesterId !== request.auth.uid && !purchaseParticipants.includes(request.auth.uid)) {
     throw new HttpsError('permission-denied','Você não participa desta compra.');
   }
-  if (!isAdmin && !['attachments', 'images'].includes(folder)) {
+  if (!isAdmin && !['attachments', 'inbox-attachments', 'images'].includes(folder)) {
     throw new HttpsError('permission-denied', 'Seu perfil não possui permissão para este tipo de envio.');
   }
   return {token: await getAuth().createCustomToken(request.auth.uid, {
@@ -683,6 +693,7 @@ export const refreshUploadSession = onCall({invoker: 'public', maxInstances: 5},
     uploadSize,
     uploadContentType,
     uploadPurchaseId: purchaseId,
+    uploadMessageId: messageId,
   })};
 });
 
