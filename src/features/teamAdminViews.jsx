@@ -40,7 +40,7 @@ export function TeamManagementView({
   employeeAttention,
   employeeStatusDay,
   employeeViews,
-  employeesList,
+  employeeRecords,
   employment,
   filteredEmployees,
   getUserDepts,
@@ -206,7 +206,7 @@ export function TeamManagementView({
                       className="px-3 py-2 w-full rounded-lg border border-slate-200 text-xs focus:outline-none bg-white font-semibold text-slate-700"
                     >
                       <option value="Todos">Todos os Grupos</option>
-                      <option value="">Sem Grupo ({employeesList.filter(u => !u.prodGroup).length})</option>
+                      <option value="">Sem Grupo ({employeeRecords.filter(u => !u.prodGroup).length})</option>
                       {prodGroupCounts.map(g => <option key={g.name} value={g.name}>{g.name} ({g.count})</option>)}
                     </select>
                     <select aria-label="Situação do colaborador" value={empStatusFilter} onChange={event => setEmpStatusFilter(event.target.value)}
@@ -249,7 +249,7 @@ export function TeamManagementView({
                               </div>
                               {user.prodGroup && <span className="block text-[9px] bg-blue-100 text-blue-800 font-bold px-1.5 py-0.5 rounded mt-1 w-max">{user.prodGroup}</span>}
                               <span className="mt-2 block text-[9px] font-semibold text-slate-400">Gestor responsável</span>
-                              <span className="block text-[10px] font-bold text-slate-700">{employeesList.find(manager => manager.id === user.managerId)?.name || 'Não definido'}</span>
+                              <span className="block text-[10px] font-bold text-slate-700">{employeeRecords.find(manager => manager.id === user.managerId)?.name || 'Não definido'}</span>
                             </td>
                             <td className="p-4 text-[10px] font-medium text-slate-500 whitespace-nowrap">
                               {employeeAccessLabel(user.lastLoginAt) ? <><strong className="block text-slate-700">{employeeAccessLabel(user.lastLoginAt).date}</strong><span>{employeeAccessLabel(user.lastLoginAt).time}</span></> : <span className="font-bold text-amber-700">Ainda não acessou</span>}
@@ -352,7 +352,7 @@ export function TeamManagementView({
                       )}
                       {visibleRoles.map(({ role, idx, roleDepartments }) => {
                         const isEditing = editingRoleId !== null && editingRoleId === role.id;
-                        const linkedUsers = getRoleDeletionUsers(role, rolesList, employeesList, getUserDepts, employeeStatusDay);
+                        const linkedUsers = getRoleDeletionUsers(role, rolesList, employeeRecords, getUserDepts, employeeStatusDay);
                         const duplicates = matchingRoles(rolesList, role.name);
                         const mergeTarget = duplicates[0]?.id !== role.id ? duplicates[0] : null;
 
