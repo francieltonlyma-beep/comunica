@@ -134,7 +134,7 @@ const PlatformDemoLinks = lazy(() => import('./PlatformDemoLinks.jsx'));
 const LoginShowcase = lazy(() => import('./LoginShowcase.jsx'));
 import InboxParticipantStack from './InboxParticipantStack.jsx';
 import { createPortal } from 'react-dom';
-import { Bell, Users, Megaphone, Layers, Calendar, Clock, Plus, Search, Smile, Share2, UserCheck, Briefcase, Sparkles, CheckCircle2, ChevronRight, ChevronLeft, ChevronDown, ChevronUp, Menu, X, Building, Send, Edit2, Trash2, MapPin, FileText, ImageIcon, LogOut, Lock, KeyRound, Package, PhoneCall, User, Activity, MessageSquare, Paperclip, File, Download, UserPlus, Upload, Database, LoaderCircle, Check, CheckCheck, Moon, Sun, Settings2, Reply, Bookmark, Highlighter, ListChecks, Flag, AtSign, ThumbsUp, Pin, VolumeX, Archive, FlaskConical, ExternalLink, Eye } from 'lucide-react';
+import { Bell, Users, Megaphone, Layers, Calendar, Clock, Plus, Search, Smile, Share2, UserCheck, Briefcase, Sparkles, CheckCircle2, ChevronRight, ChevronLeft, ChevronDown, ChevronUp, Truck, Menu, X, Building, Send, Edit2, Trash2, MapPin, FileText, ImageIcon, LogOut, Lock, KeyRound, Package, PhoneCall, User, Activity, MessageSquare, Paperclip, File, Download, UserPlus, Upload, Database, LoaderCircle, Check, CheckCheck, Moon, Sun, Settings2, Reply, Bookmark, Highlighter, ListChecks, Flag, AtSign, ThumbsUp, Pin, VolumeX, Archive, FlaskConical, ExternalLink, Eye } from 'lucide-react';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { Capacitor } from '@capacitor/core';
 import { FirebaseMessaging } from '@capacitor-firebase/messaging';
@@ -1366,6 +1366,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
   const [commentText, setCommentText] = useState({});
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [fleetMenuExpanded, setFleetMenuExpanded] = useState(null);
   const navigationHistoryReadyRef = useRef(false);
   const navigationHistoryApplyingRef = useRef(false);
   const navigationHistoryKeyRef = useRef('');
@@ -10669,6 +10670,10 @@ const notificationsToShow = [...notificationItems]
     .map(section => ({ ...section, items: section.items.filter(item => (item.action && tabReleased(item.id)) || canOpenModule(item.id)) }))
     .filter(section => section.items.length);
 
+  const fleetNavigationSections = isIntegraWorkspace ? visibleNavigationSections.filter(section => section.items.every(item => isFleetTab(item.id))) : [];
+  const fleetMenuOpen = fleetMenuExpanded ?? isFleetTab(activeTab);
+  const renderNavigationSection = section => <section key={section.label}>{!sidebarCollapsed && <span className="mb-1 block px-3 text-[8px] font-extrabold uppercase tracking-[0.18em] text-slate-400">{section.label}</span>}<div className="space-y-1">{section.items.map(item => { const Icon = item.icon; const active = activeTab === item.id; return <button key={item.id} type="button" data-navigation-item aria-label={item.label} aria-current={active ? 'page' : undefined} title={sidebarCollapsed ? item.label : undefined} onClick={() => { if (item.action) item.action(); else setActiveTab(item.id); setMobileMenuOpen(false); }} className={`group relative flex w-full items-center rounded-2xl transition-all duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${sidebarCollapsed ? 'justify-center p-2' : 'gap-2.5 px-2.5 py-1.5 text-left'} ${active ? `bg-gradient-to-r ${item.activeClass} text-white shadow-md` : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'}`}><span className={`grid shrink-0 place-items-center rounded-xl transition h-8 w-8 ${active ? 'bg-white/15 text-white' : `bg-slate-100 ${item.accent} group-hover:bg-white group-hover:shadow-sm`}`}><Icon className="h-4.5 w-4.5" /></span>{!sidebarCollapsed && <span className="min-w-0 flex-1"><strong className="block truncate text-[11px] font-extrabold">{item.label}</strong><span className={`mt-0.5 block truncate text-[8px] font-medium ${active ? 'text-white/65' : 'text-slate-400'}`}>{item.description}</span></span>}{item.badge ? <span className={`${sidebarCollapsed ? 'absolute right-1 top-1' : ''} grid min-h-5 min-w-5 place-items-center rounded-full px-1 text-[8px] font-extrabold ${active ? 'bg-white text-slate-900' : 'bg-rose-100 text-rose-700'}`}>{item.badge > 99 ? '99+' : item.badge}</span> : null}{active && !sidebarCollapsed && <ChevronRight className="h-3.5 w-3.5 text-white/70" />}</button>; })}</div></section>;
+
   const guideItems = [...navigationSections, ...(canOpenIntegra ? buildIntegraNavigation(fleetManager) : [])]
     .flatMap(section => section.items)
     .filter(item => item.action ? tabReleased(item.id) : canOpenModule(item.id));
@@ -11012,7 +11017,21 @@ const notificationsToShow = [...notificationItems]
 
           <nav aria-label="Menu principal" onKeyDown={handleMainNavigationKeys} className="rounded-3xl border border-slate-200 bg-white p-2 shadow-sm">
             <div className={`mb-2 flex items-center ${sidebarCollapsed ? 'justify-center' : 'justify-between px-2 pt-1'}`}>{!sidebarCollapsed && <strong className="text-xs text-slate-800">Menu principal</strong>}<button type="button" onClick={() => setSidebarCollapsed(previous => !previous)} className="hidden rounded-xl border border-slate-200 bg-slate-50 p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 sm:block" title={sidebarCollapsed ? 'Expandir menu' : 'Recolher menu'} aria-label={sidebarCollapsed ? 'Expandir menu' : 'Recolher menu'}>{sidebarCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}</button></div>
-            <div className="space-y-3">{visibleNavigationSections.map(section => <section key={section.label}>{!sidebarCollapsed && <span className="mb-1 block px-3 text-[8px] font-extrabold uppercase tracking-[0.18em] text-slate-400">{section.label}</span>}<div className="space-y-1">{section.items.map(item => { const Icon = item.icon; const active = activeTab === item.id; return <button key={item.id} type="button" data-navigation-item aria-label={item.label} aria-current={active ? 'page' : undefined} title={sidebarCollapsed ? item.label : undefined} onClick={() => { if (item.action) item.action(); else setActiveTab(item.id); setMobileMenuOpen(false); }} className={`group relative flex w-full items-center rounded-2xl transition-all duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${sidebarCollapsed ? 'justify-center p-2' : 'gap-2.5 px-2.5 py-1.5 text-left'} ${active ? `bg-gradient-to-r ${item.activeClass} text-white shadow-md` : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'}`}><span className={`grid shrink-0 place-items-center rounded-xl transition h-8 w-8 ${active ? 'bg-white/15 text-white' : `bg-slate-100 ${item.accent} group-hover:bg-white group-hover:shadow-sm`}`}><Icon className="h-4.5 w-4.5" /></span>{!sidebarCollapsed && <span className="min-w-0 flex-1"><strong className="block truncate text-[11px] font-extrabold">{item.label}</strong><span className={`mt-0.5 block truncate text-[8px] font-medium ${active ? 'text-white/65' : 'text-slate-400'}`}>{item.description}</span></span>}{item.badge ? <span className={`${sidebarCollapsed ? 'absolute right-1 top-1' : ''} grid min-h-5 min-w-5 place-items-center rounded-full px-1 text-[8px] font-extrabold ${active ? 'bg-white text-slate-900' : 'bg-rose-100 text-rose-700'}`}>{item.badge > 99 ? '99+' : item.badge}</span> : null}{active && !sidebarCollapsed && <ChevronRight className="h-3.5 w-3.5 text-white/70" />}</button>; })}</div></section>)}</div>
+            <div className="space-y-3">
+              {visibleNavigationSections.filter(section => !isIntegraWorkspace || section.items.some(item => !isFleetTab(item.id))).map(renderNavigationSection)}
+              {isIntegraWorkspace && fleetNavigationSections.length > 0 && (
+                <section>
+                  <button type="button" data-navigation-item aria-label="Frotas" aria-expanded={fleetMenuOpen}
+                    title={sidebarCollapsed ? 'Frotas' : undefined}
+                    onClick={() => setFleetMenuExpanded(!fleetMenuOpen)}
+                    className={`group relative flex w-full items-center rounded-2xl transition-all duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600 ${sidebarCollapsed ? 'justify-center p-2' : 'gap-2.5 px-2.5 py-1.5 text-left'} ${isFleetTab(activeTab) ? 'bg-teal-50 text-teal-900 dark:bg-teal-950 dark:text-teal-200' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'}`}>
+                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-slate-100 text-teal-800 dark:text-teal-300"><Truck className="h-4.5 w-4.5" /></span>
+                    {!sidebarCollapsed && <><span className="min-w-0 flex-1"><strong className="block truncate text-[11px] font-extrabold">Frotas</strong><span className="mt-0.5 block truncate text-[8px] font-medium text-slate-500">Operação e gestão da frota</span></span>{fleetMenuOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}</>}
+                  </button>
+                  {fleetMenuOpen && <div className={`mt-2 space-y-3 ${sidebarCollapsed ? '' : 'ml-3 border-l border-slate-200 pl-2'}`}>{fleetNavigationSections.map(renderNavigationSection)}</div>}
+                </section>
+              )}
+            </div>
           </nav>
 
           {mobileMenuOpen && (
