@@ -1,3 +1,4 @@
+import PayrollOvertime from './PayrollOvertime.jsx';
 import { settlement } from './dayReview.js';
 import { useEffect, useMemo, useState } from 'react';
 import { collection, doc, onSnapshot, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
@@ -27,7 +28,7 @@ export default function PayrollEmployeeParameters(props) {
 }
 
 function EmployeeParameters({
-  db, company, uid, employee, month, today, salary, hasMidMonthRaise, salaryPlan, initialPreset, onApply, onPoint, onSalaryMatrix, onSalaryAdjustments,
+  db, company, uid, employee, month, today, salary, hasMidMonthRaise, salaryPlan, initialPreset, onApply, overtimeContext, onOvertime, onPoint, onSalaryMatrix, onSalaryAdjustments,
 }) {
   const person = employee.id;
   const end = payrollCompetenceEnd(month);
@@ -41,6 +42,7 @@ function EmployeeParameters({
   useEffect(() => {
     const listen = (reference, receive, transform) => onSnapshot(reference, { includeMetadataChanges: true }, snapshot => {
       if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) receive({ value: transform(snapshot) });
+      else if (receive === setTime) receive(null);
     }, () => receive({ error: true }));
     const data = [...tenant(company)];
     const rows = snapshot => snapshot.docs.map(item => item.data());
@@ -109,6 +111,9 @@ function EmployeeParameters({
         ].map(([key, label]) => <div key={key}><dt>{label}</dt><dd className="font-bold">{displayMinutes(lockedTotals[key])}</dd></div>)}</dl>
           : <p className="text-sm">{time?.error ? 'Fechamento indisponível neste acesso.' : time ? 'Ponto não fechado nesta competência. A escala não comprova horas trabalhadas.' : 'Aguardando confirmação do ponto.'}</p>}
         {lockedTotals && <p className="rounded-lg border p-3 text-sm"><strong>{settlement(time.value)}</strong> · Revisão {time.value.revision}<br/>Confira o ponto antes do lançamento. Este resumo não altera as rubricas.</p>}
+        {lockedTotals && overtimeContext && onOvertime && <PayrollOvertime
+          key={JSON.stringify([time.value.revision, lockedTotals.balance, time.value.treatment])}
+          closure={time.value} existing={overtimeContext} onApply={onOvertime} />}
         {onPoint && <button className={button} type="button" onClick={() => onPoint(`${month}-01`)}>Abrir Ponto e Jornada</button>}
       </section>
     </div>

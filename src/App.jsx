@@ -3,6 +3,7 @@ import PlatformStorageUsage from './PlatformStorageUsage.jsx';
 import { INBOX_ATTACHMENT_EXPIRED, INBOX_ATTACHMENT_RETENTION_MS, inboxMessageAttachments, inboxAttachmentExpired, inboxAttachmentSelectionError } from './inboxAttachments.js';
 import EmployeeAbsenceReport from './EmployeeAbsenceReport.jsx';
 import { officialHolidayDates, holidaysWithScheduledWork } from './scheduleCalendarModel.js';
+import { useAttendanceClock } from './useAttendanceClock.js';
 import { useScheduledAttendance } from './useScheduledAttendance.js';
 import { companyCollection, tenantCollection } from './data/tenantCollections';
 import { DashboardView, ServicesView, ProductivityView, AnnouncementsView, PollsView, DocumentsView, SectorsView, CareersView, TeamManagementView } from './features/lazyViews.jsx';
@@ -6707,13 +6708,7 @@ try {
   const medicalKinds = new Map(privateAttendance.rows.map(({ id, kind }) => [id, kind]));
   const attendanceTime = `${String(todayObj.getHours()).padStart(2, '0')}:${String(todayObj.getMinutes()).padStart(2, '0')}`;
   const scheduledAttendance = useScheduledAttendance(absences, todayStr, attendanceTime);
-  const hasTimedAttendance = absences.some(record => (isRecordedUnavailability(record) || ['Folga', 'Ausente'].includes(record.status)) && record.startTime && record.endDate >= todayStr);
-  const [, refreshAttendanceTime] = useState(0);
-  useEffect(() => {
-    if (!hasTimedAttendance) return;
-    const timer = setInterval(() => refreshAttendanceTime(value => value + 1), 15000);
-    return () => clearInterval(timer);
-  }, [hasTimedAttendance]);
+  useAttendanceClock(absences);
   const teamStatus = employeesList.map(user => ({ ...user, currentStatus: getStatusEmTempoReal(user) }));
   const activeMembers = teamStatus.filter(user => user.currentStatus === 'Presencial' || user.currentStatus === 'Home Office');
   const offDutyMembers = teamStatus.filter(user => user.currentStatus === 'Folga');
