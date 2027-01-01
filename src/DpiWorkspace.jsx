@@ -1,3 +1,4 @@
+import ResultSummary from './features/ResultSummary.jsx';
 import { nextSalaryBand } from './hrWorkflow.js';
 import { adjustSalaryBand, bandNames, effectiveSalaryPlan, salaryBands, salaryPosition } from './careerReview.js';
 import { hrDay } from './personnelModel.js';
@@ -458,7 +459,7 @@ export default function DpiWorkspace({ db, company, companyName, uid, roles, emp
     {view === 'performance' && <section className={panel}>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <h3 className="text-lg font-bold">Indicadores da Central de Serviços</h3>
-        {hasFilters && <button type="button" className="font-semibold text-blue-800 hover:underline" onClick={clearFilters}>Limpar filtros</button>}
+        {hasFilters && <ResultSummary onReset={clearFilters}>{selectedRows.length} {selectedRows.length === 1 ? 'registro' : 'registros'}</ResultSummary>}
       </div>
       <label>Colaborador<PurchaseSelect searchPlaceholder="Buscar por nome" label="Colaborador" value={employee} onChange={id => { selectEmployee(id); setSlice(null); }}
         placeholder={`Toda a equipe · ${sortedEmployees.length} ativos`} options={indicatorPeople.map(person => [person.id, person.name])} /></label>

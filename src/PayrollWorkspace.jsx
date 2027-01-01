@@ -396,6 +396,11 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
     {view === 'parameters' && canEdit && <PayrollEmployeeParameters key={`${company}:${person}:${month}`}
       {...{ db, company, uid, employee, month, today, salary, hasMidMonthRaise }}
       salaryPlan={getSalaryPlan?.(employee)} initialPreset={presetDraft} onApply={applyEmployeeParameters}
+      overtimeContext={catalog.ready && !busy ? { values, referenceDrafts, archived: new Set([...catalog.archivedKeys, ...catalog.deletedKeys]) } : null}
+      onOvertime={draft => {
+        setReferenceMode(current => ({ ...current, ...Object.fromEntries(Object.keys(draft.referenceDrafts).map(key => [key, !draft.values[key]])) }));
+        applyEmployeeParameters(draft);
+      }}
       onPoint={onOpenPoint ? date => { if (allowNavigate()) onOpenPoint(employee.id, date.slice(0, 7)); } : undefined}
       onSalaryMatrix={onOpenMatrix ? () => { if (allowNavigate()) onOpenMatrix(employee); } : undefined}
       onSalaryAdjustments={onOpenAdjustments ? () => { if (allowNavigate()) onOpenAdjustments(employee.id); } : undefined} />}
