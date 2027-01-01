@@ -19,7 +19,7 @@ import {getMessaging} from "firebase-admin/messaging";
 import {getStorage} from "firebase-admin/storage";
 import {privateCredentials, credentialKey, hashPin} from "./privateCredentials";
 import {publicDirectoryProfile} from './userDirectory';
-import {registerEmployee} from './employeeRegistration';
+import {registerEmployee, checkCapacity} from './employeeRegistration';
 import {manageEmployeeIdentifiers} from './employeeIdentifiers';
 import {archiveEmployeeCard, employeeHistoryDossier, removeEmployeeAccess} from './employeeRemoval';
 import {SUPPORT_UID, verifyPlatformSupport} from './platformSupport';
@@ -390,6 +390,34 @@ export const changeOwnPin = onCall({invoker: "public"}, async (request) => {
   return {changed: true};
 });
 
+const capacityError = () => new HttpsError('resource-exhausted', 'Limite de usuários atingido. Solicite mais vagas ao suporte.');
+export const companyUserCapacity = onCall({invoker: 'public'}, async request => {
+  if (request.auth?.uid !== SUPPORT_UID || request.auth.token.isDeveloper !== true)
+    throw new HttpsError('permission-denied', 'Exclusivo do suporte.');
+  const {companyId, limit, appId} = request.data || {};
+  if (appId !== 'comunica-salvador' || typeof companyId !== 'string' || !/^[a-zA-Z0-9_-]{1,200}$/.test(companyId)
+      || (limit != null && (!Number.isSafeInteger(limit) || limit < 0)))
+    throw new HttpsError('invalid-argument', 'Confira a empresa e a quantidade.');
+  const db = getFirestore();
+  return db.runTransaction(async tx => {
+    const support = await tx.get(db.collection('_platformSupport').doc(SUPPORT_UID));
+    if (support.get('enabled') !== true || support.get('appId') !== appId)
+      throw new HttpsError('permission-denied', 'Suporte inativo.');
+    const company = db.doc('artifacts/'+appId+'/public/data/companies/'+companyId);
+    if (!(await tx.get(company)).exists) throw new HttpsError('not-found', 'Empresa não encontrada.');
+    const ref = db.collection('_companyCapacity').doc(companyId);
+    const prior = (await tx.get(ref)).get('limit') ?? null;
+    const used = (await tx.get(company.collection('users').select())).size;
+    if (limit !== undefined && limit !== prior) {
+      if (request.data.previous !== prior) throw new HttpsError('aborted','Limite alterado. Consulte novamente.');
+      const change = {limit, prior, used, by: SUPPORT_UID, at: Date.now()};
+      tx.set(ref, change);
+      tx.create(ref.collection('history').doc(), change);
+    }
+    return {used, limit: limit === undefined ? prior : limit};
+  });
+});
+
 export const createEmployee = onCall({invoker: 'public'}, async request => {
   if (!request.auth) throw new HttpsError('unauthenticated', 'Entre novamente.');
   const appId = String(request.data?.appId || '');
@@ -401,7 +429,8 @@ export const createEmployee = onCall({invoker: 'public'}, async request => {
   try {
     return await registerEmployee(getFirestore(), appId, companyId, request.auth.uid, userId,
       request.data.profile, String(request.data?.pin || ''));
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.message === 'user-limit') throw capacityError();
     throw new HttpsError('failed-precondition', 'Cadastro nao confirmado. Confira os dados, a permissao ou se ja existe.');
   }
 });
@@ -537,14 +566,17 @@ export const bulkImportEmployees = onCall({invoker: 'public', maxInstances: 1}, 
     return created ? {ref, data: {id, name, depts, dept: depts[0]}} : {ref, data: {depts: FieldValue.arrayUnion(...depts)}, update: true};
   });
   const writes = [...roleWrites, ...docs];
-  // Firestore batches hold at most 500 operations. Put shared roles before employee records.
-  for (let start = 0; start < writes.length; start += 400) {
-    const batch = database.batch();
-    for (const item of writes.slice(start, start + 400)) {
-      if (item.update) batch.update(item.ref, item.data);
-      else batch.create(item.ref, item.data);
-    }
-    await batch.commit();
+  try {
+    await database.runTransaction(async tx => {
+      await checkCapacity(tx, companyRef, importedUsers.length);
+      for (const item of writes) {
+        if (item.update) tx.update(item.ref, item.data);
+        else tx.create(item.ref, item.data);
+      }
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message === 'user-limit') throw capacityError();
+    throw error;
   }
   return {imported: importedUsers.length, skippedExisting, createdDepartments, createdRoles};
 });

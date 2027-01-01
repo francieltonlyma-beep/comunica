@@ -1,3 +1,4 @@
+import { Capacity, Simulation } from './RhChecks.jsx';
 import { indexAttendance, stageEntry } from './reviewModel.js';
 import PlatformStorageUsage from './PlatformStorageUsage.jsx';
 import { INBOX_ATTACHMENT_EXPIRED, INBOX_ATTACHMENT_RETENTION_MS, inboxMessageAttachments, inboxAttachmentExpired, inboxAttachmentSelectionError } from './inboxAttachments.js';
@@ -5939,8 +5940,8 @@ date: new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTime
         setUsersList(prev => [...prev.filter(user => user.id !== created.id), created]);
         setPresenceList(prev => [...prev.filter(presence => presence.id !== defaultPresence.id), defaultPresence]);
         if (hire) void openAdmissionDraft(created);
-      } catch {
-        triggerNotification('Não foi possível cadastrar. Confira sua conexão, permissão e os dados informados.', 'error');
+      } catch (error) {
+        triggerNotification(error?.code === 'functions/resource-exhausted' ? 'Limite de usuários atingido. Solicite mais vagas ao suporte.' : 'Não foi possível cadastrar. Confira sua conexão, permissão e os dados informados.', 'error');
         return;
       }
       if (!hire) triggerNotification('Novo funcionário cadastrado no sistema.');
@@ -9665,7 +9666,17 @@ const notificationsToShow = [...notificationItems]
       onAssessment={() => handleGenerateCareerAssessment(application)} onAcknowledge={() => acknowledgeCareerUpdate(application)}
       onExtend={() => handleExtendCareerRetention(application)}
       onInterviewReview={currentUser.isAdmin || currentUser.isDeveloper || effectiveAccessProfile.canEdit !== false ? assessment => saveInterviewReview(application, assessment) : undefined}
-      internalReview={inProfile && dbUser && canOpenCareers ? <CareerReviewSharing canShare={canEditCareerInterview} key={activeCompany.id + ':' + application.id} functionsClient={functionsClient} companyId={activeCompany.id} applicationId={application.id} employees={employeesList.filter(employee => employee.id !== currentUser?.id && !isInactiveEmployee(employee, todayStr))} expired={applicationRetentionMs(application) <= careerNow} /> : null}
+      internalReview={inProfile && dbUser && canOpenCareers ? <>
+        {application.candidateUid && applicationRetentionMs(application)>careerNow && <details className="my-3 rounded-xl border p-3 text-sm">
+          <summary>Histórico e reaproveitamento do perfil</summary>
+          <p>Inscrições disponíveis desta conta. Abra uma ficha para consultar a avaliação ou convidar a pessoa por e-mail para outra vaga.</p>
+          {careerApplications.filter(item=>item.candidateUid===application.candidateUid && applicationRetentionMs(item)>careerNow)
+            .map(item=><div key={item.id} className="my-2">
+              <button type="button" className="underline" disabled={item.id===application.id} onClick={()=>openCareerApplicationDetail(item.id)}>{careerOpportunityTitle(item)} · {item.interviewScheduledAt ? formatCareerDate(item.interviewScheduledAt) : 'Sem entrevista marcada'} · {item.interviewReview?'Avaliação registrada':'Sem avaliação'}</button>
+            </div>)}
+          {application.email && <a className="font-bold underline" href={careerEmailUrl(application,'Convite para nova oportunidade','Olá, '+application.name+'! Temos uma nova oportunidade. Você tem interesse em receber os detalhes?')}>Preparar convite</a>}
+        </details>}
+        <CareerReviewSharing canShare={canEditCareerInterview} key={activeCompany.id + ':' + application.id} functionsClient={functionsClient} companyId={activeCompany.id} applicationId={application.id} employees={employeesList.filter(employee => employee.id !== currentUser?.id && !isInactiveEmployee(employee, todayStr))} expired={applicationRetentionMs(application) <= careerNow} /></> : null}
       stageAge={careerStageAge(application, careerNow)}
       onStageChange={canEditCareerInterview ? (original, status, stageNote) => saveCareerStage(original, {status}, {stageNote}) : undefined}
       onAdmission={canPrepareAdmission ? () => prepareHiredAdmission(application) : undefined}
@@ -11160,6 +11171,7 @@ const notificationsToShow = [...notificationItems]
                         <span className="min-w-0 flex-1"><strong className="block truncate text-xs text-slate-900">{company.name}</strong><span className="mt-0.5 block text-[9px] text-slate-500">Código {company.code || 'não informado'}</span><span className="mt-1 block text-[9px] font-semibold text-blue-700">{companyTickets.length} chamado(s){companyUnread ? ` · ${companyUnread} não lido(s)` : ''}</span></span>
                         <ChevronRight className="h-4 w-4 shrink-0 text-slate-300 transition group-hover:translate-x-0.5" />
                       </button>
+<Capacity company={company} appId={appId} client={functionsClient} />
                       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
                         <span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${blocked ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800'}`}>{blocked ? 'Código bloqueado' : 'Código ativo'}</span>
                         <button type="button" disabled={Boolean(companyCodeBusyId) || !dbUser} onClick={() => changeCompanyCodeAccess(company)} className={`rounded-lg border px-3 py-1.5 text-[10px] font-bold transition disabled:opacity-50 ${blocked ? 'border-emerald-300 text-emerald-800 hover:bg-emerald-50' : 'border-rose-300 text-rose-800 hover:bg-rose-50'}`}>{companyCodeBusyId === company.id ? 'Aguarde...' : blocked ? 'Restabelecer código' : 'Bloquear código'}</button>
@@ -13042,6 +13054,7 @@ const notificationsToShow = [...notificationItems]
                   setAutomaticSchedulePreviewDate(result.week);
                   triggerNotification('Sugestões da IA aplicadas e fixadas na prévia. Revise o mês antes de publicar.');
                 }} /></Suspense>
+{scheduleScopedCoverageRequirements.length>0 && <Simulation rows={automaticScheduleProposal} employees={scheduleScope.employees} original={automaticScheduleCoverage} analyze={rows=>analyzeProposalCoverage(rows,scheduleScopedCoverageRequirements,schedulePlanningContext())} select={reviewAutomaticScheduleDay} />}
                 <ScheduleOptimizationSummary before={automaticScheduleOptimization?.before} analysis={automaticScheduleCoverage} swaps={automaticScheduleOptimization?.swaps || 0} limited={automaticScheduleOptimization?.limited} requirements={scheduleScopedCoverageRequirements} fixedDays={automaticScheduleProposal.filter(isFixedProposalRow).length} selectedDate={automaticScheduleVisibleDate} departments={scheduleScope.departments} rows={automaticScheduleProposal} onSelectDate={reviewAutomaticScheduleDay} onReviewRules={canConfigureScheduleRules ? () => { setAutomaticScheduleRuleTab('rules'); automaticScheduleDayEditorRef.current?.closest('form')?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' }); } : undefined} onOptimize={reorganizeAutomaticSchedule} disabled={isSavingScheduleProposal || automaticScheduleInput !== automaticScheduleProposalInput} />
                 <ScheduleProposalCalendar rows={automaticScheduleProposal} analysis={automaticScheduleCoverage} issues={automaticScheduleIssues} selectedDate={automaticScheduleVisibleDate} onSelectDate={date => { setCoverageDayTarget(null); setAutomaticSchedulePreviewDate(date); }} onReviewIssue={openAutomaticScheduleProblem} onOpenDay={() => { automaticScheduleDayEditorRef.current?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' }); automaticScheduleDayEditorRef.current?.focus({ preventScroll: true }); }} disabled={isSavingScheduleProposal} />
                 {automaticScheduleIssues.length > 0 && <div className="m-3 space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3"><h5 className="text-xs font-bold text-amber-950">Validação da simulação · {automaticScheduleIssues.filter(issue => issue.blocking).length} bloqueio(s)</h5><ul className="max-h-44 space-y-1 overflow-auto text-[11px]">{automaticScheduleIssues.map((issue, index) => <li key={`${issue.key}-${index}`} className={issue.blocking ? 'text-rose-800' : 'text-amber-900'}><button type="button" className="text-left underline" onClick={() => openAutomaticScheduleProblem(issue)}>{issue.blocking ? 'Resolver: ' : 'Conferir: '}{issue.message}</button></li>)}</ul></div>}

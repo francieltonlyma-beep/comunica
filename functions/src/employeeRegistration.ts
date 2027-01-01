@@ -2,6 +2,16 @@ import {Firestore} from 'firebase-admin/firestore';
 import {credentialKey, hashPin} from './privateCredentials';
 import {publicDirectoryProfile} from './userDirectory';
 
+// A shared write serializes simultaneous admissions even when the user query is empty.
+export async function checkCapacity(tx: FirebaseFirestore.Transaction, company: FirebaseFirestore.DocumentReference, added: number) {
+  const ref = company.firestore.collection('_companyCapacity').doc(company.id);
+  const limit = (await tx.get(ref)).get('limit');
+  if (limit == null) return;
+  const used = (await tx.get(company.collection('users').select())).size;
+  if (!Number.isSafeInteger(limit) || used + added > limit) throw new Error('user-limit');
+  tx.update(ref, {lastAdmission: Date.now()});
+}
+
 // Identity arguments are derived from verified authentication by the callable.
 export async function registerEmployee(database: Firestore, appId: string, companyId: string,
   actorId: string, userId: string, input: Record<string, unknown>, pin: string) {
@@ -29,6 +39,7 @@ export async function registerEmployee(database: Firestore, appId: string, compa
       company.collection('employeeHistory').doc(userId));
     if (!actor.exists || actor.data()!.isAdmin !== true || actor.data()!.terminationDate) throw new Error('Not authorized');
     if (priorEmployment.exists) throw new Error('Employee identity retired');
+    await checkCapacity(tx, company, 1);
     tx.create(company.collection('users').doc(userId), user);
     tx.create(company.collection('userDirectory').doc(userId), publicDirectoryProfile(user));
     tx.create(company.collection('presence').doc(presence.id), presence);
