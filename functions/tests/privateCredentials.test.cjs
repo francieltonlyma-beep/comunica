@@ -216,3 +216,22 @@ test('employee registration: identifiers are sequential, stable, unique and tena
   assert.equal(updated.internalCode,results[0].internalCode);
   assert.equal((await save('admin','three','')).internalCode,'TEST-000003');
 });
+
+test('employee registration serializes the last available slot and preserves existing users', async () => {
+  const id='capacity-'+Date.now();
+  const company=db.doc('artifacts/test/public/data/companies/'+id);
+  const quota=db.collection('_companyCapacity').doc(id);
+  await company.collection('users').doc('admin').set({isAdmin:true});
+  const create=user=>registerEmployee(db,'test',id,'admin',user,{name:'Fixture',depts:['production']},'5273');
+  await quota.set({limit:2});
+  const results=await Promise.allSettled([create('first'),create('second')]);
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+  assert.equal(results.find(r=>r.status==='rejected').reason.message,'user-limit');
+  assert.equal((await company.collection('userDirectory').get()).size,1);
+  await quota.set({limit:0});
+  await assert.rejects(create('third'),/user-limit/);
+  assert.equal((await company.collection('users').get()).size,2);
+  await quota.set({limit:3});
+  await create('third');
+  assert.equal((await company.collection('users').get()).size,3);
+});
