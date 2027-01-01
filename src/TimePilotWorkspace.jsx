@@ -1,3 +1,4 @@
+import { payrollReview } from './reviewModel.js';
 import { canEditPublishedSchedule } from './publishedScheduleEdit.js';
 import { BankRules, BankSummary } from './BankRules.jsx';
 import PointJourney from './PointJourney.jsx';
@@ -175,6 +176,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
     month, today, now: nowMs, rows, schedules: schedules || [], absences, employee: target, confirmedMonth, scheduleReady, holidays,
   }) : [];
   const totals = summarizePointDays(days);
+  const reviewDates = payrollReview(days, isMissedWork);
   const review = summarizePointReview(days);
   const complete = confirmedMonth && scheduleReady;
   const pending = days.reduce((total, date) => total + date.pending + date.contingencyPending, 0);
@@ -631,6 +633,8 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
       csv[0].push('Tratamento do saldo', 'Minutos de banco', 'Minutos extras para conferência', 'Déficit em minutos');
       csv[1].push(timeBalanceModes[treatment.mode], treatment.bank, treatment.overtime, treatment.deficit);
     }
+    csv[0].push('Dias com falta registrada', 'Feriados com jornada prevista');
+    csv[1].push(reviewDates.absences.join(', '), reviewDates.holidays.join(', '));
     download(`comunica-resumo-ponto-${month}.csv`, ['\uFEFF', brandedCsvRows(csv).map(row => row.map(csvCell).join(';')).join('\r\n')], 'text/csv;charset=utf-8');
   }
 
@@ -914,6 +918,12 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
                 </div>}
                 <p className="mt-1 text-sm text-slate-600">Classificação operacional do saldo mensal: horas trabalhadas e justificadas menos a escala publicada. Não calcula adicionais, pagamento ou descontos.</p>
                 {changedAfterClose && <p className="mt-2 text-sm font-semibold text-amber-800">Há dados novos depois do fechamento. O RH precisa reabrir e conferir o mês antes de exportar.</p>}
+                {isTeam && canClose && complete && days.length > 0 && <details className="mt-2 rounded-xl border border-slate-200 p-3 text-sm">
+                  <summary className="cursor-pointer font-bold">Conferência para folha · {reviewDates.absences.length} dia(s) com falta · {reviewDates.holidays.length} feriado(s) com escala</summary>
+                  <p>Faltas registradas: {reviewDates.absences.join(', ') || 'Nenhuma'}</p>
+                  <p>Feriados com jornada prevista: {reviewDates.holidays.join(', ') || 'Nenhum'}</p>
+                  <p>Confira as batidas antes de lançar valores. A escala não confirma trabalho realizado.</p>
+                </details>}
                 {isTeam && canClose && !closed && <p className="mt-2 text-sm text-slate-600">{month >= currentMonth ? 'O fechamento fica disponível após o fim do mês.'
                   : pending || blockers ? `${pending} pedido(s) ou contingência(s) pendente(s) e ${blockers} dia(s) com marcações ou faltas a resolver.`
                     : days.some(date => !date.past) ? 'Aguarde o fim da jornada do último dia.' : !days.length ? 'Sem jornadas, batidas ou ausências para fechar.' : 'Revise as divergências antes de fechar.'}</p>}

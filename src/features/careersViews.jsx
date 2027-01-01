@@ -1,3 +1,4 @@
+import ResultSummary from './ResultSummary.jsx';
 import { Briefcase, ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { CAREER_STAGES, careerDateMs, careerFitScore, careerStageAge } from '../careerTriage.js';
 import CareerStageTiming from '../CareerStageTiming.jsx';
@@ -295,16 +296,19 @@ export function CareersView({
                       <option value="all">Qualquer pendência</option><option value="updated">Currículos atualizados</option><option value="interview-review">Entrevistas sem avaliação</option><option value="stalled">Candidaturas paradas</option><option value="retention">Vencidos ou a vencer em 15 dias</option>
                     </select>
                     <select aria-label="Ordenar candidaturas" value={careerSort} onChange={event => setCareerSort(event.target.value)} className="max-w-full rounded-lg border border-slate-200 bg-white px-2 py-2">
-                      <option value="recent">Mais recentes</option><option value="fit">Maior aderência</option><option value="name">Nome A–Z</option>
+                      <option value="recent">Mais recentes</option><option value="oldest-stage">Mais tempo na etapa</option><option value="fit">Maior aderência</option><option value="name">Nome A–Z</option>
                     </select>
                     {careerSelectedVacancy && <button type="button" onClick={() => openCareerVacancy(careerSelectedVacancy)} className="px-2 py-2 font-bold text-blue-800">Ver vaga</button>}
-                    {(careerCandidateSearch || careerSourceFilter !== 'all' || careerVacancyFilter !== 'all' || careerStageFilter !== 'active' || careerFitFilter !== 'all' || careerCityFilter !== 'all' || careerQueueFilter !== 'all') &&
-                      <button type="button" onClick={() => {
-                        setCareerSourceFilter('all'); setCareerVacancyFilter('all'); setCareerStageFilter('active'); setCareerFitFilter('all');
-                        setCareerCityFilter('all'); setCareerQueueFilter('all'); setCareerCandidateSearch('');
-                      }} className="px-2 py-2 font-bold text-blue-800">Limpar filtros</button>}
+
                   </div>
-                  <div className="flex flex-wrap gap-1.5 border-t border-slate-100 pt-3" role="group" aria-label="Etapas da seleção">
+                  <ResultSummary onReset={() => {
+                  setCareerSourceFilter('all'); setCareerVacancyFilter('all'); setCareerStageFilter('active');
+                  setCareerFitFilter('all'); setCareerCityFilter('all'); setCareerQueueFilter('all');
+                  setCareerCandidateSearch(''); setCareerSort('recent');
+                }}>
+                  {careerStageFilter === 'active' ? 'Candidaturas ativas' : 'Triagem'} · {careerSort === 'oldest-stage' ? 'Mais tempo na etapa' : careerSort === 'fit' ? 'Maior aderência' : careerSort === 'name' ? 'Nome A–Z' : 'Mais recentes'}
+                </ResultSummary>
+                <div className="flex flex-wrap gap-1.5 border-t border-slate-100 pt-3" role="group" aria-label="Etapas da seleção">
                     {[{id:'active',label:'Ativas'}, {id:'finished',label:'Finalizadas'}, {id: 'all', label: 'Todas as etapas'}, ...CAREER_STAGES].map(stage => (
                       <button key={stage.id} type="button" aria-pressed={careerStageFilter === stage.id} onClick={() => setCareerStageFilter(stage.id)}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 aria-pressed:border-blue-300 aria-pressed:bg-blue-50 aria-pressed:text-blue-800">

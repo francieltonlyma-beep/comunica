@@ -1,3 +1,4 @@
+import ResultSummary from './ResultSummary.jsx';
 import { Suspense } from 'react';
 import { getRoleDeletionUsers, getRoleDepts, isActiveRole, matchingRoles } from '../roleCatalog.js';
 import { Edit2, KeyRound, Plus, Search, Trash2 } from 'lucide-react';
@@ -217,6 +218,13 @@ export function TeamManagementView({
                     </select>
                   </div>
 
+                  <ResultSummary onReset={() => {
+                    setEmpSearchText(''); setEmpSectorFilter('Todos'); setEmpStatusFilter('Todos');
+                    setEmpRoleFilter('Todos'); setEmpProdGroupFilter('Todos');
+                    setEmployeeAttention(''); setHeadcountEmployeeIds(null);
+                  }}>
+                    {filteredEmployees.length} {filteredEmployees.length === 1 ? 'colaborador encontrado' : 'colaboradores encontrados'}
+                  </ResultSummary>
                   <div className="overflow-x-auto rounded-2xl border border-slate-200">
                     <table className="w-full min-w-[760px] text-left text-xs text-slate-600 border-collapse">
                       <thead>
