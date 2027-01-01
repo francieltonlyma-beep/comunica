@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { httpsCallable } from 'firebase/functions';
 import { coverageShortfalls } from './scheduleOptimizer.js';
 import { payrollPaymentTotals, payrollTotals } from './payrollModel.js';
 
 const box = 'my-3 rounded-xl border border-slate-300 p-3 text-sm space-y-2';
 export function Capacity({company, client, appId}) {
+  const quantity = useRef(null);
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -26,9 +27,9 @@ export function Capacity({company, client, appId}) {
     {data && <div>
       <p>{data.used} cadastros · {data.limit == null ? 'Sem limite' : data.limit+' liberados · '+Math.max(0,data.limit-data.used)+' disponíveis'}</p>
       <p>Inclui administradores. Reduzir o limite preserva os acessos existentes.</p>
-      <label>Novo total <input key={String(data.limit)} type="number" min="0" step="1" className="w-24 rounded border p-2" defaultValue={data.limit ?? ''} /></label>
-      <button type="button" disabled={busy} className="p-2 font-bold text-blue-700" onClick={event=>{
-        const input=event.currentTarget.previousElementSibling.querySelector('input');
+      <label>Novo total <input ref={quantity} key={String(data.limit)} type="number" min="0" step="1" className="w-24 rounded border p-2" defaultValue={data.limit ?? ''} /></label>
+      <button type="button" disabled={busy} className="p-2 font-bold text-blue-700" onClick={()=>{
+        const input=quantity.current;
         if(!input.value || !input.reportValidity()) return setMessage('Informe um total inteiro a partir de zero.');
         if(window.confirm('Liberar '+input.value+' cadastros no total para '+company.name+'?')) run(input.valueAsNumber);
       }}>Salvar</button>
@@ -42,7 +43,7 @@ export function Simulation({rows, employees, analyze, original, select}) {
   const [id,setId]=useState('');
   const options=employees.filter(person=>rows.some(row=>row.userId===person.id));
   const active=options.some(person=>person.id===id);
-  const gaps=active ? coverageShortfalls(analyze(rows.filter(row=>row.userId!==id))) : [];
+  const gaps=active ? coverageShortfalls(analyze(rows.map(row=>row.userId===id ? {...row,status:'Folga'} : row),id)) : [];
   return <div className={box}>
     <label>Simular ausência em toda a prévia <select className="rounded border p-2" value={active?id:''} onChange={event=>setId(event.target.value)}>
       <option value="">Escolha uma pessoa</option>{options.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
@@ -70,15 +71,15 @@ export function Precheck({people,records,month,choose}) {
   </details>;
 }
 
-export function AttendanceCheck({days,extra,format}) {
+export function AttendanceCheck({days,extra,format,labels}) {
   const planned=days.filter(d=>d.past && d.plannedMinutes>0);
   const marked=planned.filter(d=>!d.missing && !d.missingMarks?.length && !d.missedMinutes);
   const rate=(n,total)=>total?(100*n/total).toFixed(1)+'%':'—';
   const sum=key=>planned.reduce((n,d)=>n+(d[key]||0),0);
-  const alerts=days.filter(d=>d.past && (d.issues.includes('late') || d.missing || d.missingMarks?.length || d.missedMinutes));
+  const alerts=days.filter(d=>d.past && (d.issues.length || d.missedMinutes));
   return <section className={box}><strong>Indicadores individuais · {planned.length} dias previstos já encerrados</strong>
     <p>Assiduidade por dia sem falta {rate(planned.filter(d=>!d.missedMinutes).length,planned.length)} · Pontualidade nos dias completos {rate(marked.filter(d=>!d.issues.includes('late')).length,marked.length)} · Absenteísmo por minutos {rate(sum('missedMinutes'),sum('plannedMinutes'))}</p>
     <details><summary>{alerts.length} dias para revisar · Extras a conferir {extra==null?'—':format(extra)}</summary>
-    {alerts.map(d=><p key={d.date}>{d.date} · {[d.issues.includes('late') && 'Atraso', (d.missing || !!d.missingMarks?.length) && 'Batida ausente', d.missedMinutes>0 && 'Falta '+format(d.missedMinutes)].filter(Boolean).join(' · ')}</p>)}</details>
+    {alerts.map(d=><p key={d.date}>{d.date} · {[...d.issues.map(key=>labels[key]), d.missedMinutes>0 && 'Falta '+format(d.missedMinutes)].filter(Boolean).join(' · ')}</p>)}</details>
   </section>;
 }
