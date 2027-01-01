@@ -1,3 +1,4 @@
+import { Precheck } from './RhChecks.jsx';
 import PayrollSalary from './PayrollSalary.jsx';
 import PayrollComparisonPicker from './PayrollComparisonPicker.jsx';
 import PayrollSuggestion from './PayrollSuggestion.jsx';
@@ -614,6 +615,7 @@ export default function PayrollWorkspace({ db, company, companyName, uid, employ
       </details>}
     {view === 'edit' && recordsReady && validMonth && <details className="rounded-xl border border-slate-200 p-3 dark:border-slate-700">
         <summary className="cursor-pointer font-semibold">Apurações da equipe · {savedCount} de {payrollPeople.length} salvas</summary>
+{recordsConfirmed === company && <Precheck people={payrollPeople} records={records} month={month} choose={choose} />}
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <button type="button" className={secondaryButton} disabled={busy || exporting || !eligibleRemovalCount} onClick={toggleAllRows}>
             {allRowsChecked ? 'Limpar seleção' : 'Selecionar todas as apurações salvas'}

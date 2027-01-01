@@ -1,3 +1,4 @@
+import { AttendanceCheck } from './RhChecks.jsx';
 import { payrollReview } from './reviewModel.js';
 import { canEditPublishedSchedule } from './publishedScheduleEdit.js';
 import { BankRules, BankSummary } from './BankRules.jsx';
@@ -887,6 +888,7 @@ export default function TimePilotWorkspace({ guide, bankSchedule, manageBankGrou
               {closureRead?.target === target && closureRead.error && <p role="alert">O fechamento e o saldo acumulado estão indisponíveis.</p>}
               {activeBalanceRead?.error && <p role="alert">Não foi possível consultar o tratamento do saldo de horas.</p>}
               {complete && <div className="mb-4 rounded-xl bg-slate-50 p-4">
+{isTeam && <AttendanceCheck labels={pointIssues} days={days} extra={!closed && activeBalanceRead?.ready ? treatment.overtime : null} format={hours} />}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-bold">Fechamento e saldo de horas</h3>
                   <span className="rounded-lg bg-white px-3 py-1 text-sm font-semibold">{closed ? `Mês fechado · revisão ${closure.revision}` : closure ? 'Mês reaberto' : 'Mês em aberto'}</span>
