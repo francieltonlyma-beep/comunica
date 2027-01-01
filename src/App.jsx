@@ -1,3 +1,4 @@
+import { indexAttendance, stageEntry } from './reviewModel.js';
 import PlatformStorageUsage from './PlatformStorageUsage.jsx';
 import { INBOX_ATTACHMENT_EXPIRED, INBOX_ATTACHMENT_RETENTION_MS, inboxMessageAttachments, inboxAttachmentExpired, inboxAttachmentSelectionError } from './inboxAttachments.js';
 import EmployeeAbsenceReport from './EmployeeAbsenceReport.jsx';
@@ -2733,7 +2734,7 @@ const [newGoal, setNewGoal] = useState({ group: 'Máquina 1', startDate: todaySt
   useEffect(() => {
     setAuditLogs([]);
     if (!isFirebaseAvailable || !dbUser || !activeCompany?.id || !showControlCenter || controlCenterTab !== 'audit' || (!currentUser?.isAdmin && !currentUser?.isDeveloper)) return;
-    return onSnapshot(getTenantCollection('auditLogs'), snapshot => {
+    return onSnapshot(query(getTenantCollection('auditLogs'), orderBy('timestamp', 'desc'), limit(500)), snapshot => {
       const entries = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
       entries.sort((a, b) => Number(b.timestamp || 0) - Number(a.timestamp || 0));
       setAuditLogs(entries.slice(0, 500));
@@ -2824,16 +2825,18 @@ const legacyPresenceFor = user => presenceList.find(record => !record.date &&
     }
     return byUser;
   }, [workSchedules, todayStr]);
-const getStatusEmTempoReal = (colaborador) => {
-  const unavailable = activeRecordedUnavailability(absences, colaborador.id, todayStr, attendanceTime);
+const attendanceForPerson = useMemo(() => indexAttendance(absences, normalizedText), [absences]);
+  const getStatusEmTempoReal = (colaborador) => {
+    const personAbsences = attendanceForPerson(colaborador);
+  const unavailable = activeRecordedUnavailability(personAbsences, colaborador.id, todayStr, attendanceTime);
   if (unavailable) return MEDICAL_ATTENDANCE_LABELS[medicalKinds.get(unavailable.id)] || unavailable.reason;
-  if (absences.some(record => isMissedWork(record) && record.userId === String(colaborador.id) && record.startDate === todayStr)) return 'Falta';
+  if (personAbsences.some(record => isMissedWork(record) && record.userId === String(colaborador.id) && record.startDate === todayStr)) return 'Falta';
   const hoje = new Date();
   hoje.setHours(0, 0, 0, 0);
 
   // 1. CHECAGEM DE FÉRIAS NO CALENDÁRIO
   // Blinda ID e checa se o motivo é férias, ignorando maiúsculas
-  const feriasDoUser = absences.filter(abs => {
+  const feriasDoUser = personAbsences.filter(abs => {
     const isMesmoUser = abs.userId ? String(abs.userId) === String(colaborador.id) : normalizedText(abs.userName) === normalizedText(colaborador.name);
     const isFerias = abs.reason && abs.reason.trim().toLowerCase() === 'férias';
     return isMesmoUser && isFerias;
@@ -4357,7 +4360,8 @@ const getStatusEmTempoReal = (colaborador) => {
     if (type === 'announcement') {
       const ann = announcements.find(a => a.id === id);
       if (ann) {
-        const commentsList = [...(ann.comments || []), commentObj];
+        commentObj.id = crypto.randomUUID();
+        const commentsList = isFirebaseAvailable && dbUser ? arrayUnion(commentObj) : [...(ann.comments || []), commentObj];
         if (isFirebaseAvailable && dbUser) {
           if (!await updateDocField('announcements', id, { comments: commentsList })) return;
         } else {
@@ -9605,6 +9609,8 @@ const notificationsToShow = [...notificationItems]
     ).includes(careerSearch));
   }).sort((a, b) => careerSort === 'fit'
     ? (careerFitScore(b.fit?.percentage) ?? -1) - (careerFitScore(a.fit?.percentage) ?? -1)
+    : careerSort === 'oldest-stage'
+    ? stageEntry(a, careerDateMs) - stageEntry(b, careerDateMs)
     : careerSort === 'name'
       ? String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR')
       : (careerDateMs(b.candidateUpdatedAt) || careerDateMs(b.createdAt)) - (careerDateMs(a.candidateUpdatedAt) || careerDateMs(a.createdAt)));
